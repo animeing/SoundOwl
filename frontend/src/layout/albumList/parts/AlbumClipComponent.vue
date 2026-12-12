@@ -26,13 +26,14 @@
             <p class="audio-uploader">
                 <span
                     class="audio-infomation"
-                    :data-hint="albumClip.artist.artist_name">{{ albumClip.artist.artist_name }}</span>
+                    :data-hint="artistNames">{{ artistNames }}</span>
             </p>
         </div>
     </div>    
 </template>
 <script>
 import { BASE } from '../../../utilization/path';
+import { albumArtistNames } from './albumArtistNames.js';
 
 const isMobile = () =>
   typeof window !== 'undefined' &&
@@ -52,6 +53,17 @@ export default {
       type: Number,
       default: () => (isMobile() ? 99 : 199),
     },
+  },
+  computed: {
+    /**
+     * アルバムに収録された曲のアーティスト名を並べた表示文字列です。
+     * オムニバスのように曲ごとにアーティストが違うアルバムでも全員を表示し、
+     * artists を返さない応答では従来どおり代表アーティストだけを表示します。
+     * @returns {string}
+     */
+    artistNames() {
+      return albumArtistNames(this.albumClip);
+    }
   },
   methods:{
     createImageSrc(albumKey) {
