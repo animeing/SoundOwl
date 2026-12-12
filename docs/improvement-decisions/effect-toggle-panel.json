@@ -1,0 +1,81 @@
+{
+  "title": "Effect Settings の切り替えスイッチでパネルが開閉しないようにする",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（issueなし）で、Effect Settings のアコーディオン見出しにある切り替えスイッチを押すとアコーディオンも開閉する不具合を、スイッチのクリック伝播を止めて直す理由を残す。実行時には読み込まない。",
+  "baseline": "main / a9d994db81d368cf83f3f1912058d5afbb960c97",
+  "concern": "SoundSculpt と Loudness Normalization の v-switch が v-expansion-panel-title（button要素）の中にあり、スイッチのクリックが見出しまで伝わってパネルの開閉も同時に起きる。効果を切り替えたいだけで説明文が開いたり閉じたりする。",
+  "existing": {
+    "behavior": "frontend/src/layout/settings/contents/SettingEffectComponent.vue で、各パネル見出しに効果名と v-switch を横並びに置き、@update:modelValue で効果の有効・無効を保存している。クリックの伝播を止める処理はない。",
+    "reason_checked": "SettingEffectComponent.vue のテンプレートとスタイル、Vuetify の VExpansionPanelTitle が button 要素で click により開閉すること、既存の layout-regression の setting-effect ルートを確認した。",
+    "intent": "見出しにスイッチを置くのは効果名の横ですぐ切り替えるための配置で、スイッチ操作でパネルを開閉させる意図を示すコメントやテストはない。開閉は見出しの他の部分をクリックした時の動作として残す。"
+  },
+  "keep_current": "変更しなければテンプレートは単純なまま。スイッチを押すと説明も見られるが、利用者は不具合と感じている。",
+  "scenarios": {
+    "used": {
+      "current": "スイッチを押すと効果が切り替わり、同時にパネルも開閉する。",
+      "proposed": "スイッチを包む要素で click と keydown の伝播を止め、効果だけが切り替わる。",
+      "tradeoff": "パネルを開きたい時は効果名など見出しの他の部分を押す。"
+    },
+    "unused": {
+      "current": "スイッチを押さなければ見出しのクリックで開閉する。",
+      "proposed": "変わらない。",
+      "tradeoff": "なし。"
+    },
+    "first": {
+      "current": "初回表示ではパネルは閉じている。",
+      "proposed": "変わらない。",
+      "tradeoff": "なし。"
+    },
+    "reuse": {
+      "current": "ページを開き直しても同じ不具合が起きる。",
+      "proposed": "開き直しても伝播は止まる。",
+      "tradeoff": "なし。"
+    },
+    "failure": {
+      "current": "効果の保存失敗時の処理は toggleEffect／toggleLoudnessNormalization にある。",
+      "proposed": "保存処理は変更しない。",
+      "tradeoff": "なし。"
+    },
+    "concurrent": {
+      "current": "スイッチと見出しのクリックが同じ操作で両方起きる。",
+      "proposed": "スイッチ操作は見出しへ届かない。",
+      "tradeoff": "キーボード操作でもスイッチ上のキー入力は見出しへ伝えない。Tabで見出しへ移れば従来どおり開閉できる。"
+    }
+  },
+  "costs": "包む div 2つとクリック伝播を止める指定、Playwright の操作テスト1ファイルを保守する。見た目は変えない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "不具合の原因はクリックの伝播だけで、伝播を止めれば配置も保存処理も変えずに直せる。",
+  "comparison_result": "変更前はスイッチのクリックで効果とパネル開閉の両方が変わった。変更後は効果だけが変わり、パネルの開閉状態は保たれる。見出しの効果名をクリックすれば従来どおり開閉する。webpack のビルドが成功することを手元で確認した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/contents/SettingEffectComponent.vue @ a9d994d",
+      "finding": "v-switch が v-expansion-panel-title の中にあり、クリック伝播を止めていない。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/effect-toggle-panel.spec.mjs",
+      "finding": "両スイッチについて、切り替えてもパネルの開閉状態が変わらず、効果名のクリックでは開くことを確認するテストを追加した。CIの Frontend Layout ワークフローで実行される。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "Effect Settings のアコーディオンにある切り替えボタンを押すとアコーディオンも反応するバグを直す",
+        "delivered": "SoundSculpt と Loudness Normalization のスイッチを包む要素で click と keydown の伝播を止めた。",
+        "evidence": "frontend/tests/effect-toggle-panel.spec.mjs を追加し、CIで実行する。手元で webpack のビルドが成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "伝播を止めるとスイッチ自体が切り替わらなくならないか、見出しの他の部分で開閉できなくならないか、見た目が変わらないか、Impulse Response など他のパネルに影響しないかを反証した。",
+      "finding": "伝播を止めるのは包む要素の上なので、スイッチ内部のクリック処理は先に動く。見出しの効果名は包む要素の外にある。包む要素は flex-shrink-0 で、スイッチの余白と配置クラスはそのまま。スイッチのないパネルは変更していない。",
+      "response": "テストで、スイッチの切り替え・パネルが開かないこと・効果名で開くこと・開いた状態でスイッチを押しても閉じないことを確認する。",
+      "verified_against_source": "SettingEffectComponent.vue の変更後テンプレートと追加したテストを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

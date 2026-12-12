@@ -39,13 +39,24 @@ class SoundRegistrar {
    * @param {Function} dependencies.metadataReader 音声ファイルパスから正規化済みメタデータを読み込む関数。
    * @param {object|null} [dependencies.failureStore] Step1 の未解決失敗を保存し、成功時に消すストア。
    * @param {Function} [dependencies.clock] add_time を固定したいテストで差し替える現在時刻取得関数。
+   * @param {(()=>void)|null} [dependencies.onDataChanged] 曲・アーティスト・アルバムを保存した直後に呼ぶ関数。WebSocket で登録数を画面へ届けるために使います。
    */
-  constructor({ repository, redis, metadataReader, failureStore = null, clock = () => new Date() }) {
+  constructor({ repository, redis, metadataReader, failureStore = null, clock = () => new Date(), onDataChanged = null }) {
     this.repository = repository;
     this.redis = redis;
     this.metadataReader = metadataReader;
     this.failureStore = failureStore;
     this.clock = clock;
+    this.onDataChanged = onDataChanged;
+  }
+
+  /** @returns {void} 登録数が変わったことを通知します。通知の失敗は登録結果に影響させません。 */
+  notifyDataChanged() {
+    try {
+      this.onDataChanged?.();
+    } catch (error) {
+      console.error('Registration count notification failed:', error);
+    }
   }
 
   /**
@@ -162,6 +173,7 @@ class SoundRegistrar {
     } catch (error) {
       throw new RegistrationFailure('Could not save sound information.', error);
     }
+    this.notifyDataChanged();
     try {
       await this.redis.enqueueAudioProcessing({ file_path: filePath, hash: soundHash });
     } catch (error) {
