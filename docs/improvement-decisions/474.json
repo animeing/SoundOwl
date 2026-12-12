@@ -1,0 +1,104 @@
+{
+  "title": "配布用フロントエンドをproductionモードでビルドする",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#474 のビルドモード切替について、変更前後のサイズ比較と判断を残す。実行時には読み込まない。",
+  "baseline": "main / 9cc61276ed8ee20d072cb35ad720b5fa8732133f",
+  "concern": "frontend/webpack.config.js が mode: 'development' 固定で、DockerイメージとCIの npm run build が未圧縮・開発用コードを含む main.bundle.js を配布している。ブラウザが毎回読む主バンドルが大きく、Vueの開発用警告処理も含まれる。",
+  "existing": {
+    "behavior": "npm run build は webpack.config.js の mode: 'development' でビルドし、../js/main.bundle.js を出力する。Dockerfile は frontend で npm run build を実行し、その成果物を配布する。DefinePlugin で __VUE_PROD_DEVTOOLS__ などの本番用フラグは既に定義済み。",
+    "reason_checked": "frontend/webpack.config.js、frontend/package.json、Dockerfile、.github/workflows/webpack.yml、frontend-layout.yml、backend-contract.yml を確認した。constructor.name の利用はログ出力だけで、圧縮による名前変化に依存する処理はない。",
+    "intent": "development固定の理由を説明するコメントや履歴は確認できなかった。本番用フラグがDefinePluginで定義されていることから、配布物を本番相当で扱う意図はあったと判断した。デバッグしやすいビルドが必要な場面はあり得るため、開発用ビルドの手段は残す。"
+  },
+  "keep_current": "配布物が未圧縮のため、ブラウザの開発者ツールで元に近いコードを読める。ビルドが速い（CIで約2秒）。",
+  "scenarios": {
+    "used": {
+      "current": "画面を開くたびに約7.07MiBの main.bundle.js を読み込む。",
+      "proposed": "圧縮済みの約2.22MiBを読み込む。画面の表示内容は変わらない。",
+      "tradeoff": "主バンドルが約3分の1になる。配布物のコードは読みにくくなるが、npm run build:dev で開発用ビルドを作れる。"
+    },
+    "unused": {
+      "current": "フロントエンドを使わないAPI利用ではバンドルを読まない。",
+      "proposed": "変わらない。",
+      "tradeoff": "影響はない。"
+    },
+    "first": {
+      "current": "初回起動時のDockerビルドで developmentビルドを作る。",
+      "proposed": "初回起動時のDockerビルドで productionビルドを作る。手順は変わらない。",
+      "tradeoff": "Dockerビルド時間が十数秒延びる。初回表示の転送量が減る。"
+    },
+    "reuse": {
+      "current": "既存環境はイメージを作り直すまで古いバンドルのまま。",
+      "proposed": "make.sh などでイメージを作り直すと productionバンドルに置き換わる。保存データへの影響はない。",
+      "tradeoff": "反映にはイメージの再ビルドが必要。"
+    },
+    "failure": {
+      "current": "ビルドエラーや循環依存はビルド失敗として検出される。",
+      "proposed": "同じ。圧縮で動作が変わる場合は画面比較テストで検出する。",
+      "tradeoff": "圧縮後の不具合はブラウザでの調査がしにくくなるため、調査時は build:dev を使う。"
+    },
+    "concurrent": {
+      "current": "ビルドは1回ずつ実行され、並行要求に関わる状態を持たない。",
+      "proposed": "変わらない。",
+      "tradeoff": "並行要求に関する新しい状態や分岐は増えない。"
+    }
+  },
+  "costs": "webpack.config.js の1行、package.json の build:dev スクリプト、READMEの説明を保守する。CIのビルドが約2秒から約14秒に延びる。productionモードで有効になるwebpackのサイズ警告（推奨244KiB超え）が3件増えるが、バンドルの大きさを正しく示すものなので抑止しない。",
+  "decision": "adopt",
+  "performance_claim": true,
+  "rationale": "配布物は利用者のブラウザが毎回読むため、主バンドルを7.07MiBから2.22MiBへ減らす利益が大きい。画面比較テストを含むCIが変更前と同じ結果になり、表示は変わらない。デバッグ用には build:dev を残すため、開発時の不利益は小さい。",
+  "comparison_result": "変更前（main 9cc6127 の webpack CI run 49008820006）は development で main.bundle.js 7.07 MiB、警告2件、2185ms。変更後（PR #527 の webpack CI run 49009092578）は production で main.bundle.js 2.22 MiB（minimized）、警告5件（増えた3件はサイズ推奨値の警告）、約14秒。画面比較テスト（run 49009092650）はWindows ChromiumとUbuntu Firefoxで既存の基準画像と一致した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。バンドル分割などの追加の軽量化は本PRの範囲外。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/webpack.config.js、Dockerfile @ 9cc6127",
+      "finding": "mode: 'development' が固定され、Dockerfile の npm run build がその設定で配布物を作る。本番用のVueフラグはDefinePluginで定義済み。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "NodeJS with Webpack run 49008820006（main 9cc6127）と run 49009092578（PR #527 8eb18cf）のビルドログ",
+      "finding": "main.bundle.js は 7.07 MiB（development）から 2.22 MiB（production、minimized）に減った。Node 22.x と 24.x の両ジョブで同じ値。"
+    },
+    {
+      "kind": "test",
+      "reference": "Frontend Layout Regression run 49009092650（PR #527 8eb18cf）",
+      "finding": "productionビルドでも Windows Chromium と Ubuntu Firefox の画面比較が既存の基準画像と一致した。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "配布物（DockerとCI）をproductionモードでビルドする",
+        "delivered": "webpack.config.js の mode を 'production' にし、npm run build と Dockerfile のビルドが productionになるようにした。",
+        "evidence": "PR #527 の webpack CI run 49009092578 のログで main.bundle.js が [minimized] として出力された。Docker run 49009092662 が成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "切り替え前に両モードのビルドサイズを比べる",
+        "delivered": "同じCIのビルドログで、developmentの7.07MiBとproductionの2.22MiBを比較し、判断記録に残した。",
+        "evidence": "webpack CI run 49008820006（main）と run 49009092578（PR #527）。",
+        "status": "met"
+      },
+      {
+        "requested": "画面の見た目と動作を変えない",
+        "delivered": "コード上の画面処理は変更していない。圧縮で名前が変わる constructor.name はログ出力だけで使われている。",
+        "evidence": "Frontend Layout Regression run 49009092650 が Windows Chromium と Ubuntu Firefox で成功。webpack CI のIRと再生履歴の単体テスト、Backend Contract run 49009092660 の実ブラウザでのプレイリスト操作も成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "デバッグ用のビルド手段を残す",
+        "delivered": "npm run build:dev（--mode development）を追加し、READMEに使い方を書いた。",
+        "evidence": "frontend/package.json と README.md の差分。webpack CLI の --mode は設定ファイルの mode より優先される。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "圧縮で名前に依存する処理やカスタム要素が壊れないか、Vueの本番フラグ未定義の警告が出ないか、画面比較が基準画像とずれないか、ビルド時間の増加や警告の増加が問題にならないか、デバッグ手段がなくならないかを反証した。",
+      "finding": "constructor.name はログだけで使われ、カスタム要素（sw-）はタグ名で判定している。Vueの本番フラグはDefinePluginで定義済み。画面比較は両環境で一致した。ビルドは約2秒から約14秒に延び、サイズ推奨値の警告が3件増える。",
+      "response": "ビルド時間の増加は配布物の削減に比べて小さいと判断した。サイズ警告は実態を示すので抑止しない。デバッグ用に build:dev を追加した。",
+      "verified_against_source": "frontend/webpack.config.js、frontend/package.json、Dockerfile、frontend/src の constructor.name と NODE_ENV の参照を照合し、PR #527 の webpack・画面比較・Docker・Backend Contract の各CIの成功とビルドログを確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
