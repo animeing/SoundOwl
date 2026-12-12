@@ -120,7 +120,10 @@ module.exports = {
       __VUE_OPTIONS_API__: true,
       __VUE_PROD_DEVTOOLS__: false,
       __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false,
-      __SOUNDOWL_BUILD_INFO__: JSON.stringify(buildInfo)
+      __SOUNDOWL_BUILD_INFO__: JSON.stringify(buildInfo),
+      // @vuetify/v0（vuetify 4.3 から使う）は process.env.VITE_LOGGER_ENABLED を直接読む。
+      // ブラウザには process が無いため、production ビルドでは置き換えないと起動時に ReferenceError で画面が出ない。
+      'process.env.VITE_LOGGER_ENABLED': 'undefined'
     }),
     new VueLoaderPlugin(),
     new CircularDependencyPlugin({
