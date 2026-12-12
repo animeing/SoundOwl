@@ -111,6 +111,7 @@ CREATE TABLE `sound_link` (
   `loudness_target` decimal(5,2) NOT NULL DEFAULT 0,
   UNIQUE KEY `sound_hash` (`sound_hash`),
   KEY `play_count` (`play_count`),
+  KEY `album_hash` (`album_hash`(64)),
   KEY `album_title` (`album_title`(768)),
   KEY `artist_name` (`artist_name`(768)),
   KEY `lyrics` (`lyrics`(768)),
