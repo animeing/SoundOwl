@@ -70,7 +70,8 @@ const buildInfo = {
 
 module.exports = {
   cache: false,
-  mode: 'development',
+  // 配布物（Docker・CI）は最適化済みのproductionで作る。デバッグ用は npm run build:dev。
+  mode: 'production',
   resolve: {
     alias: {
       'vue$': 'vue/dist/vue.esm-bundler.js' // 'vue.esm-bundler.js' for Vue 3

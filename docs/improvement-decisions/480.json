@@ -1,0 +1,103 @@
+{
+  "title": "曲情報のAPI応答から音声ファイルのサーバー上のパスを除く",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#480 のうち、画面で使っていない data_link を応答から除く最小の変更だけを採る理由を残す。DTOクラス化や全API書換えは採らない。実行時には読み込まない。",
+  "baseline": "main / 9cc61276ed8ee20d072cb35ad720b5fa8732133f",
+  "concern": "曲一覧・検索・詳細・アルバム/アーティスト別一覧・再生履歴・プレイリストの各APIが、DB行を展開した結果をそのまま返すため、音声ファイルのサーバー上の絶対パス data_link が全曲分ブラウザへ送られている。画面はこの値を使っていない。",
+  "existing": {
+    "behavior": "soundCatalogRepository は mapSoundRecord、historyRepository と playlistRepository は mapHashFields で SELECT * の行を展開して返す。音声配信・再登録・解析ワーカーは findSoundByHash／findSoundByPath が返す整形前の行から data_link を読む。",
+    "reason_checked": "backend-node/src/db/repositories の各リポジトリ、api/handlers.js、media/mediaService.js、services/soundRegistrar.js、services/audioWorker.js、frontend/src、docs/openapi.yaml、test_scripts/backend_contract.test.js を確認した。frontend/src に data_link の参照はなく、OpenAPIにも項目として記載がない。",
+    "intent": "data_link を応答に含める目的を示すコメント・テスト・OpenAPI記述は確認できなかった。SELECT * の展開による副次的な露出と判断した。解析差分一覧（unanalysed sounds）が path としてパスを返すのは #463 で利用者に対象を示すための意図的な仕様であり、今回は変更しない。"
+  },
+  "keep_current": "API応答を見るだけで曲のファイルパスが分かる。既存のフロントエンドは使っていないが、外部の自作クライアントが読んでいれば動作が変わらない。",
+  "scenarios": {
+    "used": {
+      "current": "曲を表示・再生する画面は data_link を使わず、hash で音声・画像を取得する。",
+      "proposed": "曲情報の応答から data_link だけを除き、他の項目と album オブジェクトはそのまま返す。",
+      "tradeoff": "画面の表示・再生は変わらない。data_link を読む外部クライアントがあれば値が取れなくなるが、OpenAPIに記載のない項目である。"
+    },
+    "unused": {
+      "current": "APIを呼ばない処理には関係しない。",
+      "proposed": "内部処理は整形前のDB行を使うため、音声配信・再登録・解析ワーカーは従来どおり data_link を読める。",
+      "tradeoff": "内部処理に不利益はない。"
+    },
+    "first": {
+      "current": "初回表示で最新曲一覧などを取得すると、全曲分のパスが送られる。",
+      "proposed": "初回表示から data_link を含まない。",
+      "tradeoff": "応答がわずかに小さくなるが、性能改善は主張しない。"
+    },
+    "reuse": {
+      "current": "ブラウザのキャッシュや履歴にもパスが残る。",
+      "proposed": "新しい応答にはパスが含まれない。DB・既存データは変更しない。",
+      "tradeoff": "データ移行は不要。"
+    },
+    "failure": {
+      "current": "曲詳細の mime は整形前の行の data_link から求めている。",
+      "proposed": "mime の算出は整形前の行を使い続けるため、パスを除いても mime は変わらない。DB取得に失敗した場合の挙動も変わらない。",
+      "tradeoff": "整形関数の内部で除くため、新しいエラー経路は増えない。"
+    },
+    "concurrent": {
+      "current": "整形は応答ごとの純粋な変換で、共有状態はない。",
+      "proposed": "変換で項目を1つ除くだけで、共有状態や同時実行の条件は変わらない。",
+      "tradeoff": "並行要求に関する影響はない。"
+    }
+  },
+  "costs": "mapHashFields で data_link を除く1行と、単体テスト1件、契約テストの項目確認を保守する。DTOクラスやエンドポイントごとの公開項目定義は増やさない。DB列を追加すると応答に伝播する構造自体は残るため、#480 の完了条件のうち『DB列を追加しても自動でAPIに露出しない』は今回の範囲外。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "画面が使わないサーバー上の絶対パスを全曲分ブラウザへ送る必要はなく、内部処理は整形前の行から読んでいるため、整形関数で除くだけで露出をなくせる。全API書換えは保守負担に見合わないため採らない。",
+  "comparison_result": "変更前は曲一覧・詳細・履歴・プレイリストの応答に data_link が含まれた。変更後は含まれず、title・album・mime など他の項目は同じ。整形前の行は変更されないことを node で確認し、単体テストと実DBの契約テストに項目の不在確認を追加した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。DB列追加が自動でAPIに露出しない構造（公開項目の明示）は#480の残りとして別途扱う。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/common.js @ 9cc6127",
+      "finding": "mapHashFields が行全体を展開して返すため data_link が応答に残る。mapSoundRecord も同関数を経由する。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/media/mediaService.js、services/soundRegistrar.js、services/audioWorker.js @ 9cc6127",
+      "finding": "data_link を使う内部処理は findSoundByHash／findSoundByPath の整形前の行を読み、整形済みの応答は使わない。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src、docs/openapi.yaml @ 9cc6127",
+      "finding": "frontend に data_link の参照はなく、OpenAPIにも項目がない。"
+    },
+    {
+      "kind": "test",
+      "reference": "node で common.js を直接読み込んだ確認（変更後）",
+      "finding": "mapSoundRecord・mapHashFields の結果に data_link がなく、入力行の data_link は残る。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "#480のうち、APIの応答からサーバー上の音声ファイルパス data_link を除く",
+        "delivered": "mapHashFields で data_link を除いた行を返すようにした。曲一覧・曲詳細・再生履歴・プレイリスト曲一覧など、この関数を通る応答すべてから data_link が消える。",
+        "evidence": "backend-node/test/hash.test.js に、mapHashFields が data_link を含めず入力行を変更しないテストを追加した。PR #528 の Backend Contract run 49009224607（npm test によるバックエンド単体テストを含む）と Docker run 49009224675 が成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "再生・登録・解析など内部処理が使うパスは壊さない",
+        "delivered": "findSoundByHash と findSoundByPath は従来どおり生の行を返し、mediaService・soundRegistrar・audioWorker は data_link を引き続き読める。",
+        "evidence": "呼出元を照合し、内部処理が mapHashFields を通らない生の行を使うことを確認した。実DBの契約テスト（Backend Contract run 49009224607）で再生・プレイリスト操作を含むAPIが成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "実DBのAPIで data_link が出ないことを継続的に確認する",
+        "delivered": "test_scripts/backend_contract.test.js の曲・曲詳細・再生履歴・プレイリスト曲一覧の検査に、data_link を持たないことの確認を追加した。",
+        "evidence": "Backend Contract run 49009224607 と 49009220058 が成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "画面やOpenAPIが data_link を使っていないか、内部処理が mapHashFields の結果からパスを読んで壊れないか、意図的にパスを返す解析差分一覧まで消してしまわないか、#480全体を解決済みと見せていないかを反証した。",
+      "finding": "frontend と openapi.yaml に data_link の参照はない。内部処理は生の行を使う。解析差分一覧（#463）は metricsRepository が path として明示的に返しており mapHashFields を通らない。DB列追加が応答に伝播する構造は残る。Codexレビューで完了記録の欠落を指摘された。",
+      "response": "除外を mapHashFields の1か所に限定し、解析差分一覧の path は管理画面で対象曲を特定するための意図的な表示として維持した。公開項目を明示する構造の変更は#480の残りとして本PRの範囲外とした。完了記録を追加した。",
+      "verified_against_source": "backend-node/src/db/repositories/common.js、soundRepository・playlistRepository・metricsRepository の呼出、mediaService・soundRegistrar・audioWorker、frontend と openapi.yaml の参照を照合し、PR #528 の Backend Contract・Docker・判断記録チェックの成功を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { compressHash, decompressHash, sha1 } from '../src/utils/hash.js';
-import { mapSoundRecord } from '../src/db/repositories/common.js';
+import { mapHashFields, mapSoundRecord } from '../src/db/repositories/common.js';
 
 test('compressHash and decompressHash preserve existing-compatible hashes including zero chunks', () => {
   const raw = '0000000010000000100000001000000010000001';
@@ -24,4 +24,18 @@ test('mapSoundRecord normalizes lyrics line breaks for existing DB rows', () => 
   assert.equal(mapped.artist_id, compressHash('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'));
 });
 
-
+test('API record mapping omits the server-side audio file path', () => {
+  const row = {
+    sound_hash: '0123456789012345678901234567890123456789',
+    album_hash: null,
+    artist_id: null,
+    title: 'Track',
+    data_link: '/music/private/track.flac',
+  };
+  const sound = mapSoundRecord(row);
+  const viewRow = mapHashFields(row);
+  assert.equal(Object.hasOwn(sound, 'data_link'), false);
+  assert.equal(Object.hasOwn(viewRow, 'data_link'), false);
+  assert.equal(sound.title, 'Track');
+  assert.equal(row.data_link, '/music/private/track.flac');
+});
