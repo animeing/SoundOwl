@@ -46,6 +46,7 @@ import {
   EQUALIZER_PRESET_STORAGE_KEY,
   MANUAL_PRESET_NAME,
   gainsForSelection,
+  isGainEdited,
   parsePresetState,
   presetNamesWithManual,
   serializePresetState,
@@ -94,8 +95,12 @@ export default {
     /**
      * スライダーを動かした帯域を音へ反映し、その時点の設定を Manual として保存します。
      * プリセットを選んだ状態で動かした場合も Manual に切り替わり、プリセットの値は変わりません。
+     * 表示時やプリセット選択でスライダーへ値を入れた時の通知は値が変わらないため無視します。
      */
     valueChange(event, value){
+      if (!isGainEdited(value.gain, event.target.sliderValue)) {
+        return;
+      }
       value.gain = (event.target.sliderValue);
       audio.equalizer.applyHzGain({left:{hz:value.hz,gain:value.gain},right:{hz:value.hz,gain:value.gain}});
       this.selectPreset = MANUAL_PRESET_NAME;

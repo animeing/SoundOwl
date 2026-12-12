@@ -89,3 +89,19 @@ export function gainsForSelection(name, presets, manual, equalizerBands) {
 export function presetNamesWithManual(presets) {
   return [...Object.keys(presets || {}).filter(name => name !== MANUAL_PRESET_NAME), MANUAL_PRESET_NAME];
 }
+
+/**
+ * スライダーの valueSet が利用者の操作による値の変更かを判定します。
+ * sw-h-progress は表示時やプリセット選択で slider-value を書き換えた時にも valueSet を出すため、
+ * 画面が持つ値と同じ値の通知はプログラムからの反映として扱い、Manual への切り替えや保存をしません。
+ * @param {number} currentGain 画面が持っている帯域の値。
+ * @param {number} sliderValue valueSet を出したスライダーの値。
+ * @returns {boolean} 値が変わっていれば true。
+ */
+export function isGainEdited(currentGain, sliderValue) {
+  const next = Number(sliderValue);
+  if (!Number.isFinite(next)) {
+    return false;
+  }
+  return Math.abs(Number(currentGain) - next) > 1e-9;
+}

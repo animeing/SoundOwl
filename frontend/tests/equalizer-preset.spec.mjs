@@ -37,11 +37,17 @@ test('choosing a preset applies and saves it, and Manual brings back the earlier
   await expect(select).toContainText('Synthetic Bright');
   await expect.poll(() => savedGain(page, 16000)).toBe(2);
   await expect.poll(() => savedGain(page, 500)).toBe(0);
+  // スライダーは値を入れた後にも通知を出すため、その通知が済むまで待ってから選択と Manual が残っていることを確かめる。
+  await page.waitForTimeout(500);
+  await expect(select).toContainText('Synthetic Bright');
   expect(await savedPreset(page)).toMatchObject({ selected: 'Synthetic Bright' });
   expect((await savedPreset(page)).manual.find(item => item.hz === 500).gain).toBe(-3);
 
   await page.reload();
   await expect(select).toContainText('Synthetic Bright');
+  await page.waitForTimeout(500);
+  await expect(select).toContainText('Synthetic Bright');
+  expect(await savedPreset(page)).toMatchObject({ selected: 'Synthetic Bright' });
 
   await select.click();
   await page.locator('.v-overlay .v-list-item').filter({ hasText: 'Manual' }).click();
@@ -49,4 +55,29 @@ test('choosing a preset applies and saves it, and Manual brings back the earlier
   await expect.poll(() => savedGain(page, 500)).toBe(-3);
   await expect.poll(() => savedGain(page, 16000)).toBe(0);
   expect(await savedPreset(page)).toMatchObject({ selected: 'Manual' });
+  expect((await savedPreset(page)).manual.find(item => item.hz === 500).gain).toBe(-3);
+});
+
+test('moving a slider after choosing a preset switches to Manual and keeps the moved value', async ({ page }, testInfo) => {
+  await installSyntheticNetworkMocks(page, DEFAULT_ACTUAL_BACKEND_URL);
+  await installSyntheticNetworkMocks(page, testInfo.project.use.baseURL, { includeApi: false });
+  await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/setting/equalizer'));
+
+  const select = page.locator('.equalizer-preset-select');
+  await select.click();
+  await page.locator('.v-overlay .v-list-item').filter({ hasText: 'Synthetic Bright' }).click();
+  await expect(select).toContainText('Synthetic Bright');
+  await expect.poll(() => savedGain(page, 16000)).toBe(2);
+
+  // 500Hz は 7 番目の帯域。左端付近を押すと -15 寄りの値になる。
+  const slider = page.locator('sw-h-progress.setting-equalizer').nth(6);
+  const box = await slider.boundingBox();
+  await slider.click({ position: { x: Math.max(1, box.width * 0.1), y: box.height / 2 } });
+
+  await expect(select).toContainText('Manual');
+  await expect.poll(async () => (await savedPreset(page))?.selected).toBe('Manual');
+  const manual500 = (await savedPreset(page)).manual.find(item => item.hz === 500).gain;
+  expect(manual500).toBeLessThan(-5);
+  expect(await savedGain(page, 500)).toBe(manual500);
+  expect((await savedPreset(page)).manual.find(item => item.hz === 16000).gain).toBe(2);
 });

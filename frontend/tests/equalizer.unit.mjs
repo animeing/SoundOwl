@@ -6,6 +6,7 @@ import { StereoAudioEqualizerComposite } from '../src/audio/effect/equalizer/Ste
 import {
   MANUAL_PRESET_NAME,
   gainsForSelection,
+  isGainEdited,
   parsePresetState,
   presetGainsForBands,
   presetNamesWithManual,
@@ -179,4 +180,12 @@ test('the selected preset and Manual values survive a reload, and broken storage
 test('Manual is listed once, after the bundled presets', () => {
   assert.deepEqual(presetNamesWithManual({ Flat: [], Rock: [], Manual: [] }), ['Flat', 'Rock', MANUAL_PRESET_NAME]);
   assert.deepEqual(presetNamesWithManual(null), [MANUAL_PRESET_NAME]);
+});
+
+test('isGainEdited ignores slider notifications that only echo the value the screen already set', () => {
+  assert.equal(isGainEdited(-3, -3), false, 'showing or applying a preset echoes the same value');
+  assert.equal(isGainEdited(2, '2'), false, 'the attribute value arrives as a string');
+  assert.equal(isGainEdited(0, Number.NaN), false);
+  assert.equal(isGainEdited(-3, -2.5), true, 'a drag changes the value');
+  assert.equal(isGainEdited(0, 15), true);
 });

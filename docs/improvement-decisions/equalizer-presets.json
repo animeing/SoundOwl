@@ -68,6 +68,11 @@
       "kind": "test",
       "reference": "frontend/tests/equalizer-preset.spec.mjs",
       "finding": "プリセットを選ぶと音の保存値が変わり、再読込後も選択が残り、Manual で元の値に戻ることを確認する操作テストを追加した。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/base.js ProgressComposite（attributeChangedCallback → queueValueUpdate → update）",
+      "finding": "slider-value をプログラムから書き換えた時にも valueSet を出すため、変化の無い通知を区別する必要がある。"
     }
   ],
   "completion": {
@@ -87,8 +92,8 @@
     ],
     "review": {
       "challenge": "既存の audioParam を壊さないか、保存値が無い・壊れている利用者で表示や音が変わらないか、プリセットの帯域が合わない場合に音が崩れないか、Equalizer 画面の基準画像が変わらないか、Manual が選択肢に重複しないかを反証した。",
-      "finding": "audioParam の形式は変えていない。保存が無い・壊れている場合は現在の設定を Manual として扱い、表示は従来どおり Manual。帯域はイコライザー側に合わせ、無い帯域は0dB。初期表示のDOM（13帯域のスライダーと Manual の選択）は変わらない。Manual は一覧の末尾に1つだけ置く。",
-      "response": "純粋関数に切り出して単体テストし、画面操作は Playwright で確認する。スライダー操作で Manual へ切り替わる処理は custom element の操作が必要なため、単体テストで保持の仕組みを、画面テストでプリセットと Manual の往復を確認した。",
+      "finding": "audioParam の形式は変えていない。保存が無い・壊れている場合は現在の設定を Manual として扱い、表示は従来どおり Manual。帯域はイコライザー側に合わせ、無い帯域は0dB。初期表示のDOM（13帯域のスライダーと Manual の選択）は変わらない。Manual は一覧の末尾に1つだけ置く。 Codex のレビューで、sw-h-progress は表示時やプリセット選択で値を入れた時にも valueSet を出すため、プリセットを選ぶとすぐ Manual に戻り Manual の値も上書きされる点の指摘を受け、base.js の ProgressComposite で確認した。",
+      "response": "純粋関数に切り出して単体テストし、画面操作は Playwright で確認する。スライダー操作で Manual へ切り替わる処理は custom element の操作が必要なため、単体テストで保持の仕組みを、画面テストでプリセットと Manual の往復を確認した。 画面が持つ値と同じ値の通知は利用者の操作ではないとして無視する isGainEdited を足し、単体テストと、スライダー操作で Manual に切り替わる画面テストを追加した。",
       "verified_against_source": "SettingEqualizerComponent.vue、equalizerPreset.js、AudioEqualizerComponent.js、register.js、プリセットJSON、契約テストの検査内容を照合し、ローカルで単体テストとビルドを確認した。"
     },
     "remaining": [],
