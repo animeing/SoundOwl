@@ -1737,7 +1737,9 @@ export class ProgressComposite extends HTMLElement {
   }
 
   getOffset(event) {
-    return this.mousePosition.localMousePosition(event).x;
+    // offsetLeft は offsetParent からの位置なので、親が画面左端に無い狭い画面では押した位置と値がずれる。
+    // clientX と同じく画面基準の getBoundingClientRect で、要素の左端からの距離を求める。
+    return Math.max(0, event.clientX - this.getBoundingClientRect().left);
   }
 
   update(value = this.sliderValue) {
