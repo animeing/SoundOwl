@@ -45,6 +45,8 @@ chmod 755 make.sh
 - Backend API: `http://<server-ip>:3000/`
 - WebSocket: `ws://<server-ip>:8080/`
 
+MariaDB（3306）と Redis（6379）は、サーバー自身からの管理・診断用に `127.0.0.1` だけへ公開します。家庭内の別の端末から直接接続する必要がある場合は、`docker-compose.override.yml` などで公開先を明示的に変更してください。
+
 ## 初期設定
 
 1. ブラウザで `http://<server-ip>/` を開きます。
