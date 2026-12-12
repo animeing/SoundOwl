@@ -97,6 +97,12 @@ class SoundOwlRepository {
   /** @param {string} name 作成するプレイリスト名。 @param {string[]} soundHashes 並び順どおりの sound_hash 配列。 @returns {Promise<void>} playlist_data と playlist を登録し、値は返しません。 */
   createPlaylist(name, soundHashes) { return this.playlist.createPlaylist(name, soundHashes); }
 
+  /** @param {string} name プレイリスト名。 @param {number} limit 最大件数。 @returns {Promise<string[]>} 代表画像に使う album_hash を曲順で返します。 */
+  listPlaylistArtAlbumHashes(name, limit) { return this.playlist.listPlaylistArtAlbumHashes(name, limit); }
+
+  /** @param {string} name プレイリスト名。 @param {Buffer} art PNG 画像。 @returns {Promise<void>} playlist_data.art を更新します。 */
+  updatePlaylistArt(name, art) { return this.playlist.updatePlaylistArt(name, art); }
+
   /** @param {string} name 削除するプレイリスト名。 @returns {Promise<void>} playlist_data を削除し、値は返しません。 */
   deletePlaylist(name) { return this.playlist.deletePlaylist(name); }
 

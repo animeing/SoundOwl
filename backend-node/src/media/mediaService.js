@@ -29,11 +29,13 @@ class MediaService {
    * @param {Function} dependencies.redis.getCachedAlbum albumHash の cache 済みアルバム情報を取得します。
    * @param {Function} dependencies.redis.cacheAlbum albumHash に対応するアルバム情報を cache します。
    * @param {string} dependencies.blankImagePath アートが存在しない場合に返す代替画像ファイルパス。
+   * @param {{refresh:(playlistName:string)=>Promise<Buffer>}} [dependencies.playlistArtService] 代表画像が未作成の既存プレイリストに画像を作って保存するサービス。
    */
-  constructor({ repository, redis, blankImagePath }) {
+  constructor({ repository, redis, blankImagePath, playlistArtService = null }) {
     this.repository = repository;
     this.redis = redis;
     this.blankImagePath = blankImagePath;
+    this.playlistArtService = playlistArtService;
   }
 
   /**
@@ -58,7 +60,7 @@ class MediaService {
   }
 
   /**
-   * プレイリスト名から代表画像を取得します。未指定または画像なしの場合は代替画像を返します。
+   * プレイリスト名から代表画像を取得します。未指定・未登録、または画像を作れない場合は代替画像を返します。
    * @param {string|null|undefined} playlistName 画像を取得するプレイリスト名。
    * @returns {Promise<{status:number,mime:string,body:Buffer,cacheLoad?:boolean}>} 配信する画像本文、MIME、HTTP status。
    */
@@ -67,7 +69,18 @@ class MediaService {
       return this.blankImage();
     }
     const playlist = await this.repository.findPlaylistData(playlistName);
-    if (!playlist?.art) {
+    if (!playlist) {
+      return this.blankImage();
+    }
+    if (!playlist.art) {
+      // 作成時に画像を作っていなかった既存プレイリストは、初回表示時に作って保存する。
+      if (this.playlistArtService) {
+        try {
+          return { status: 200, mime: 'image/png', body: await this.playlistArtService.refresh(playlistName) };
+        } catch (error) {
+          console.error('Playlist art generation failed:', playlistName, error);
+        }
+      }
       return this.blankImage();
     }
     return { status: 200, mime: 'image/png', body: playlist.art };

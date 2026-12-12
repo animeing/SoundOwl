@@ -23,6 +23,7 @@ function createApiHandlers(deps) {
     registrar,
     failureStore,
     mediaService,
+    playlistArtService,
     pulseStore,
     fontPath,
     placeholderImagePath,
@@ -254,6 +255,12 @@ function createApiHandlers(deps) {
               return json({ status: 'error', detail: 'A song is no longer available. Refresh the playlist and try again.' }, 422);
             }
             throw error;
+          }
+          // PHP版と同じく作成時に代表画像を作る。失敗してもプレイリストは使えるため作成は成功として返す。
+          try {
+            await playlistArtService?.refresh(form.playlist_name);
+          } catch (artError) {
+            console.error('Playlist art generation failed:', form.playlist_name, artError);
           }
           return json({ status: 'success', detail: 'playlist created.' });
         case 'delete':
