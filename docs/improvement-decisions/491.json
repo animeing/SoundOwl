@@ -47,7 +47,7 @@
   "rationale": "利用者の報告どおり、Node版は作成時に代表画像を作らない。PHP版の処理を同じ配置・同じ保存先で戻せば、PHP版のときと同じ見た目に戻る。既存プレイリストは同名で作り直せないため、表示時に未作成のものだけ作って保存する復旧経路を加えた。",
   "comparison_result": "変更前は作成後も art が NULL で代替画像（1024x1024）が返った。変更後は作成直後に200x200のPNGが保存され、JPEG・PNGのアートがPHP版と同じ位置（先頭アルバムが最前面の(0,0)、以降21pxずつ右下の背面）に重なることを手元の ffmpeg で確認した。",
   "unresolved": [],
-  "next_check": "CIの単体テストと、Docker上の実DB・ffmpeg を使う契約テストで、作成直後の代表画像が200x200のPNGになることを確認する。",
+  "next_check": "本PRの確認はcompletionに記録した。",
   "evidence": [
     {
       "kind": "history",
@@ -64,5 +64,41 @@
       "reference": "backend-node/test/playlist-art.test.js（node:test で実行）と手元の ffmpeg 6.1 での合成",
       "finding": "配置計算、ffmpeg 引数、一時ファイル削除、失敗時の代替画像、作成時の生成と失敗時の成功応答を確認。赤JPEG・青PNG・緑PNGで200x200 rgb24 のPNGがPHP版の配置で出力された。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "PHP版で動いていたときと同じように、プレイリスト作成時に代表画像を作る",
+        "delivered": "作成成功後に、曲順で最初の5アルバムのアートを200x200の黒地へ150x150に縮小して21pxずつずらして重ね、先頭アルバムが手前（0,0）に来るPNGを playlist_data.art に保存する。PHP版と同じく、JPEG・PNG以外のアートは描かずに位置だけ進める。",
+        "evidence": "削除コミット bcd8be5 の親にあるPHP版の作成処理と配置計算を照合した。backend-node/test/playlist-art.test.js で5件時の位置（5番目84・2番目21・1番目0）、2件時の位置63、ffmpeg 引数と一時ファイル削除を確認した。手元の ffmpeg で赤JPEG・青PNG・緑PNGを合成し、PHP版と同じ重なり順の200x200 PNGを目視で確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "画像生成に失敗してもプレイリスト作成自体は成功させる",
+        "delivered": "作成後の画像生成を try/catch で囲み、失敗はログに残して作成成功を返す。",
+        "evidence": "backend-node/test/api-handlers.test.js の 'playlist create generates playlist art and still succeeds when generation fails' が成功した（Backend Contract run 49009563200 の npm test、18ファイル全件成功）。",
+        "status": "met"
+      },
+      {
+        "requested": "既に画像のないプレイリストも表示できるようにする",
+        "delivered": "代表画像の取得時に art が空なら生成を試み、成功すれば保存して返す。失敗時は従来の空白画像を返す。",
+        "evidence": "playlist-art.test.js の MediaService の初回生成と失敗時の空白画像のテストが成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "実DBとDockerのffmpegで作成直後の代表画像が作られることを確認する",
+        "delivered": "契約テストで、プレイリスト作成直後に /img/playlist_art.php が200x200のPNGを返すことを検査する。空白画像は1024x1024のため区別できる。",
+        "evidence": "PR #529 の Backend Contract run 49009563200（契約テスト38件成功、失敗0）、Docker run 49009563156、判断記録 run 49009563224 が成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "PHP版と重なり順・ずれ幅が逆になっていないか、アルバムが5未満やアート形式が不明な場合に位置がずれないか、ffmpeg 失敗や空出力で作成全体が失敗しないか、一時ファイルが残らないか、空白画像のままでも契約テストが誤って成功しないかを反証した。",
+      "finding": "当初の単体テストは2件時の位置を0と誤って想定しており、PHP版の計算（105から21ずつ引く）では63になる。空白画像は1024x1024で、200x200の検査で区別できる。Codexレビューで完了記録の欠落を指摘された。",
+      "response": "テストの期待値をPHP版の計算に合わせて63に直した。失敗時は作成成功を維持して空白画像に戻し、一時ディレクトリは finally で削除する。完了記録を追加した。",
+      "verified_against_source": "PHP版（bcd8be5の親）の作成処理と画像合成、backend-node の handlers.js・mediaService.js・playlistRepository.js・server.js、Dockerfile の ffmpeg 導入を照合し、手元の ffmpeg 合成結果とPR #529のCI（Backend Contract、Docker、判断記録）を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
