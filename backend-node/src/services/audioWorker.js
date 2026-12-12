@@ -4,14 +4,16 @@ class AudioWorker {
    * @param {{redis:{popAudioProcessing:Function,acknowledgeAudioProcessing:Function,requeueAudioProcessing:Function},
    * repository:{findSoundByHash:Function,updateLoudness:Function},
    * analyzeLoudness:Function,failureStore?:{record:Function,resolve:Function}|null,
-   * lockService?:{beginStep2:()=>()=>void}|null}} dependencies
+   * lockService?:{beginStep2:()=>()=>void}|null,onDataChanged?:(()=>void)|null}} dependencies
+   * onDataChanged は解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使います。
    */
-  constructor({ redis, repository, analyzeLoudness, failureStore = null, lockService = null }) {
+  constructor({ redis, repository, analyzeLoudness, failureStore = null, lockService = null, onDataChanged = null }) {
     this.redis = redis;
     this.repository = repository;
     this.analyzeLoudness = analyzeLoudness;
     this.failureStore = failureStore;
     this.lockService = lockService;
+    this.onDataChanged = onDataChanged;
   }
 
   /** Claim one job. A crash leaves it in the processing list for startup recovery. */
@@ -42,6 +44,11 @@ class AudioWorker {
         loudness = await this.analyzeLoudness(job.file_path);
         if (loudness.mean_volume !== null) {
           await this.repository.updateLoudness(job.hash, loudness.mean_volume);
+          try {
+            this.onDataChanged?.();
+          } catch (notifyError) {
+            console.error('Analysis count notification failed:', notifyError);
+          }
         }
       } catch (error) {
         await this.failureStore?.record(2, job.file_path, 'Could not analyze or save audio loudness.');

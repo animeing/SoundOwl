@@ -10,10 +10,30 @@
 class LockService {
   /**
    * Step1/Step2 の実行中カウンタを 0 で初期化します。
+   * @param {{onChange?:((step:1|2,running:boolean)=>void)|null}} [options] Step1/Step2 の実行中かどうかが切り替わった時に、段階と切り替わり後の状態を渡して呼ぶ関数。
+   * WebSocket で登録中表示をすぐ切り替えるために使い、カウンタが増減しても状態が同じなら呼びません。
    */
-  constructor() {
+  constructor({ onChange = null } = {}) {
     this.step1Count = 0;
     this.step2Count = 0;
+    this.onChange = onChange;
+  }
+
+  /**
+   * カウンタ変更前後で実行中かどうかが変わった時だけ onChange を呼びます。
+   * @param {1|2} step 変化した段階。
+   * @param {number} before 変更前のカウンタ。
+   * @param {number} after 変更後のカウンタ。
+   * @returns {void}
+   */
+  notifyIfToggled(step, before, after) {
+    if ((before > 0) !== (after > 0) && this.onChange) {
+      try {
+        this.onChange(step, after > 0);
+      } catch (error) {
+        console.error('Lock status notification failed:', error);
+      }
+    }
   }
 
   /**
@@ -36,8 +56,11 @@ class LockService {
    */
   beginStep1() {
     this.step1Count += 1;
+    this.notifyIfToggled(1, this.step1Count - 1, this.step1Count);
     return () => {
+      const before = this.step1Count;
       this.step1Count = Math.max(0, this.step1Count - 1);
+      this.notifyIfToggled(1, before, this.step1Count);
     };
   }
 
@@ -47,8 +70,11 @@ class LockService {
    */
   beginStep2() {
     this.step2Count += 1;
+    this.notifyIfToggled(2, this.step2Count - 1, this.step2Count);
     return () => {
+      const before = this.step2Count;
       this.step2Count = Math.max(0, this.step2Count - 1);
+      this.notifyIfToggled(2, before, this.step2Count);
     };
   }
 }
