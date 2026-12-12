@@ -66,6 +66,8 @@ npm ci --prefix frontend
 npm run build --prefix frontend
 ```
 
+`npm run build` は配布用の production モードでビルドします。デバッグしやすい development モードのビルドが必要な場合は `npm run build:dev --prefix frontend` を使ってください。
+
 バックエンドの詳細は [backend-node/README.md](backend-node/README.md) を参照してください。  
 API 互換性や移行確認の観点は [docs/backend-migration-readiness-evidence.md](docs/backend-migration-readiness-evidence.md) と [docs/backend-c0-contract.md](docs/backend-c0-contract.md) にまとめています。
 
