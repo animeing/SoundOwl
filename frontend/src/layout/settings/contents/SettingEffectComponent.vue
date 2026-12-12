@@ -9,13 +9,16 @@
               <v-expansion-panel-title style="background: inherit;">
                 <div class="d-flex align-center justify-space-between w-100">
                   <span>SoundSculpt</span>
-                  <v-switch
-                    v-model="isUseSoundSculpt"
-                    class="effect-toggle ms-4 flex-shrink-0"
-                    color="primary"
-                    hide-details
-                    @update:modelValue="toggleEffect"
-                  ></v-switch>
+                  <!-- パネル見出しの中にあるため、切り替えのクリックで見出しの開閉まで動かないよう伝播を止める -->
+                  <div class="effect-toggle-wrapper flex-shrink-0" @click.stop @keydown.stop>
+                    <v-switch
+                      v-model="isUseSoundSculpt"
+                      class="effect-toggle ms-4 flex-shrink-0"
+                      color="primary"
+                      hide-details
+                      @update:modelValue="toggleEffect"
+                    ></v-switch>
+                  </div>
                 </div>
               </v-expansion-panel-title>
               <v-expansion-panel-text>
@@ -28,13 +31,16 @@
               <v-expansion-panel-title style="background: inherit;">
                 <div class="d-flex align-center justify-space-between w-100">
                   <span>Loudness Normalization</span>
-                  <v-switch
-                    v-model="isUseLoudnessNormalization"
-                    class="effect-toggle ms-4 flex-shrink-0"
-                    color="primary"
-                    hide-details
-                    @update:modelValue="toggleLoudnessNormalization"
-                  ></v-switch>
+                  <!-- パネル見出しの中にあるため、切り替えのクリックで見出しの開閉まで動かないよう伝播を止める -->
+                  <div class="effect-toggle-wrapper flex-shrink-0" @click.stop @keydown.stop>
+                    <v-switch
+                      v-model="isUseLoudnessNormalization"
+                      class="effect-toggle ms-4 flex-shrink-0"
+                      color="primary"
+                      hide-details
+                      @update:modelValue="toggleLoudnessNormalization"
+                    ></v-switch>
+                  </div>
                 </div>
               </v-expansion-panel-title>
               <v-expansion-panel-text>
