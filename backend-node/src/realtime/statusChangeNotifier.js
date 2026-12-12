@@ -91,4 +91,36 @@ class StatusChangeNotifier {
   }
 }
 
-export { StatusChangeNotifier };
+/**
+ * LockService の切り替わりを通知器へ渡す関数を作ります。
+ * Step1 の開始・終了と、Step2 の処理が始まった瞬間は画面を待たせないよう即時に送ります。
+ * Step2 は曲ごとに終了と開始を繰り返すため、終了は間引きに乗せ、その終了がまだ送られていない間の再開始は
+ * 画面が登録中表示のままなので即時に送らず同じ間引きにまとめます。こうしないと待ち行列を流す間、
+ * 曲ごとに件数集計の SQL と全 client への送信が走ります。
+ * @param {StatusChangeNotifier} notifier 通知器。
+ * @returns {(step:number,running:boolean)=>void} LockService の onChange に渡す関数。
+ */
+function createLockChangeHandler(notifier) {
+  let step2FinishUnsent = false;
+  notifier.subscribe(() => {
+    step2FinishUnsent = false;
+  });
+  return (step, running) => {
+    if (step !== 2) {
+      notifier.notifyNow();
+      return;
+    }
+    if (!running) {
+      step2FinishUnsent = true;
+      notifier.notifyChanged();
+      return;
+    }
+    if (step2FinishUnsent) {
+      notifier.notifyChanged();
+      return;
+    }
+    notifier.notifyNow();
+  };
+}
+
+export { StatusChangeNotifier, createLockChangeHandler };

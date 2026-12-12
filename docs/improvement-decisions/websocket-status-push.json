@@ -68,6 +68,11 @@
       "kind": "test",
       "reference": "backend-node/test/status-change-push.test.js（ローカル vitest）",
       "finding": "19ファイル105件が成功。新規コードの分岐はすべて通過。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/status-change-push.test.js（Codexレビュー指摘への対応）",
+      "finding": "Step2 の終了が未送信の間の再開始は間引きにまとめ、100件の短い処理でも間隔内の送信は増えない。件数集計の途中で後発の配信が先に送られた場合、古い状態は送らない。"
     }
   ],
   "completion": {
@@ -93,8 +98,8 @@
     ],
     "review": {
       "challenge": "件数変化のたびに送ると登録中にSQLと送信が増えすぎないか、Step2が1曲ごとに終了・開始して表示がちらつかないか、通知の失敗で登録が止まらないか、最後の件数が届かずに古い値が残らないか、既存APIや定期配信を壊していないかを反証した。",
-      "finding": "件数変化は最大毎秒2回に間引かれ、最後の変化は予約送信で必ず届く。Step2の終了は間引きに乗るため1曲ごとの二重送信は起きない。通知関数の例外は各所で捕捉される。定期配信・接続直後の送信・HTTP APIは変更していない。",
-      "response": "間引き間隔を WEBSOCKET_CHANGE_THROTTLE_MS で調整可能にし、停止時に予約送信を取り消すようにした。",
+      "finding": "件数変化は最大毎秒2回に間引かれ、最後の変化は予約送信で必ず届く。Step2の終了は間引きに乗るため1曲ごとの二重送信は起きない。通知関数の例外は各所で捕捉される。定期配信・接続直後の送信・HTTP APIは変更していない。 Codex のレビューで、待ち行列を流す間に Step2 の再開始ごとに即時送信される点と、重なった配信で古い状態が最後に届く点の指摘を受けた。",
+      "response": "間引き間隔を WEBSOCKET_CHANGE_THROTTLE_MS で調整可能にし、停止時に予約送信を取り消すようにした。 Step2 は終了が未送信の間の再開始を間引きにまとめ（createLockChangeHandler）、WebSocket 配信は開始順の番号で古い状態を捨てるようにし、それぞれテストを追加した。",
       "verified_against_source": "server.js の配線、LockService・SoundRegistrar・AudioWorker の通知位置、statusWebSocket.js の配信処理、frontend/src/websocket.js の受信処理を照合し、ローカルの vitest で確認した。"
     },
     "remaining": [],

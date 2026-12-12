@@ -19,7 +19,7 @@ import { LockService } from './api/lockService.js';
 import { createApiHandlers } from './api/handlers.js';
 import { createHttpServer } from './api/httpServer.js';
 import { createStatusWebSocket } from './realtime/statusWebSocket.js';
-import { StatusChangeNotifier } from './realtime/statusChangeNotifier.js';
+import { StatusChangeNotifier, createLockChangeHandler } from './realtime/statusChangeNotifier.js';
 import { createWorkerLoop } from './runtime/workerLoop.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -52,10 +52,8 @@ async function buildRuntime(env = process.env) {
   const settingsStore = createSettingsStore(config.settingsPath);
   const statusChanges = new StatusChangeNotifier({ minIntervalMs: config.websocket.changeThrottleMs });
   // 登録の開始・終了は画面の登録中表示を待たせないよう即時に送る。
-  // Step2 は曲ごとに終了と開始を繰り返すため、終了だけは件数と同じ間引きに乗せて曲ごとの二重送信を避ける。
-  const lockService = new LockService({
-    onChange: (step, running) => (step === 2 && !running ? statusChanges.notifyChanged() : statusChanges.notifyNow()),
-  });
+  // Step2 の曲ごとの終了と再開始は間引きにまとめる（createLockChangeHandler を参照）。
+  const lockService = new LockService({ onChange: createLockChangeHandler(statusChanges) });
   const registrar = new SoundRegistrar({
     repository,
     redis,

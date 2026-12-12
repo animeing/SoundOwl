@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { StatusChangeNotifier } from '../src/realtime/statusChangeNotifier.js';
+import { StatusChangeNotifier, createLockChangeHandler } from '../src/realtime/statusChangeNotifier.js';
 import { LockService } from '../src/api/lockService.js';
 import { AudioWorker } from '../src/services/audioWorker.js';
 import { SoundRegistrar } from '../src/services/soundRegistrar.js';
@@ -254,7 +254,7 @@ test('a registration start reaches connected WebSocket clients without waiting f
     clock: () => 1,
   });
   notifier.subscribe(() => websocket.broadcastStatus());
-  lock.onChange = (step, running) => (step === 2 && !running ? notifier.notifyChanged() : notifier.notifyNow());
+  lock.onChange = createLockChangeHandler(notifier);
   const client = { readyState: 1, sent: [], send(payload) { this.sent.push(JSON.parse(payload)); } };
   websocket.server.clients.add(client);
 
@@ -266,4 +266,92 @@ test('a registration start reaches connected WebSocket clients without waiting f
   assert.equal(client.sent.at(-1).context.regist_status, false);
   assert.equal(client.sent.length, 2);
   notifier.cancelPending();
+});
+
+test('Step2 restarts while its finish is still waiting are folded into the throttled send', () => {
+  const timers = fakeTimers();
+  const notifier = new StatusChangeNotifier({ minIntervalMs: 500, ...timers });
+  const calls = [];
+  notifier.subscribe(() => calls.push(timers.state.now));
+  const lock = new LockService({ onChange: createLockChangeHandler(notifier) });
+
+  const releaseFirst = lock.beginStep2();
+  assert.deepEqual(calls, [1000], 'the first start of the queue goes out at once');
+  releaseFirst();
+  for (let i = 0; i < 100; i += 1) {
+    const release = lock.beginStep2();
+    release();
+  }
+  assert.deepEqual(calls, [1000], '100 quick jobs send nothing more within the interval');
+  assert.equal(timers.state.timers.length, 1, 'they share one trailing send');
+
+  timers.state.now = 1500;
+  timers.state.timers[0].fn();
+  assert.deepEqual(calls, [1000, 1500]);
+
+  timers.state.now = 1600;
+  const releaseAfterIdle = lock.beginStep2();
+  assert.deepEqual(calls, [1000, 1500, 1600], 'a start after the finish was sent goes out at once');
+  releaseAfterIdle();
+  notifier.cancelPending();
+});
+
+test('Step1 start and finish stay immediate even while a Step2 finish is waiting', () => {
+  const timers = fakeTimers();
+  const notifier = new StatusChangeNotifier({ minIntervalMs: 500, ...timers });
+  const calls = [];
+  notifier.subscribe(() => calls.push(timers.state.now));
+  const lock = new LockService({ onChange: createLockChangeHandler(notifier) });
+
+  lock.beginStep2()();
+  assert.equal(calls.length, 1);
+  assert.equal(timers.state.timers.length, 1, 'the Step2 finish waits');
+  timers.state.now = 1100;
+  const release = lock.beginStep1();
+  assert.deepEqual(calls, [1000, 1100]);
+  assert.deepEqual(timers.state.cleared, [timers.state.timers[0]], 'the immediate send carries the waiting finish');
+  timers.state.now = 1200;
+  release();
+  assert.deepEqual(calls, [1000, 1100, 1200]);
+});
+
+test('an older status that finishes collecting late is not sent over a newer one', async () => {
+  class FakeServer extends EventEmitter {
+    constructor() {
+      super();
+      this.clients = new Set();
+    }
+  }
+  const lock = new LockService();
+  let releaseSlow;
+  const slow = new Promise((resolve) => { releaseSlow = resolve; });
+  let calls = 0;
+  const websocket = createStatusWebSocket({
+    port: 8080,
+    WebSocketServerImpl: FakeServer,
+    clock: () => 1,
+    statusProvider: async () => {
+      const status = await lock.status();
+      calls += 1;
+      if (calls === 1) {
+        await slow;
+      }
+      return { ...status };
+    },
+  });
+  const client = { readyState: 1, sent: [], send(payload) { this.sent.push(JSON.parse(payload)); } };
+  websocket.server.clients.add(client);
+
+  const release = lock.beginStep1();
+  const startBroadcast = websocket.broadcastStatus();
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await websocket.broadcastStatus();
+  releaseSlow();
+  await startBroadcast;
+  assert.deepEqual(client.sent.map((message) => message.context.regist_status), [false],
+    'the finished state stays on the screen');
+
+  await websocket.broadcastStatus('hello');
+  assert.equal(client.sent.at(-1).context.message, 'hello', 'client messages are still relayed');
 });
