@@ -73,6 +73,11 @@
       "kind": "code",
       "reference": "frontend/src/base.js ProgressComposite（attributeChangedCallback → queueValueUpdate → update）",
       "finding": "slider-value をプログラムから書き換えた時にも valueSet を出すため、変化の無い通知を区別する必要がある。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/base.js ProgressComposite.getOffset と MousePosition.localMousePosition",
+      "finding": "clientX から offsetLeft を引いており、offsetParent が画面左端に無いと要素内の位置にならない。"
     }
   ],
   "completion": {
@@ -85,15 +90,15 @@
       },
       {
         "requested": "Manual を選んだ時の登録の甘い実装の修正",
-        "delivered": "プリセット選択を音へ反映して保存するようにし、スライダー操作で Manual に切り替えてその値を保存し、Manual を選ぶと保存した値に戻るようにした。選択中のプリセット名も保存して再表示時に復元する。",
-        "evidence": "equalizer.unit.mjs の Manual 保持・復元・保存値のテストが成功。equalizer-preset.spec.mjs をCIの Frontend Layout で実行する。",
+        "delivered": "プリセット選択を音へ反映して保存するようにし、スライダー操作で Manual に切り替えてその値を保存し、Manual を選ぶと保存した値に戻るようにした。選択中のプリセット名も保存して再表示時に復元する。 狭い画面ではスライダーを押した位置と保存される値がずれていたため、sw-h-progress の位置計算を画面基準に直した。",
+        "evidence": "equalizer.unit.mjs の Manual 保持・復元・保存値のテストが成功。equalizer-preset.spec.mjs をCIの Frontend Layout で実行する。 3699471 のCIで 390px・320px 幅だけ、左寄りを押したのに 500Hz が -4.3 や +3.9 で保存されて画面テストが失敗したことを確認し、修正後のCIで全幅の成功を確認する。",
         "status": "met"
       }
     ],
     "review": {
       "challenge": "既存の audioParam を壊さないか、保存値が無い・壊れている利用者で表示や音が変わらないか、プリセットの帯域が合わない場合に音が崩れないか、Equalizer 画面の基準画像が変わらないか、Manual が選択肢に重複しないかを反証した。",
-      "finding": "audioParam の形式は変えていない。保存が無い・壊れている場合は現在の設定を Manual として扱い、表示は従来どおり Manual。帯域はイコライザー側に合わせ、無い帯域は0dB。初期表示のDOM（13帯域のスライダーと Manual の選択）は変わらない。Manual は一覧の末尾に1つだけ置く。 Codex のレビューで、sw-h-progress は表示時やプリセット選択で値を入れた時にも valueSet を出すため、プリセットを選ぶとすぐ Manual に戻り Manual の値も上書きされる点の指摘を受け、base.js の ProgressComposite で確認した。",
-      "response": "純粋関数に切り出して単体テストし、画面操作は Playwright で確認する。スライダー操作で Manual へ切り替わる処理は custom element の操作が必要なため、単体テストで保持の仕組みを、画面テストでプリセットと Manual の往復を確認した。 画面が持つ値と同じ値の通知は利用者の操作ではないとして無視する isGainEdited を足し、単体テストと、スライダー操作で Manual に切り替わる画面テストを追加した。",
+      "finding": "audioParam の形式は変えていない。保存が無い・壊れている場合は現在の設定を Manual として扱い、表示は従来どおり Manual。帯域はイコライザー側に合わせ、無い帯域は0dB。初期表示のDOM（13帯域のスライダーと Manual の選択）は変わらない。Manual は一覧の末尾に1つだけ置く。 Codex のレビューで、sw-h-progress は表示時やプリセット選択で値を入れた時にも valueSet を出すため、プリセットを選ぶとすぐ Manual に戻り Manual の値も上書きされる点の指摘を受け、base.js の ProgressComposite で確認した。 3699471 のCIで、狭い画面（390px・320px）だけスライダーの左寄りを押しても値が中央寄りや右寄りで保存された。ProgressComposite の位置計算が offsetLeft（offsetParent からの位置）と clientX（画面基準）を引き算していたため、親要素が画面左端に無いと押した位置と値がずれていた。",
+      "response": "純粋関数に切り出して単体テストし、画面操作は Playwright で確認する。スライダー操作で Manual へ切り替わる処理は custom element の操作が必要なため、単体テストで保持の仕組みを、画面テストでプリセットと Manual の往復を確認した。 画面が持つ値と同じ値の通知は利用者の操作ではないとして無視する isGainEdited を足し、単体テストと、スライダー操作で Manual に切り替わる画面テストを追加した。 ProgressComposite.getOffset を getBoundingClientRect().left 基準に直した。縦スライダー（sw-v-progress）はもともと getBoundingClientRect 基準で、再生位置バー（sw-audio-progress）も同じ計算を使うため、親が画面左端に無い場合のずれが同様に直る。",
       "verified_against_source": "SettingEqualizerComponent.vue、equalizerPreset.js、AudioEqualizerComponent.js、register.js、プリセットJSON、契約テストの検査内容を照合し、ローカルで単体テストとビルドを確認した。"
     },
     "remaining": [],
