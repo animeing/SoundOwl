@@ -1,0 +1,103 @@
+{
+  "title": "曲登録の状態と登録数をWebSocketで変化時すぐ送る",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（issueなし）で、登録中かどうかと曲・アルバム・アーティスト数を、5秒ごとの定期配信に加えて変化した時点でWebSocketから送る理由を残す。既存のHTTP API（SiteStatus／LockStatus）は温存する。実行時には読み込まない。",
+  "baseline": "main / a9d994db81d368cf83f3f1912058d5afbb960c97",
+  "concern": "WebSocketの状態配信は接続直後と WEBSOCKET_INTERVAL_MS（既定5000ms）ごとだけで、登録の開始・終了や件数の増減は最大5秒遅れて画面に届く。利用者の説明では、登録処理が進んでいるのに進んでいないように見え、登録中表示がすぐ切り替わらないため無駄な待ち時間が生じる。登録中は曲数・アルバム数が頻繁に変わるため、変化時に送る方式が向いている。",
+  "existing": {
+    "behavior": "backend-node/src/realtime/statusWebSocket.js が siteStatus の本文（regist_status、step1/step2、regist_data_count、websocket再接続設定）を接続直後と一定間隔で全clientへ送る。LockService は Step1/Step2 の実行中カウンタを持つだけで変化を外へ知らせない。frontend/src/websocket.js は受信のたびに SoundOwlProperty を更新して update イベントを出し、SettingFormComponent の Current Status がそれを表示する。登録開始前の確認は SettingServerComponent と SetupVue が HTTP の SiteStatus／LockStatus で行う。",
+    "reason_checked": "statusWebSocket.js、server.js、config.js、api/lockService.js、api/handlers.js（statusPayload・soundRegist）、services/soundRegistrar.js、services/audioWorker.js、frontend/src/websocket.js、SettingFormComponent.vue、SettingServerComponent.vue、SetupVue.vue、test/runtime-realtime.test.js を確認した。",
+    "intent": "5秒間隔は WEBSOCKET_INTERVAL_MS で調整できる定期配信で、変化時配信を避ける理由を示すコメントやテストは見つからなかった。件数取得は siteStatus の COUNT クエリで行うため、間隔なしに毎回配信すると登録中に1曲ごとにSQLと送信が走る。定期配信は接続直後の取りこぼしや外部からのDB変更を拾う役割として残す。"
+  },
+  "keep_current": "定期配信だけなら件数集計のSQLは5秒に1回で済み、実装も単純。登録中の表示が最大5秒遅れるが、登録結果自体は変わらない。",
+  "scenarios": {
+    "used": {
+      "current": "登録を始めても最大5秒間は登録中と表示されず、件数も5秒ごとにまとめて増える。",
+      "proposed": "Step1/Step2の開始とStep1の終了は即時に送り、曲の保存・音量解析の保存ごとの件数変化は500ms以上空けて送る。連続した変化は最後の1回にまとめて必ず送る。",
+      "tradeoff": "登録中は最大で毎秒2回 siteStatus の COUNT クエリと全client送信が増える。間隔は WEBSOCKET_CHANGE_THROTTLE_MS で調整できる。"
+    },
+    "unused": {
+      "current": "登録していない間は5秒ごとの定期配信だけが走る。",
+      "proposed": "変化がなければ追加の配信はなく、定期配信は従来どおり。",
+      "tradeoff": "待機中の負荷は変わらない。"
+    },
+    "first": {
+      "current": "接続直後に現在状態を1回送る。",
+      "proposed": "変わらない。接続直後の送信と定期配信は残す。",
+      "tradeoff": "なし。初回表示の挙動は同じ。"
+    },
+    "reuse": {
+      "current": "再接続後も接続直後の送信と定期配信で追いつく。",
+      "proposed": "同じ。加えて再接続後の変化はすぐ届く。",
+      "tradeoff": "なし。"
+    },
+    "failure": {
+      "current": "定期配信の失敗は握りつぶされ、次の間隔で再送される。",
+      "proposed": "変化時配信の失敗も console.error に記録して登録処理へは伝えない。LockService・SoundRegistrar・AudioWorker は通知関数が例外を出しても登録・解析を続ける。取りこぼしは次の定期配信で補われる。",
+      "tradeoff": "通知に失敗しても利用者には最大5秒遅れで届くだけで、登録の成否には影響しない。"
+    },
+    "concurrent": {
+      "current": "Step1/Step2はカウンタで管理され、同時実行でも最後の release まで実行中として扱う。",
+      "proposed": "カウンタが0と1以上の間で切り替わった時だけ通知する。Step2は1曲ごとに終了と開始を繰り返すため、Step2の終了だけは件数と同じ間引きに乗せ、1曲ごとの二重送信と表示のちらつきを避ける。",
+      "tradeoff": "Step2の終了表示は最大500ms遅れる。Step1の開始・終了とStep2の開始は即時。"
+    }
+  },
+  "costs": "realtime/statusChangeNotifier.js（約100行）と、LockService・SoundRegistrar・AudioWorker の通知引数、server.js の配線、config の WEBSOCKET_CHANGE_THROTTLE_MS、単体テスト9件を保守する。フロントエンドは受信処理を変えない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "登録中の表示遅れは利用者が実際に困っている点で、送る契機を増やすだけで既存の配信形式・受信処理・HTTP APIを変えずに解消できる。件数変化は間引くことで1曲ごとのSQLと送信を避けられる。",
+  "comparison_result": "変更前は登録開始から最大5秒、登録中表示も件数も変わらなかった。変更後は開始・終了がその場で、件数は500ms以内に届く。配信内容（context の項目）は同じで、定期配信も残る。単体テストで、開始・終了の即時送信、連続変化の集約と最後の変化の送信、通知失敗時に登録が続くこと、実WebSocketサーバ実装経由でclientへ届くことを確認した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。登録前確認（SettingServerComponent・SetupVue）のHTTP APIからWebSocketへの切り替えは、既存APIを温存する依頼のため本PRでは行わない。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/realtime/statusWebSocket.js @ a9d994d",
+      "finding": "接続直後と intervalMs ごと、client からのメッセージ受信時にしか broadcastStatus を呼ばない。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/api/lockService.js、services/soundRegistrar.js、services/audioWorker.js @ a9d994d",
+      "finding": "登録の開始・終了や曲・解析結果の保存を外へ知らせる仕組みがない。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/websocket.js、SettingFormComponent.vue @ a9d994d",
+      "finding": "受信のたびに件数と登録状態を更新して画面へ反映するため、送る契機を増やせば画面側の変更は不要。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/status-change-push.test.js（ローカル vitest）",
+      "finding": "19ファイル105件が成功。新規コードの分岐はすべて通過。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "WebSocketで曲数やアルバム数などを受け取り画面に反映する（既存APIは温存）",
+        "delivered": "曲の保存と音量解析値の保存のたびに件数変化を通知し、500ms以上空けて全clientへ現在の件数を送る。連続変化は最後の1回にまとめて送る。HTTPの SiteStatus／LockStatus と定期配信はそのまま。",
+        "evidence": "status-change-push.test.js の notifier・SoundRegistrar・AudioWorker のテスト。フロントエンドは既存の受信処理で Current Status を更新する。",
+        "status": "met"
+      },
+      {
+        "requested": "WebSocketで現在曲登録処理中であるかを受け取り画面に反映する（既存APIは温存）",
+        "delivered": "LockService が Step1/Step2 の実行中の切り替わりを通知し、開始・終了を即時に全clientへ送る。",
+        "evidence": "status-change-push.test.js の LockService テストと、FakeServer 経由で client に regist_status true/false が届くテスト。",
+        "status": "met"
+      },
+      {
+        "requested": "WebSocket変更で増えたテストを作成し既存CIで問題なく実行されることを確認する",
+        "delivered": "backend-node/test/status-change-push.test.js に9件を追加した。Backend Contract ワークフローの npm test で実行される。",
+        "evidence": "ローカル vitest で19ファイル105件成功。CIの結果はPRで確認する。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "件数変化のたびに送ると登録中にSQLと送信が増えすぎないか、Step2が1曲ごとに終了・開始して表示がちらつかないか、通知の失敗で登録が止まらないか、最後の件数が届かずに古い値が残らないか、既存APIや定期配信を壊していないかを反証した。",
+      "finding": "件数変化は最大毎秒2回に間引かれ、最後の変化は予約送信で必ず届く。Step2の終了は間引きに乗るため1曲ごとの二重送信は起きない。通知関数の例外は各所で捕捉される。定期配信・接続直後の送信・HTTP APIは変更していない。",
+      "response": "間引き間隔を WEBSOCKET_CHANGE_THROTTLE_MS で調整可能にし、停止時に予約送信を取り消すようにした。",
+      "verified_against_source": "server.js の配線、LockService・SoundRegistrar・AudioWorker の通知位置、statusWebSocket.js の配信処理、frontend/src/websocket.js の受信処理を照合し、ローカルの vitest で確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

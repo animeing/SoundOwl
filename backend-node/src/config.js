@@ -15,7 +15,7 @@ const __dirname = path.dirname(__filename);
  * @property {string} placeholderImagePath フロントから直接取得する代替 WebP 画像のパス。
  * @property {string} settingsPath JSON 設定ファイルのパス。
  * @property {{allowOrigins:string[]}} cors API、画像、音声、WebSocket の CORS 許可 Origin 一覧。
- * @property {{enabled:boolean,host:string,port:number,intervalMs:number}} websocket WebSocket サーバの起動可否、待受、配信間隔。
+ * @property {{enabled:boolean,host:string,port:number,intervalMs:number,changeThrottleMs:number}} websocket WebSocket サーバの起動可否、待受、定期配信間隔、登録数変化の配信を間引く最短間隔。
  * @property {{enabled:boolean,timeoutSeconds:number,idleDelayMs:number,errorDelayMs:number}} worker 音量解析ワーカーの起動可否、ロック期限、待機時間。
  */
 
@@ -55,6 +55,7 @@ function loadConfig(env = process.env) {
       host: env.WEBSOCKET_HOST || env.HOST || '0.0.0.0',
       port: Number(env.WEBSOCKET_PORT || 8080),
       intervalMs: Number(env.WEBSOCKET_INTERVAL_MS || 5000),
+      changeThrottleMs: Number(env.WEBSOCKET_CHANGE_THROTTLE_MS || 500),
     },
     worker: {
       enabled: env.WORKER_ENABLED !== 'false',

@@ -19,6 +19,7 @@ import { LockService } from './api/lockService.js';
 import { createApiHandlers } from './api/handlers.js';
 import { createHttpServer } from './api/httpServer.js';
 import { createStatusWebSocket } from './realtime/statusWebSocket.js';
+import { StatusChangeNotifier } from './realtime/statusChangeNotifier.js';
 import { createWorkerLoop } from './runtime/workerLoop.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -49,12 +50,18 @@ async function buildRuntime(env = process.env) {
   const redis = await createRedisClient(config.redis);
   await redis.recoverAudioProcessing();
   const settingsStore = createSettingsStore(config.settingsPath);
-  const lockService = new LockService();
+  const statusChanges = new StatusChangeNotifier({ minIntervalMs: config.websocket.changeThrottleMs });
+  // 登録の開始・終了は画面の登録中表示を待たせないよう即時に送る。
+  // Step2 は曲ごとに終了と開始を繰り返すため、終了だけは件数と同じ間引きに乗せて曲ごとの二重送信を避ける。
+  const lockService = new LockService({
+    onChange: (step, running) => (step === 2 && !running ? statusChanges.notifyChanged() : statusChanges.notifyNow()),
+  });
   const registrar = new SoundRegistrar({
     repository,
     redis,
     metadataReader: readMetadata,
     failureStore,
+    onDataChanged: () => statusChanges.notifyChanged(),
   });
   const playlistArtService = new PlaylistArtService({ repository });
   const mediaService = new MediaService({ repository, redis, blankImagePath: config.blankImagePath, playlistArtService });
@@ -90,12 +97,16 @@ async function buildRuntime(env = process.env) {
     intervalMs: config.websocket.intervalMs,
     statusProvider: () => handlers.siteStatus().then((response) => response.body),
   }) : null;
+  if (websocket) {
+    statusChanges.subscribe(() => websocket.broadcastStatus());
+  }
   const worker = new AudioWorker({
     redis,
     repository,
     analyzeLoudness,
     failureStore,
     lockService,
+    onDataChanged: () => statusChanges.notifyChanged(),
   });
   let partitionTimer = null;
   const workerLoop = config.worker.enabled ? createWorkerLoop({
@@ -137,6 +148,7 @@ async function buildRuntime(env = process.env) {
       if (workerLoop) {
         workerLoop.stop();
       }
+      statusChanges.cancelPending();
       const closeHttp = new Promise((resolve, reject) => {
         httpServer.close((error) => (error ? reject(error) : resolve()));
       });
