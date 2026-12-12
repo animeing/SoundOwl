@@ -70,3 +70,30 @@ test('orderAlbumArtists uses song artists alone when the album has no representa
     'a representative with no matching songs is still shown',
   );
 });
+
+test('listAlbums still returns the page with representative artists when the artist query fails', async () => {
+  const db = fakeDb({
+    albums: [
+      { album_key: ALBUM_KEY_OMNIBUS, title: 'Omnibus', artist_id: 'artist-a', artist_name: 'Artist A' },
+    ],
+    soundArtists: [],
+  });
+  const originalQuery = db.query;
+  db.query = async (sql, params) => {
+    if (sql.includes('FROM sound_link')) {
+      db.queries.push({ sql, params });
+      throw new Error('aggregation failed');
+    }
+    return originalQuery(sql, params);
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const albums = await new AlbumRepository(db).listAlbums(0, 50);
+    assert.equal(db.queries.length, 2);
+    assert.deepEqual(albums[0].artist, { artist_id: 'artist-a', artist_name: 'Artist A' });
+    assert.deepEqual(albums[0].artists, [{ artist_id: 'artist-a', artist_name: 'Artist A' }]);
+    assert.equal(warn.mock.calls.length, 1, 'the failure is logged');
+  } finally {
+    warn.mockRestore();
+  }
+});

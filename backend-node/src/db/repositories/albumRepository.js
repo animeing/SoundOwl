@@ -25,13 +25,20 @@ class AlbumRepository {
      * listAlbums は、指定条件に一致するデータ一覧を取得します。
      * artist は album 登録時の代表アーティストで、従来の応答互換のため残します。
      * artists はアルバムに収録された曲のアーティスト全員で、オムニバスのように曲ごとにアーティストが違うアルバムの表示に使います。
+     * 収録アーティストの集計に失敗した時は、artists を代表アーティストだけにして一覧を返します。
      * @param {number} start 取得範囲の開始位置または offset。
      * @param {number} end 取得範囲の終了位置または limit。
      * @returns {Promise<unknown[]>} 条件に一致したデータ一覧。
      */
     async listAlbums(start, end) {
     const albums = await queryRows(this.db, 'SELECT a.*, r.artist_name FROM album a LEFT JOIN artist r ON a.artist_id = r.artist_id LIMIT ? OFFSET ?', [end, start]);
-    const artistsByAlbum = await this.listAlbumArtists(albums.map((album) => album.album_key));
+    let artistsByAlbum = new Map();
+    try {
+      artistsByAlbum = await this.listAlbumArtists(albums.map((album) => album.album_key));
+    } catch (error) {
+      // 収録アーティストの集計は表示を補うだけなので、失敗しても一覧は代表アーティストだけで返す。
+      console.warn('album artists aggregation failed; falling back to representative artists', error);
+    }
     return albums.map((album) => {
       const representative = {
         artist_id: album.artist_id,

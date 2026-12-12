@@ -47,7 +47,8 @@ test('the album list shows every artist of an album whose songs are by different
   });
   await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/album_list'));
 
-  const items = page.locator('.audio-item');
+  // 読み込み中の表示（LoadingListComponent）も .audio-item を持つため、アルバムのボタンだけを数える。
+  const items = page.locator('button.audio-item');
   await expect(items).toHaveCount(3);
   await expect(items.nth(0).locator('.audio-infomation')).toHaveText('Artist A / Artist B / Artist C');
   await expect(items.nth(0).locator('.audio-infomation')).toHaveAttribute('data-hint', 'Artist A / Artist B / Artist C');
