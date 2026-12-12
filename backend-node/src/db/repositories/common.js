@@ -36,12 +36,15 @@ function mapSoundRecord(row) {
 
 /**
  * API に返す hash と日時をフロント互換形式へ変換します。
+ * 音声ファイルのサーバー上のパス（data_link）は画面で使わない内部情報のため応答から除きます。
+ * 再生・再登録など内部処理は整形前の DB 行から data_link を読みます。
  * @param {DbRow} row sound_hash、album_hash、artist_id、日時列を含む可能性がある DB 行。
- * @returns {DbRow} hash 列を圧縮表現にし、Date を yyyy-MM-dd HH:mm:ss へ整形した行。
+ * @returns {DbRow} data_link を除き、hash 列を圧縮表現にし、Date を yyyy-MM-dd HH:mm:ss へ整形した行。
  */
 function mapHashFields(row) {
+  const { data_link: _dataLink, ...publicRow } = row;
   return {
-    ...row,
+    ...publicRow,
     add_time: normalizeDateTime(row.add_time),
     play_date: normalizeDateTime(row.play_date),
     sound_hash: compressNullableHash(row.sound_hash),

@@ -12,6 +12,7 @@ import { readMetadata } from './audio/metadata.js';
 import { SoundRegistrar } from './services/soundRegistrar.js';
 import { AudioWorker } from './services/audioWorker.js';
 import { MediaService } from './media/mediaService.js';
+import { PlaylistArtService } from './media/playlistArt.js';
 import { createSettingsStore } from './api/settingsStore.js';
 import { PulseStore } from './api/pulseStore.js';
 import { LockService } from './api/lockService.js';
@@ -55,7 +56,8 @@ async function buildRuntime(env = process.env) {
     metadataReader: readMetadata,
     failureStore,
   });
-  const mediaService = new MediaService({ repository, redis, blankImagePath: config.blankImagePath });
+  const playlistArtService = new PlaylistArtService({ repository });
+  const mediaService = new MediaService({ repository, redis, blankImagePath: config.blankImagePath, playlistArtService });
   const handlers = createApiHandlers({
     repository,
     settingsStore,
@@ -72,6 +74,7 @@ async function buildRuntime(env = process.env) {
     registrar,
     failureStore,
     mediaService,
+    playlistArtService,
     pulseStore: new PulseStore(path.resolve(__dirname, '../../audio_pulse')),
     lockService,
     fontPath: path.resolve(__dirname, '../assets/fontisto.ttf'),
