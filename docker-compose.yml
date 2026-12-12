@@ -63,7 +63,8 @@ services:
       MYSQL_PASSWORD: sound
       MYSQL_ROOT_HOST: "%"
     ports:
-      - "3306:3306"
+      # ホスト上の管理・診断用。家庭内LANへ公開しないよう127.0.0.1に限定する。
+      - "127.0.0.1:3306:3306"
     hostname: soundowl-db
     restart: always
     networks:
@@ -77,7 +78,8 @@ services:
     container_name: soundowl-redis
     hostname: soundowl-redis
     ports:
-      - "6379:6379"
+      # Redisは認証なしのため、ホスト外から接続できないよう127.0.0.1に限定する。
+      - "127.0.0.1:6379:6379"
     networks:
       - app-network
     volumes:
