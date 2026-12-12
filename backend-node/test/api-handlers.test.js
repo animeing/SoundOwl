@@ -326,6 +326,22 @@ test('playlist create returns actionable constraint errors and propagates unexpe
   await assert.rejects(playlistAction({ form }), (error) => error === unexpected);
 });
 
+test('playlist create generates playlist art and still succeeds when generation fails', async () => {
+  const repository = { createPlaylist: vi.fn(async () => {}) };
+  const playlistArtService = { refresh: vi.fn(async () => Buffer.from('png')) };
+  const { playlistAction } = createApiHandlers({ repository, playlistArtService });
+  const form = { method: 'create', playlist_name: 'Evening', sounds: [compressHash('a'.repeat(40))] };
+
+  assert.deepEqual(await playlistAction({ form }), json({ status: 'success', detail: 'playlist created.' }));
+  assert.deepEqual(playlistArtService.refresh.mock.calls, [['Evening']]);
+
+  playlistArtService.refresh.mockRejectedValueOnce(new Error('ffmpeg failed'));
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  assert.deepEqual(await playlistAction({ form }), json({ status: 'success', detail: 'playlist created.' }));
+  assert.equal(errorSpy.mock.calls.length, 1);
+  errorSpy.mockRestore();
+});
+
 test('sound played reports an unknown sound without exposing other DB failures', async () => {
   const repository = { incrementPlayCount: vi.fn() };
   const { soundPlayed } = createApiHandlers({ repository });

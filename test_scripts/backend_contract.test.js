@@ -626,6 +626,14 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
   const createdSounds = await fetchJson('/api/playlist_action.php', formRequest({ method: 'sounds', name: 'contract-created' }));
   assert.deepEqual(createdSounds.json.map((record) => record.sound_hash), [fixtureHash('h01'), fixtureHash('h05')]);
 
+  // PHP版と同じく、作成時に200x200の代表画像を作って保存する。
+  const createdArt = await fetch(`${BASE_URL}/img/playlist_art.php?playlist=contract-created`);
+  const createdArtBuffer = Buffer.from(await createdArt.arrayBuffer());
+  assert.equal(createdArt.status, 200);
+  assertPngResponse(createdArt, createdArtBuffer);
+  assert.equal(createdArtBuffer.readUInt32BE(16), 200, 'playlist art width');
+  assert.equal(createdArtBuffer.readUInt32BE(20), 200, 'playlist art height');
+
   const duplicate = await fetchText('/api/playlist_action.php', playlistCreateRequest(
     'contract-created',
     [fixtureHash('h02')],

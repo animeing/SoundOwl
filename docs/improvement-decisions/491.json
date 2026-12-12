@@ -1,0 +1,68 @@
+{
+  "title": "プレイリスト作成時にPHP版と同じ代表画像を作って保存する",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#491 の不具合について、PHP版で動いていた代表画像の作成をNode版へ同じ配置で戻す判断と、既存プレイリストの復旧方法を残す。実行時には読み込まない。",
+  "baseline": "main / 9cc61276ed8ee20d072cb35ad720b5fa8732133f",
+  "concern": "Node版へ移行してから、新しく作ったプレイリストの代表画像が作られず、一覧には常に代替画像が表示される。利用者からの報告で、PHP版では作られていた。",
+  "existing": {
+    "behavior": "PlaylistRepository.createPlaylist は playlist_data と playlist の行を登録するだけで art を設定しない。MediaService.getPlaylistArt は art が無ければ代替画像を返す。",
+    "reason_checked": "削除コミット bcd8be5 の親にある PHP版の api/playlist_action.php（createImageData）、img/playlist_art.php、parts/db/dao/VPlaylistDao.php（getAlbumArts）と、Node版の handlers.js、playlistRepository.js、mediaService.js、server.js、Dockerfile、契約テストを確認した。",
+    "intent": "PHP版は作成時に、プレイリストの曲順で album_hash が NULL でないアルバムを重複なく最大5件取り、逆順に200x200の黒い下地へ150x150へ縮小したJPEG・PNGのアートを(84,84)から21pxずつ左上へずらして重ね、PNGを playlist_data.art に保存していた。Node版への移行でこの処理だけが移されなかったと判断した。意図的に外した記述は確認できない。"
+  },
+  "keep_current": "作成処理が画像合成の分だけ遅くならず、ffmpeg の失敗が作成処理に関わらない。代替画像でもプレイリストの再生・操作はできる。",
+  "scenarios": {
+    "used": {
+      "current": "アルバムアートのある曲でプレイリストを作っても代替画像になる。",
+      "proposed": "作成直後にPHP版と同じ配置で代表画像を作って保存する。合成はバックエンドのコンテナに既に入っている ffmpeg で行い、新しい依存パッケージは追加しない。",
+      "tradeoff": "作成要求ごとに ffmpeg を1回起動するため、作成の応答がその分遅くなる。PHP版も作成時に同期で作っていた。"
+    },
+    "unused": {
+      "current": "プレイリストを作らない利用には関係しない。",
+      "proposed": "画像の生成はプレイリスト作成時と、画像が未作成の既存プレイリストを初めて表示したときだけ行う。再生・検索には負担を足さない。",
+      "tradeoff": "通常の再生・一覧表示に不利益はない。"
+    },
+    "first": {
+      "current": "作成直後から代替画像が表示される。",
+      "proposed": "作成応答の前に画像を保存するため、一覧の初回表示から代表画像が出る。アートを持つアルバムが無い場合はPHP版と同じく黒い画像になる。",
+      "tradeoff": "アートの無い曲だけのプレイリストは、代替画像ではなくPHP版と同じ黒い画像になる。"
+    },
+    "reuse": {
+      "current": "Node版で作った既存プレイリストは art が NULL のまま残り、同じ名前では作り直せない（409）。",
+      "proposed": "art が NULL の既存プレイリストは、代表画像を初めて要求されたときに作って保存し、以後は保存済みの画像を返す。",
+      "tradeoff": "既存プレイリストの初回表示で1回だけ ffmpeg が動く。利用者が作り直す必要はない。"
+    },
+    "failure": {
+      "current": "画像が無くても代替画像で操作できる。",
+      "proposed": "画像生成や保存に失敗しても作成は成功として返し、ログに残す。表示時の生成に失敗した場合は代替画像を返す。一時ファイルは成功・失敗にかかわらず削除する。",
+      "tradeoff": "失敗時は従来と同じ代替画像に戻るだけで、プレイリスト作成やアルバムアート配信は壊れない。生成に失敗した既存プレイリストは表示のたびに再試行する。"
+    },
+    "concurrent": {
+      "current": "代表画像を書き込む処理は無い。",
+      "proposed": "生成は作成のトランザクション確定後に行う。同じプレイリストの初回表示が同時に来た場合は同じ画像を二重に作って同じ行へ上書きするだけで、整合は崩れない。",
+      "tradeoff": "同時要求でも ffmpeg が数回動くだけで、ロックや新しい状態は増やさない。"
+    }
+  },
+  "costs": "media/playlistArt.js（配置計算と ffmpeg 合成、約130行）、リポジトリの取得・更新メソッド2つ、作成時と初回表示時の呼出し、単体テストと契約テストの確認を保守する。ffmpeg はバックエンドの Docker イメージに既に入っている。画像は1プレイリスト1枚で、PHP版と同じ保存先を使う。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者の報告どおり、Node版は作成時に代表画像を作らない。PHP版の処理を同じ配置・同じ保存先で戻せば、PHP版のときと同じ見た目に戻る。既存プレイリストは同名で作り直せないため、表示時に未作成のものだけ作って保存する復旧経路を加えた。",
+  "comparison_result": "変更前は作成後も art が NULL で代替画像（1024x1024）が返った。変更後は作成直後に200x200のPNGが保存され、JPEG・PNGのアートがPHP版と同じ位置（先頭アルバムが最前面の(0,0)、以降21pxずつ右下の背面）に重なることを手元の ffmpeg で確認した。",
+  "unresolved": [],
+  "next_check": "CIの単体テストと、Docker上の実DB・ffmpeg を使う契約テストで、作成直後の代表画像が200x200のPNGになることを確認する。",
+  "evidence": [
+    {
+      "kind": "history",
+      "reference": "bcd8be5^:api/playlist_action.php、img/playlist_art.php、parts/db/dao/VPlaylistDao.php",
+      "finding": "PHP版は create のたびに createImageData で最大5件のアルバムアートを合成し、playlist_data.art へ保存していた。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/playlistRepository.js、src/api/handlers.js、src/media/mediaService.js @ 9cc6127",
+      "finding": "createPlaylist は art を設定せず、getPlaylistArt は art が無いと代替画像を返す。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/playlist-art.test.js（node:test で実行）と手元の ffmpeg 6.1 での合成",
+      "finding": "配置計算、ffmpeg 引数、一時ファイル削除、失敗時の代替画像、作成時の生成と失敗時の成功応答を確認。赤JPEG・青PNG・緑PNGで200x200 rgb24 のPNGがPHP版の配置で出力された。"
+    }
+  ]
+}

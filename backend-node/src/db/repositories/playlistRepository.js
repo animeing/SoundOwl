@@ -78,6 +78,38 @@ class PlaylistRepository {
   }
 
   /**
+   * 代表画像に使うアルバムを、プレイリストの曲順で重複なく取得する。
+   * PHP版の VPlaylistDao::getAlbumArts と同じく album_hash が NULL の曲は除き、最初に現れた位置で並べる。
+   *
+   * @param {string} name playlist名。
+   * @param {number} limit 最大件数。
+   * @returns {Promise<string[]>} album_hash（album.album_key）の配列。
+   */
+  async listPlaylistArtAlbumHashes(name, limit) {
+    const rows = await queryRows(
+      this.db,
+      `SELECT album_hash FROM v_playlist
+        WHERE play_list = ? AND album_hash IS NOT NULL
+        GROUP BY album_hash
+        ORDER BY MIN(sound_point) ASC
+        LIMIT ?`,
+      [name, limit],
+    );
+    return rows.map((row) => row.album_hash);
+  }
+
+  /**
+   * playlist_data に代表画像を保存する。
+   *
+   * @param {string} name playlist名。
+   * @param {Buffer} art PNG 画像。
+   * @returns {Promise<void>} 保存完了時にresolve。
+   */
+  async updatePlaylistArt(name, art) {
+    await queryRows(this.db, 'UPDATE playlist_data SET art = ? WHERE play_list = ?', [art, name]);
+  }
+
+  /**
    * playlistを削除する。
    *
    * @param {string} name playlist名。
