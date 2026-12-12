@@ -134,6 +134,7 @@ function assertJsonContentType(response) {
 }
 
 function assertSoundRecord(record) {
+  assert.equal(Object.hasOwn(record, 'data_link'), false, 'data_link must not be exposed');
   assert.equal(typeof record.sound_hash, 'string');
   assert.ok(record.sound_hash.length > 0);
   assertDateTimeString(record.add_time, 'add_time');
@@ -156,6 +157,7 @@ function assertSoundRecord(record) {
 }
 
 function assertSoundDetailRecord(record) {
+  assert.equal(Object.hasOwn(record, 'data_link'), false, 'data_link must not be exposed');
   assert.equal(typeof record.sound_hash, 'string');
   assert.ok(record.sound_hash.length > 0);
   assertDateTimeString(record.add_time, 'add_time');
@@ -194,6 +196,7 @@ function assertAlbumListItem(record) {
 }
 
 function assertHistoryRecord(record) {
+  assert.equal(Object.hasOwn(record, 'data_link'), false, 'data_link must not be exposed');
   assert.equal(typeof record.id, 'number');
   assert.equal(typeof record.sound_hash, 'string');
   assert.ok(record.sound_hash.length > 0);
@@ -593,6 +596,7 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
   const sounds = await fetchJson('/api/playlist_action.php', formRequest({ method: 'sounds', name: 'fixture-list' }));
   assert.deepEqual(sounds.json.map((record) => record.title), ['Alpha Track Two', 'Needle Song One']);
   assert.deepEqual(sounds.json.map((record) => record.sound_hash), [fixtureHash('h02'), fixtureHash('h05')]);
+  assert.ok(sounds.json.every((record) => !Object.hasOwn(record, 'data_link')), 'playlist sounds must not expose data_link');
 
   const missingName = await fetch(`${BASE_URL}/api/playlist_action.php`, formRequest({ method: 'sounds' }));
   assert.equal(missingName.status, 400);
