@@ -1,0 +1,107 @@
+{
+  "title": "Equalizer のプリセットを増やし、プリセット選択と Manual の保存を直す",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（issueなし）で、Equalizer のプリセットを Flat 以外にも用意し、Manual を選んだ時の登録の甘い実装を直す理由を残す。実行時には読み込まない。",
+  "baseline": "main / a9d994db81d368cf83f3f1912058d5afbb960c97",
+  "concern": "プリセットは Flat だけで、しかも 31Hz・62Hz を含む10帯域で書かれており、イコライザーが実際に持つ13帯域（8Hz〜24kHz）と一致しない。プリセットを選んでも画面のスライダーが入れ替わるだけで音には反映されず保存もされない。Manual は画面を開いた時点の配列を指すだけで、プリセットを選んだ後にスライダーを動かしても Manual の値は更新されず、選択中のプリセットも保存されない。",
+  "existing": {
+    "behavior": "SettingEqualizerComponent.vue は mounted で audio.equalizer の13帯域を hzArray に写し、プリセットを取得して presets['Manual'] = hzArray を足す。changedPreset は hzArray を選んだプリセットの複製に置き換えるだけで、gainsUpdate は呼ばれない。valueChange はスライダーの帯域を音へ反映して audioParam を保存する。",
+    "reason_checked": "SettingEqualizerComponent.vue、AudioEqualizerComponent.js（13帯域、未知の帯域は setGain で無視）、StereoAudioEqualizerComposite.js、utilization/register.js の audioParamSave／audioParamLoad、backend-node/assets/sound_equalizer_preset.json、backend の soundEqualizerPreset、test_scripts/backend_contract.test.js のプリセット検査、frontend/tests/layout-synthetic-mocks.mjs のプリセット、tests/equalizer.unit.mjs を確認した。",
+    "intent": "プリセットを音へ反映しない理由や、帯域を変えた理由を示すコメント・テストはない。gainsUpdate が定義だけされて呼ばれていないことから、反映処理の呼び忘れと判断した。プリセットの帯域は PHP 時代の10帯域の名残と判断した。"
+  },
+  "keep_current": "変更しなければ保存形式は audioParam だけで済む。ただしプリセットは事実上機能しない。",
+  "scenarios": {
+    "used": {
+      "current": "プリセットを選んでもスライダーが変わるだけで音は変わらず、再読込で元に戻る。",
+      "proposed": "プリセットを選ぶと13帯域へ合わせた値を音と画面に反映し、audioParam と選択中のプリセット名を保存する。スライダーを動かすと Manual に切り替わり、その値を Manual として保存する。Manual を選ぶと保存した Manual の値に戻る。",
+      "tradeoff": "保存項目が localStorage の equalizerPreset に1つ増える。プリセット選択中にスライダーを動かすと Manual の旧値はその時点の値で上書きされる。"
+    },
+    "unused": {
+      "current": "Equalizer 画面を開かなければ audioParam の値で再生する。",
+      "proposed": "変わらない。audioParam の形式も同じ。",
+      "tradeoff": "なし。"
+    },
+    "first": {
+      "current": "初回は Manual と表示される。",
+      "proposed": "保存が無ければ現在の設定を Manual として扱い、従来どおり Manual と表示する。",
+      "tradeoff": "なし。"
+    },
+    "reuse": {
+      "current": "再表示すると選択は常に Manual に戻る。",
+      "proposed": "保存したプリセット名と Manual の値を読み、選択状態を復元する。保存したプリセットがサーバー側から消えていれば、音を変えずに Manual へ戻す。",
+      "tradeoff": "なし。"
+    },
+    "failure": {
+      "current": "プリセット取得に失敗すると選択肢が空になる。",
+      "proposed": "変わらない。保存値が壊れていれば現在の設定を Manual として扱う。",
+      "tradeoff": "なし。"
+    },
+    "concurrent": {
+      "current": "複数タブで開くと最後に保存した audioParam が残る。",
+      "proposed": "プリセット状態も同様に最後の保存が残る。",
+      "tradeoff": "なし。"
+    }
+  },
+  "costs": "プリセット18種のJSON、純粋関数をまとめた equalizerPreset.js、画面の変更、単体テスト5件と Playwright の操作テスト1件を保守する。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "既存の gainsUpdate を呼び、帯域をイコライザーの13帯域へ合わせ、Manual を独立した値として保存するだけで、プリセットと Manual が期待どおりに動く。プリセットはサーバーのJSONを増やすだけで、APIの形式は変えない。",
+  "comparison_result": "変更前はプリセット選択が音に反映されず、帯域も一致せず、Manual は画面を開いた時点の値に固定されていた。変更後はプリセットが13帯域で音へ反映・保存され、スライダー操作で Manual に切り替わり、Manual を選ぶと保存した値に戻り、再読込後も選択が残る。単体テスト（node --test tests/equalizer.unit.mjs）11件が成功し、webpack のビルドが成功した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/contents/SettingEqualizerComponent.vue @ a9d994d",
+      "finding": "changedPreset が hzArray を置き換えるだけで gainsUpdate を呼ばず、presets['Manual'] は mounted 時の配列を指す。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/audio/effect/equalizer/AudioEqualizerComponent.js、backend-node/assets/sound_equalizer_preset.json @ a9d994d",
+      "finding": "イコライザーは8Hz〜24kHzの13帯域で、プリセットは31Hz・62Hzを含む10帯域のため一部の帯域が無視される。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/equalizer.unit.mjs（ローカル node --test）",
+      "finding": "同梱プリセットが13帯域・±15dB以内であること、帯域合わせ、Manual の保持と復元、保存値の読み書きと破損時の扱いを確認し、11件成功。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/equalizer-preset.spec.mjs",
+      "finding": "プリセットを選ぶと音の保存値が変わり、再読込後も選択が残り、Manual で元の値に戻ることを確認する操作テストを追加した。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/base.js ProgressComposite（attributeChangedCallback → queueValueUpdate → update）",
+      "finding": "slider-value をプログラムから書き換えた時にも valueSet を出すため、変化の無い通知を区別する必要がある。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/base.js ProgressComposite.getOffset と MousePosition.localMousePosition",
+      "finding": "clientX から offsetLeft を引いており、offsetParent が画面左端に無いと要素内の位置にならない。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "Equalizer の Preset の充実",
+        "delivered": "Flat に加え、Bass Boost／Bass Reduce／Treble Boost／Treble Reduce／Vocal／Acoustic／Classical／Jazz／Pop／Rock／Electronic／Hip-Hop／Piano／Loudness／Late Night／Small Speakers／Spoken Word の計18種を、イコライザーの13帯域・±15dB以内で用意した。",
+        "evidence": "equalizer.unit.mjs の同梱プリセット検査が成功。実DBの契約テストのプリセット形式検査はCIで確認する。",
+        "status": "met"
+      },
+      {
+        "requested": "Manual を選んだ時の登録の甘い実装の修正",
+        "delivered": "プリセット選択を音へ反映して保存するようにし、スライダー操作で Manual に切り替えてその値を保存し、Manual を選ぶと保存した値に戻るようにした。選択中のプリセット名も保存して再表示時に復元する。 狭い画面ではスライダーを押した位置と保存される値がずれていたため、sw-h-progress の位置計算を画面基準に直した。",
+        "evidence": "equalizer.unit.mjs の Manual 保持・復元・保存値のテストが成功。equalizer-preset.spec.mjs をCIの Frontend Layout で実行する。 3699471 のCIで 390px・320px 幅だけ、左寄りを押したのに 500Hz が -4.3 や +3.9 で保存されて画面テストが失敗したことを確認し、修正後のCIで全幅の成功を確認する。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "既存の audioParam を壊さないか、保存値が無い・壊れている利用者で表示や音が変わらないか、プリセットの帯域が合わない場合に音が崩れないか、Equalizer 画面の基準画像が変わらないか、Manual が選択肢に重複しないかを反証した。",
+      "finding": "audioParam の形式は変えていない。保存が無い・壊れている場合は現在の設定を Manual として扱い、表示は従来どおり Manual。帯域はイコライザー側に合わせ、無い帯域は0dB。初期表示のDOM（13帯域のスライダーと Manual の選択）は変わらない。Manual は一覧の末尾に1つだけ置く。 Codex のレビューで、sw-h-progress は表示時やプリセット選択で値を入れた時にも valueSet を出すため、プリセットを選ぶとすぐ Manual に戻り Manual の値も上書きされる点の指摘を受け、base.js の ProgressComposite で確認した。 3699471 のCIで、狭い画面（390px・320px）だけスライダーの左寄りを押しても値が中央寄りや右寄りで保存された。ProgressComposite の位置計算が offsetLeft（offsetParent からの位置）と clientX（画面基準）を引き算していたため、親要素が画面左端に無いと押した位置と値がずれていた。",
+      "response": "純粋関数に切り出して単体テストし、画面操作は Playwright で確認する。スライダー操作で Manual へ切り替わる処理は custom element の操作が必要なため、単体テストで保持の仕組みを、画面テストでプリセットと Manual の往復を確認した。 画面が持つ値と同じ値の通知は利用者の操作ではないとして無視する isGainEdited を足し、単体テストと、スライダー操作で Manual に切り替わる画面テストを追加した。 ProgressComposite.getOffset を getBoundingClientRect().left 基準に直した。縦スライダー（sw-v-progress）はもともと getBoundingClientRect 基準で、再生位置バー（sw-audio-progress）も同じ計算を使うため、親が画面左端に無い場合のずれが同様に直る。",
+      "verified_against_source": "SettingEqualizerComponent.vue、equalizerPreset.js、AudioEqualizerComponent.js、register.js、プリセットJSON、契約テストの検査内容を照合し、ローカルで単体テストとビルドを確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

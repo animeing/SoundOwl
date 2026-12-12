@@ -193,6 +193,11 @@ function assertAlbumListItem(record) {
   assert.equal(typeof record.artist, 'object');
   assertNullableString(record.artist.artist_id, 'artist.artist_id');
   assert.equal(typeof record.artist.artist_name, 'string');
+  assert.ok(Array.isArray(record.artists), 'artists lists every artist of the album');
+  for (const artist of record.artists) {
+    assert.equal(typeof artist.artist_id, 'string');
+    assert.equal(typeof artist.artist_name, 'string');
+  }
 }
 
 function assertHistoryRecord(record) {
@@ -497,6 +502,10 @@ test('album_list returns fixture albums with artist data and range boundaries', 
     assert.ok(normal.json.some((album) => album.album_key === fixtureHash('album1') && album.artist.artist_name === 'Alpha Artist'));
     assert.ok(normal.json.some((album) => album.album_key === fixtureHash('album2') && album.artist.artist_name === 'Beta Artist'));
     assert.ok(normal.json.some((album) => album.album_key === fixtureHash('album3') && album.artist.artist_name === 'Gamma Artist'));
+    for (const album of normal.json) {
+      assert.deepEqual(album.artists.map((artist) => artist.artist_name), [album.artist.artist_name],
+        'each fixture album has songs by its representative artist only');
+    }
   }
 
   const zero = await fetchJson('/api/album_list.php', formRequest({ start: '0', end: '0' }));

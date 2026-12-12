@@ -42,6 +42,15 @@ import audio from '../../../audio/AudioPlayer';
 import { BaseFrameWork } from '../../../base';
 import { BASE } from '../../../utilization/path';
 import { audioParamSave } from '../../../utilization/register';
+import {
+  EQUALIZER_PRESET_STORAGE_KEY,
+  MANUAL_PRESET_NAME,
+  gainsForSelection,
+  isGainEdited,
+  parsePresetState,
+  presetNamesWithManual,
+  serializePresetState,
+} from '../../../audio/effect/equalizer/equalizerPreset';
 
 
 export default {
@@ -49,13 +58,18 @@ export default {
   data(){
     return {
       hzArray:[],
-      presets:[],
+      presets:{},
       presetNames:[],
-      selectPreset:'Manual'
+      manualGains:[],
+      selectPreset:MANUAL_PRESET_NAME
     };
   },
   mounted() {
     this.hzArray = JSON.parse(JSON.stringify(audio.equalizer.leftEqualizer.gains));
+    const storage = new BaseFrameWork.Storage.Application.LocalStorageMap();
+    const presetState = parsePresetState(storage.get(EQUALIZER_PRESET_STORAGE_KEY), this.hzArray);
+    this.manualGains = presetState.manual;
+    this.selectPreset = presetState.selected;
     let equalizerPreset = new class extends BaseFrameWork.Network.RequestServerBase{
       constructor(){
         super(
@@ -66,27 +80,55 @@ export default {
       }
     };
     equalizerPreset.httpRequestor.addEventListener('success',e=>{
-      this.presets = e.detail.response;
-      this.presets['Manual'] = this.hzArray;
-      this.presetNames = Object.keys(this.presets);
+      this.presets = e.detail.response || {};
+      this.presetNames = presetNamesWithManual(this.presets);
+      if (!this.presetNames.includes(this.selectPreset)) {
+        // 保存していたプリセットがなくなった場合は、今の音を変えずに Manual として扱う。
+        this.manualGains = JSON.parse(JSON.stringify(this.hzArray));
+        this.selectPreset = MANUAL_PRESET_NAME;
+        this.presetStateSave();
+      }
     });
     equalizerPreset.execute();
   },
   methods:{
+    /**
+     * スライダーを動かした帯域を音へ反映し、その時点の設定を Manual として保存します。
+     * プリセットを選んだ状態で動かした場合も Manual に切り替わり、プリセットの値は変わりません。
+     * 表示時やプリセット選択でスライダーへ値を入れた時の通知は値が変わらないため無視します。
+     */
     valueChange(event, value){
+      if (!isGainEdited(value.gain, event.target.sliderValue)) {
+        return;
+      }
       value.gain = (event.target.sliderValue);
       audio.equalizer.applyHzGain({left:{hz:value.hz,gain:value.gain},right:{hz:value.hz,gain:value.gain}});
+      this.selectPreset = MANUAL_PRESET_NAME;
+      this.manualGains = JSON.parse(JSON.stringify(this.hzArray));
       audioParamSave();
+      this.presetStateSave();
     },
+    /**
+     * 選んだプリセット（Manual は保持している Manual の値）を画面と音の両方へ反映し、保存します。
+     */
     changedPreset(){
-      if(this.presets[this.selectPreset] == undefined) {
-        this.selectPreset = 'Manual';
+      const gains = gainsForSelection(this.selectPreset, this.presets, this.manualGains, this.hzArray);
+      if (gains === null) {
+        this.selectPreset = MANUAL_PRESET_NAME;
+        return;
       }
-      this.hzArray = JSON.parse(JSON.stringify(this.presets[this.selectPreset]));
+      this.hzArray = gains;
+      this.gainsUpdate();
+      this.presetStateSave();
     },
     gainsUpdate(){
-      audio.equalizer.monoGains = this.hzArray.slice();
+      const gains = JSON.parse(JSON.stringify(this.hzArray));
+      audio.equalizer.applyEffect({left:gains, right:JSON.parse(JSON.stringify(gains))});
       audioParamSave();
+    },
+    presetStateSave(){
+      const storage = new BaseFrameWork.Storage.Application.LocalStorageMap();
+      storage.set(EQUALIZER_PRESET_STORAGE_KEY, serializePresetState(this.selectPreset, this.manualGains));
     },
     toViewName(val) {
       let hzInt = ~~val;

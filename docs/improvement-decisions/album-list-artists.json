@@ -1,0 +1,91 @@
+{
+  "title": "アルバム一覧で、曲ごとにアーティストが違うアルバムのアーティストを全員表示する",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（issueなし）で、オムニバスアルバムなどでアルバム一覧に代表一組の名前しか出ない問題を直す理由を残す。実行時には読み込まない。",
+  "baseline": "main / a9d994db81d368cf83f3f1912058d5afbb960c97",
+  "concern": "album テーブルは artist_id を 1 つしか持たず、最初に登録された曲のアーティストが代表として入る。アルバム一覧 API はこの代表アーティストだけを返すため、収録曲のアーティストが複数いるアルバムでも一覧には一組の名前しか出ない。",
+  "existing": {
+    "behavior": "SoundRegistrar.findOrCreateAlbum は同名アルバムをアーティスト・画像・年のどれかが一致すれば同じアルバムとして扱い、最初の曲のアーティストを album.artist_id に保存する。AlbumRepository.listAlbums は album と artist を結合し、artist に代表アーティストを 1 件だけ入れて返す。AlbumClipComponent.vue は artist.artist_name をそのまま表示する。",
+    "reason_checked": "soundRegistrar.js の findOrCreateAlbum と isSameAlbum、albumRepository.js、DB 定義の album・sound_link、AlbumList.vue と AlbumClipComponent.vue、契約テストの album_list 検査と seed、layout-synthetic-mocks.mjs の ALBUMS を確認した。",
+    "intent": "代表アーティストを 1 人に絞る理由を示すコメントやテストは無い。画像や年でまとめる isSameAlbum はオムニバスを 1 枚として扱う意図であり、表示側が代表 1 人分しか持たないのはその意図に追いついていないためと判断した。album テーブルの構造は他の画面でも使うため変えない。"
+  },
+  "keep_current": "変更しなければ SQL は 1 本で済むが、オムニバスでは収録アーティストが一覧から分からない。",
+  "scenarios": {
+    "used": {
+      "current": "オムニバスでも代表一組の名前だけが出る。",
+      "proposed": "収録曲のアーティストを代表、曲数の多い順、名前順で「 / 」区切りで全員表示する。",
+      "tradeoff": "1 ページ（50件）ごとに sound_link を集計する SQL が 1 本増える。読む行は album_hash の索引で表示中のアルバムの曲に限る。アーティストが多いと名前が長くなり、表示幅を超えた分は従来どおり省略表示とヒントで扱う。"
+    },
+    "unused": {
+      "current": "アルバム一覧を開かなければ何もしない。",
+      "proposed": "変わらない。",
+      "tradeoff": "アルバム一覧を開かなければ集計 SQL は走らないため、負担は増えない。"
+    },
+    "first": {
+      "current": "1 ページ目で代表アーティストを表示する。",
+      "proposed": "1 ページ目で収録アーティストを表示する。",
+      "tradeoff": "キャッシュが無い一覧取得では、アルバムの SQL の後に集計 SQL を 1 本待つ。sound_link には album_hash の索引が無く、ページを絞っても読む行は全曲分になっていたため、album_hash の先頭64文字の索引を足し、読む行を表示中のアルバムの曲だけにした。既存の DB では起動時に1回だけ索引を作る時間がかかる。"
+    },
+    "reuse": {
+      "current": "一覧は sessionStorage にキャッシュされ、戻ると再取得しない。",
+      "proposed": "変わらない。古い形式のキャッシュに artists が無ければ代表アーティストを表示する。",
+      "tradeoff": "更新直後はタブを開き直すまで古い表示のままのことがある。"
+    },
+    "failure": {
+      "current": "アルバムの SQL が失敗すると一覧取得が失敗する。",
+      "proposed": "アルバムの SQL の失敗は従来どおり一覧取得の失敗。集計 SQL だけが失敗した時は警告を記録し、artists を代表アーティストだけにして一覧を返すため、画面は従来どおり代表一組の名前を表示する。artists を返さない古い応答でも画面は代表アーティストを表示する。",
+      "tradeoff": "集計 SQL が失敗している間は、オムニバスでも代表一組の名前に戻る。失敗はサーバーのログに警告として残るが、画面では区別できない。一覧そのものが出なくなるより影響が小さいため受け入れる。"
+    },
+    "concurrent": {
+      "current": "登録中に一覧を開くと、その時点の代表アーティストを表示する。",
+      "proposed": "その時点の収録曲のアーティストを表示する。",
+      "tradeoff": "登録中は曲の登録が進むと次に一覧を取り直した時に表示が増える。一覧はセッション中キャッシュされるため、その場では古いまま残ることがある。"
+    }
+  },
+  "costs": "アルバム一覧の SQL 1 本、並び順の関数、画面の表示関数、バックエンドの単体テスト4件、契約テストの検査、Playwright の表示テスト1件、sound_link の album_hash 索引（新規 DB は schema SQL、既存 DB は起動時に追加）とその単体テスト4件を保守する。索引の分だけ曲の登録時の書き込みと容量がわずかに増える。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "album テーブルや登録処理を変えず、一覧 API に収録曲から集めた artists を足すだけで直せる。代表の artist は残すため、他の画面や古い応答との互換が保てる。",
+  "comparison_result": "変更前は一覧の artist に代表アーティスト 1 人分だけが入っていた。変更後は artists に収録曲のアーティスト全員が代表を先頭に入り、画面はそれを「 / 」区切りで表示する。artists が無い応答では従来どおり代表を表示する。ローカルで vitest（19ファイル）と webpack のビルドが成功した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/services/soundRegistrar.js、backend-node/src/db/repositories/albumRepository.js @ a9d994d",
+      "finding": "同名アルバムは画像や年が一致すれば別アーティストの曲もまとめるが、album.artist_id は最初の曲のアーティストだけで、一覧 API もそれだけを返す。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/album-list-artists.test.js（ローカル vitest）",
+      "finding": "複数アーティストの並び順、代表アーティストの維持、代表が無い場合、空ページで追加 SQL を出さないことを確認した。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/album-list-artists.spec.mjs",
+      "finding": "一覧で複数アーティストが「 / 」区切りで表示され、単独アーティストと artists の無い応答は従来どおり表示されることを確認する画面テストを追加した。"
+    },
+    {
+      "kind": "code",
+      "reference": "parts/setup/db/soundowl_table_mysql.sql の sound_link",
+      "finding": "album_hash と artist_id に索引が無く、album_hash で絞る集計が表全体を読む。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "オムニバスアルバムなど収録曲が一つのグループではない場合に、アルバムリストの画面に代表一組の名前しか出ない問題を可能であれば修正",
+        "delivered": "アルバム一覧 API が収録曲のアーティスト全員を artists として返し、アルバムリストの画面がそれを「 / 」区切りで表示するようにした。",
+        "evidence": "album-list-artists.test.js がローカルで成功。契約テストと album-list-artists.spec.mjs は CI で確認する。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "既存の応答や画面を壊さないか、ページごとの SQL が曲数に比例して増えないか、代表アーティストが曲に残っていない場合やタグの無い曲が混ざる場合に表示が崩れないか、アルバム一覧の基準画像が変わらないかを反証した。",
+      "finding": "artist はそのまま残し、artists を足すだけ。追加 SQL はページごとに 1 本で、50 件分を IN でまとめる。artist_id の無い曲は集計から外し、代表アーティストは曲に残っていなくても先頭に表示する。基準画像の模擬データは artists を持たないため表示は変わらない。 Codex のレビューで、初回取得の待ち時間と集計 SQL が失敗した時に一覧全体が失敗する点が比較で「なし」になっているとの指摘を受けた。 続く Codex のレビューで、sound_link に album_hash の索引が無く、1 ページ分に絞っても集計 SQL が全曲を読むため、スクロールのたびにライブラリ全体を読む負担が増えるとの指摘を受け、schema SQL で album_hash に索引が無いことを確認した。",
+      "response": "並び順を orderAlbumArtists に、表示文字列を albumArtistNames に切り出し、それぞれテストした。 集計 SQL の失敗は警告を記録して代表アーティストだけで一覧を返すように変え、その単体テストを足した。初回と失敗時の不利益を比較に書いた。また fb69bee の CI で画面テストが読み込み中表示の .audio-item まで数えて 4 件になっていたため、アルバムのボタンだけを数えるように直した。 schema SQL に album_hash(64) の索引を足し、既存の DB には起動時に索引が無ければ追加する ensureSoundLinkAlbumIndex を作った（初期設定前の DB では何もせず、同時起動で先に作られた場合は成功扱い、失敗しても起動は止めない）。単体テスト4件を足し、実DBでの作成は CI の契約テストで確認する。",
+      "verified_against_source": "albumRepository.js、soundRegistrar.js、AlbumClipComponent.vue、DB 定義、契約テストと seed、模擬データを照合し、ローカルで vitest とビルドを確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

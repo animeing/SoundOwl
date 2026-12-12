@@ -23,20 +23,67 @@ class AlbumRepository {
 
     /**
      * listAlbums は、指定条件に一致するデータ一覧を取得します。
+     * artist は album 登録時の代表アーティストで、従来の応答互換のため残します。
+     * artists はアルバムに収録された曲のアーティスト全員で、オムニバスのように曲ごとにアーティストが違うアルバムの表示に使います。
+     * 収録アーティストの集計に失敗した時は、artists を代表アーティストだけにして一覧を返します。
      * @param {number} start 取得範囲の開始位置または offset。
      * @param {number} end 取得範囲の終了位置または limit。
      * @returns {Promise<unknown[]>} 条件に一致したデータ一覧。
      */
     async listAlbums(start, end) {
     const albums = await queryRows(this.db, 'SELECT a.*, r.artist_name FROM album a LEFT JOIN artist r ON a.artist_id = r.artist_id LIMIT ? OFFSET ?', [end, start]);
-    return albums.map((album) => ({
-      album_key: compressNullableHash(album.album_key),
-      title: album.title,
-      artist: {
+    let artistsByAlbum = new Map();
+    try {
+      artistsByAlbum = await this.listAlbumArtists(albums.map((album) => album.album_key));
+    } catch (error) {
+      // 収録アーティストの集計は表示を補うだけなので、失敗しても一覧は代表アーティストだけで返す。
+      console.warn('album artists aggregation failed; falling back to representative artists', error);
+    }
+    return albums.map((album) => {
+      const representative = {
         artist_id: album.artist_id,
         artist_name: album.artist_name || '',
-      },
-    }));
+      };
+      return {
+        album_key: compressNullableHash(album.album_key),
+        title: album.title,
+        artist: representative,
+        artists: orderAlbumArtists(representative, artistsByAlbum.get(album.album_key) || []),
+      };
+    });
+  }
+
+    /**
+     * アルバムごとに、収録曲のアーティストと曲数を sound_link から 1 回の SQL でまとめて取得します。
+     * @param {string[]} albumKeys 対象アルバムの album_key。
+     * @returns {Promise<Map<string, Array<{artist_id:string,artist_name:string,sound_count:number}>>>} album_key ごとのアーティスト一覧。
+     */
+    async listAlbumArtists(albumKeys) {
+    const keys = albumKeys.filter(Boolean);
+    const byAlbum = new Map();
+    if (keys.length === 0) {
+      return byAlbum;
+    }
+    const rows = await queryRows(
+      this.db,
+      `SELECT album_hash, artist_id, MAX(artist_name) AS artist_name, COUNT(*) AS sound_count
+       FROM sound_link
+       WHERE album_hash IN (${keys.map(() => '?').join(', ')})
+         AND artist_id IS NOT NULL AND artist_id <> ''
+       GROUP BY album_hash, artist_id`,
+      keys,
+    );
+    for (const row of rows) {
+      if (!byAlbum.has(row.album_hash)) {
+        byAlbum.set(row.album_hash, []);
+      }
+      byAlbum.get(row.album_hash).push({
+        artist_id: row.artist_id,
+        artist_name: row.artist_name || '',
+        sound_count: Number(row.sound_count) || 0,
+      });
+    }
+    return byAlbum;
   }
 
     /**
@@ -96,4 +143,19 @@ class AlbumRepository {
   }
 }
 
-export { AlbumRepository };
+/**
+ * アルバムのアーティスト一覧を表示順に並べます。代表アーティストを先頭に置き、残りは収録曲の多い順、同数なら名前順です。
+ * 代表アーティストが未設定の場合は、収録曲のアーティストだけを返します。
+ * @param {{artist_id:string|null,artist_name:string}} representative album 登録時の代表アーティスト。
+ * @param {Array<{artist_id:string,artist_name:string,sound_count:number}>} soundArtists 収録曲のアーティスト。
+ * @returns {Array<{artist_id:string,artist_name:string}>} 重複の無いアーティスト一覧。
+ */
+function orderAlbumArtists(representative, soundArtists) {
+  const others = soundArtists
+    .filter((artist) => artist.artist_id !== representative.artist_id)
+    .sort((left, right) => right.sound_count - left.sound_count || left.artist_name.localeCompare(right.artist_name));
+  const ordered = representative.artist_id ? [representative, ...others] : others;
+  return ordered.map((artist) => ({ artist_id: artist.artist_id, artist_name: artist.artist_name }));
+}
+
+export { AlbumRepository, orderAlbumArtists };
