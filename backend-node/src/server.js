@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { createMysqlPool } from './db/mysql.js';
 import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
+import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { createSchema } from './db/schema.js';
 import { SoundOwlRepository } from './db/soundRepository.js';
 import { RegistrationFailureStore } from './db/registrationFailureStore.js';
@@ -45,6 +46,9 @@ async function buildRuntime(env = process.env) {
   const config = loadConfig(env);
   const db = await createMysqlPool(config.db);
   await ensurePlayHistoryPartitions(db);
+  // アルバム一覧の収録アーティスト集計は sound_link を album_hash で絞るため、既存の DB にも索引を足す。
+  // 索引は速さのためだけなので、追加に失敗しても起動は止めない。
+  await ensureSoundLinkAlbumIndex(db).catch((error) => console.error('sound_link album_hash index maintenance failed:', error));
   const repository = new SoundOwlRepository(db);
   const failureStore = new RegistrationFailureStore(db);
   const redis = await createRedisClient(config.redis);
