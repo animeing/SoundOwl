@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { AudioEqualizerComponent } from '../src/audio/effect/equalizer/AudioEqualizerComponent.js';
 import { StereoAudioEqualizerComposite } from '../src/audio/effect/equalizer/StereoAudioEqualizerComposite.js';
+import {
+  MANUAL_PRESET_NAME,
+  gainsForSelection,
+  isGainEdited,
+  parsePresetState,
+  presetGainsForBands,
+  presetNamesWithManual,
+  serializePresetState,
+} from '../src/audio/effect/equalizer/equalizerPreset.js';
 
 // Keep the real effect classes; replace only the Web Audio API boundary.
 function audioContext() {
@@ -110,4 +120,72 @@ test('stereo EQ can initialize disabled and apply independent edits while bypass
   stereo.isUse = true;
   assert.equal(stereo.leftEqualizer.filters[1000].gain.value, 4);
   assert.equal(stereo.rightEqualizer.filters[1000].gain.value, -2);
+});
+
+
+const equalizerBands = () => new AudioEqualizerComponent().gains.map(({ hz, gain }) => ({ hz, gain }));
+
+test('every bundled preset sets every equalizer band within the slider range', () => {
+  const presets = JSON.parse(readFileSync(new URL('../../backend-node/assets/sound_equalizer_preset.json', import.meta.url), 'utf8'));
+  const bandHz = equalizerBands().map(({ hz }) => hz);
+  assert.ok(Object.keys(presets).length >= 10, 'presets were expanded beyond Flat');
+  assert.ok(Object.hasOwn(presets, 'Flat'));
+  assert.equal(Object.hasOwn(presets, MANUAL_PRESET_NAME), false, 'Manual is the user setting, not a bundled preset');
+  for (const [name, bands] of Object.entries(presets)) {
+    assert.deepEqual(bands.map(({ hz }) => hz), bandHz, `${name} uses the equalizer bands`);
+    for (const { gain } of bands) {
+      assert.ok(gain >= -15 && gain <= 15, `${name} stays within the slider range`);
+    }
+  }
+});
+
+test('a preset is mapped onto the equalizer bands, with missing bands flat and unknown bands ignored', () => {
+  const bands = equalizerBands();
+  const gains = presetGainsForBands([{ hz: 125, gain: 4 }, { hz: 31, gain: 9 }, { hz: 'x', gain: 1 }, null], bands);
+  assert.deepEqual(gains.map(({ hz }) => hz), bands.map(({ hz }) => hz));
+  assert.equal(gains.find(({ hz }) => hz === 125).gain, 4);
+  assert.ok(gains.filter(({ hz }) => hz !== 125).every(({ gain }) => gain === 0));
+  assert.deepEqual(presetGainsForBands(undefined, bands), bands.map(({ hz }) => ({ hz, gain: 0 })));
+});
+
+test('Manual keeps its own values while a preset is selected and comes back when Manual is chosen again', () => {
+  const bands = equalizerBands();
+  const manual = bands.map(({ hz }, index) => ({ hz, gain: index - 3 }));
+  const presets = { Rock: bands.map(({ hz }) => ({ hz, gain: 2 })) };
+
+  const rock = gainsForSelection('Rock', presets, manual, bands);
+  assert.ok(rock.every(({ gain }) => gain === 2));
+  const restored = gainsForSelection(MANUAL_PRESET_NAME, presets, manual, bands);
+  assert.deepEqual(restored, manual);
+  assert.notEqual(restored, manual, 'the returned gains are a copy, so slider edits do not change the stored Manual values');
+  assert.equal(gainsForSelection('Removed', presets, manual, bands), null);
+  assert.equal(gainsForSelection('Rock', null, manual, bands), null);
+});
+
+test('the selected preset and Manual values survive a reload, and broken storage falls back to the current sound', () => {
+  const bands = equalizerBands();
+  const manual = bands.map(({ hz }, index) => ({ hz, gain: index % 3 }));
+  const saved = serializePresetState('Jazz', manual);
+  assert.deepEqual(parsePresetState(saved, bands), { selected: 'Jazz', manual });
+
+  const current = bands.map(({ hz }) => ({ hz, gain: 1 }));
+  for (const broken of [null, '', '{', JSON.stringify({ selected: 3, manual: 'x' }), JSON.stringify({ manual: [] })]) {
+    const state = parsePresetState(broken, current);
+    assert.equal(state.selected, MANUAL_PRESET_NAME);
+    assert.deepEqual(state.manual, current);
+    assert.notEqual(state.manual, current);
+  }
+});
+
+test('Manual is listed once, after the bundled presets', () => {
+  assert.deepEqual(presetNamesWithManual({ Flat: [], Rock: [], Manual: [] }), ['Flat', 'Rock', MANUAL_PRESET_NAME]);
+  assert.deepEqual(presetNamesWithManual(null), [MANUAL_PRESET_NAME]);
+});
+
+test('isGainEdited ignores slider notifications that only echo the value the screen already set', () => {
+  assert.equal(isGainEdited(-3, -3), false, 'showing or applying a preset echoes the same value');
+  assert.equal(isGainEdited(2, '2'), false, 'the attribute value arrives as a string');
+  assert.equal(isGainEdited(0, Number.NaN), false);
+  assert.equal(isGainEdited(-3, -2.5), true, 'a drag changes the value');
+  assert.equal(isGainEdited(0, 15), true);
 });
