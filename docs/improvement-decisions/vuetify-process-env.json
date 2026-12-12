@@ -1,0 +1,86 @@
+{
+  "title": "vuetify 4.3 の production ビルドで process.env.VITE_LOGGER_ENABLED を置き換える",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。Dependabot の vuetify 4.1.11 → 4.3.2 更新（#510）で CI が落ちた原因を、CI 側ではなく実装側で直す理由を残す。実行時には読み込まない。",
+  "baseline": "main / ca49f51e2d71a1df7f0cb859aaccc46172631304",
+  "concern": "vuetify 4.3 が使う @vuetify/v0 1.3 の globals.mjs は process.env.NODE_ENV と process.env.VITE_LOGGER_ENABLED を直接読む。webpack の production モードは NODE_ENV だけを置き換えるため、NODE_ENV が production の時に評価される VITE_LOGGER_ENABLED の参照がバンドルに残り、ブラウザで process is not defined となって画面が起動しない。",
+  "existing": {
+    "behavior": "frontend/webpack.config.js は #527 から mode: 'production' でビルドし、DefinePlugin で Vue のフラグと __SOUNDOWL_BUILD_INFO__ だけを置き換える。",
+    "reason_checked": "#510 の CI ログ（基準画像の撮り直しで process is not defined、契約テストの画面操作で要素が出ない）、ローカルの production ビルド結果、@vuetify/v0/dist/constants/globals.mjs、webpack.config.js を確認した。",
+    "intent": "DefinePlugin に process.env を足さない理由を示すコメントやテストは無い。development モードでは NODE_ENV の判定で先に真になり VITE_LOGGER_ENABLED を評価しないため、#527 で production にするまで表に出なかったと判断した。"
+  },
+  "keep_current": "変更しなければ vuetify 4.3 へ更新できない。",
+  "scenarios": {
+    "used": {
+      "current": "production ビルドの画面が起動しない。",
+      "proposed": "VITE_LOGGER_ENABLED を undefined に置き換え、ロガーは無効のまま画面が起動する。",
+      "tradeoff": "ビルド時に VITE_LOGGER_ENABLED を渡してもロガーは有効にならない。SoundOwl は Vite を使っておらず、この値を使っていない。"
+    },
+    "unused": {
+      "current": "development ビルドでは NODE_ENV の判定で先に真になるため問題が出ない。",
+      "proposed": "変わらない。",
+      "tradeoff": "なし。"
+    },
+    "first": {
+      "current": "初回表示で例外が出る。",
+      "proposed": "初回表示から通常どおり動く。",
+      "tradeoff": "なし。"
+    },
+    "reuse": {
+      "current": "再表示でも同じ例外が出る。",
+      "proposed": "通常どおり動く。",
+      "tradeoff": "なし。"
+    },
+    "failure": {
+      "current": "例外で画面が空になる。",
+      "proposed": "この参照による例外は起きない。",
+      "tradeoff": "なし。"
+    },
+    "concurrent": {
+      "current": "該当なし。",
+      "proposed": "該当なし。",
+      "tradeoff": "なし。"
+    }
+  },
+  "costs": "webpack.config.js の DefinePlugin に 1 行とコメントを足すだけ。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "ライブラリの build 時定数を、ライブラリの想定どおりビルド側で置き換えるのが最小の修正。process の polyfill を入れるより影響が小さい。",
+  "comparison_result": "変更前のローカル production ビルドには process.env.VITE_LOGGER_ENABLED の参照が残っていた。変更後は process.env の参照がバンドルに残らない。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/node_modules/@vuetify/v0/dist/constants/globals.mjs（1.3.2）",
+      "finding": "__LOGGER_ENABLED__ が process.env.NODE_ENV と process.env.VITE_LOGGER_ENABLED を直接読む。"
+    },
+    {
+      "kind": "test",
+      "reference": "#510 の CI（Capture Frontend Layout Baselines、Backend Contract の画面操作テスト）",
+      "finding": "231ba6a でホーム画面が process is not defined を出し、基準画像の撮り直しとプレイリストの画面操作テストが失敗した。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "ローカルの npx webpack（production）",
+      "finding": "変更後の js/*.js に process.env の参照が 0 件。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "CI がすべて合格していない Dependabot の PR は、CI 側ではなく実装側を直してマージする",
+        "delivered": "vuetify 4.3 の production ビルドで画面が起動しない原因を webpack の設定で直した。",
+        "evidence": "ローカルの production ビルドで process.env の参照が残らないことを確認。CI の画面テストと基準画像の撮り直しで確認する。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "他の process 参照が残っていないか、ロガーを使う機能が壊れないか、development ビルドに影響しないかを反証した。",
+      "finding": "バンドルに残る process は typeof process の判定だけで例外にならない。SoundOwl は VITE_LOGGER_ENABLED を使っていない。development では NODE_ENV の判定で先に決まるため変わらない。",
+      "response": "DefinePlugin で VITE_LOGGER_ENABLED だけを置き換え、理由をコメントに残した。",
+      "verified_against_source": "globals.mjs、webpack.config.js、ローカルのビルド結果、#510 の CI ログを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
