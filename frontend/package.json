@@ -9,6 +9,7 @@
     "sync:fontisto": "node scripts/sync-fontisto.js",
     "update:fontisto": "npm update fontisto && npm run sync:fontisto",
     "build": "npx webpack --config webpack.config.js",
+    "build:dev": "npx webpack --config webpack.config.js --mode development",
     "start": "node server.js",
     "test:ir": "node --experimental-vm-modules --test tests/impulse-response-effect.test.cjs",
     "test:play-history": "node --experimental-vm-modules --test tests/play-history-notification.test.cjs",
