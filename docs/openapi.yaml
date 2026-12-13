@@ -98,6 +98,20 @@ paths:
     post:
       tags: [Setup]
       summary: Create the configured database and tables.
+      description: >-
+        When the database already contains rows, the tables are not rebuilt
+        unless confirm_rebuild is 1; the response asks for confirmation instead.
+      requestBody:
+        required: false
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                confirm_rebuild:
+                  type: string
+                  enum: ["1"]
+                  description: Rebuild even when the database already contains rows.
       responses:
         "200":
           description: Setup result.
@@ -106,7 +120,10 @@ paths:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/SuccessStatus"
+                  - $ref: "#/components/schemas/ConfirmRequiredStatus"
                   - $ref: "#/components/schemas/ErrorNoStatus"
+        "405":
+          description: Only POST is accepted.
   /api/sound_search.php:
     post:
       tags: [Sounds]
@@ -604,6 +621,15 @@ components:
         status:
           type: string
           const: success
+    ConfirmRequiredStatus:
+      type: object
+      required: [status, detail]
+      properties:
+        status:
+          type: string
+          const: confirm_required
+        detail:
+          type: string
     ErrorNoStatus:
       type: object
       required: [status, errorNo]
