@@ -52,6 +52,35 @@ async function createSchema(db, { schemaPath, databaseName = 'sound' }) {
   }
 }
 
+// セットアップが消す、利用者のデータを持つテーブル。初期化SQLが DROP するテーブルに加え、
+// 作成後に schemaService.create() が空にする登録失敗の履歴（registration_failures）も含める。
+const DATA_TABLES = ['sound_link', 'album', 'artist', 'playlist', 'playlist_data', 'sound_play_history', 'registration_failures'];
+const ER_BAD_DB_ERROR = 1049;
+const ER_NO_SUCH_TABLE = 1146;
+
+/**
+ * 初期化SQLで消えるデータが DB に残っているかを調べます。
+ * Docker の初回起動では空のテーブルが既に作られているため、テーブルの有無ではなく行の有無で判定します。
+ * @param {{query:(sql:string)=>Promise<any>}} db mysql2 互換の query 関数を持つ DB クライアント。
+ * @returns {Promise<boolean>} いずれかのテーブルに行があれば true。
+ */
+async function databaseHasData(db) {
+  for (const table of DATA_TABLES) {
+    try {
+      const [rows] = await db.query(`SELECT 1 FROM \`${table}\` LIMIT 1`);
+      if (rows.length > 0) {
+        return true;
+      }
+    } catch (error) {
+      if (error?.errno === ER_NO_SUCH_TABLE || error?.errno === ER_BAD_DB_ERROR) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return false;
+}
+
 /**
  * バッファに残っている SQL 文を実行対象一覧へ追加します。
  * @param {string[]} statements 追加先の SQL 文一覧。
@@ -78,6 +107,7 @@ function isExecutableStatement(statement) {
 }
 
 export {
+  databaseHasData,
   createSchema,
   splitMariaDbSql,
 };

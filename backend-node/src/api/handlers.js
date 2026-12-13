@@ -60,7 +60,25 @@ function createApiHandlers(deps) {
       return text('');
     },
 
-    async setupDatabaseTable() {
+    /**
+     * DB とテーブルを作成する。初期化SQLは既存テーブルを DROP するため、
+     * 登録済みのデータがある DB は、画面で確認を受けた要求（confirm_rebuild=1）でだけ作り直す。
+     * @param {{method?:string,form?:Record<string, unknown>}} request API request DTO。
+     * @returns {Promise<ApiResponse>} 作成結果、または作り直しの確認要求。
+     */
+    async setupDatabaseTable({ method, form = {} } = {}) {
+      if (method !== 'POST') {
+        const response = json({ status: 'error', detail: 'Use POST to create the database tables.' }, 405);
+        response.headers.allow = 'POST';
+        return response;
+      }
+      const confirmed = String(form.confirm_rebuild ?? '') === '1';
+      if (!confirmed && await schemaService.hasData()) {
+        return json({
+          status: 'confirm_required',
+          detail: 'The database already contains data. Rebuilding deletes all registered sounds, playlists, play history and registration failure history.',
+        });
+      }
       await schemaService.create();
       return json({ status: 'success' });
     },
