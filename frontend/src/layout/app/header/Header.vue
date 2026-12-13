@@ -32,10 +32,6 @@
       placeholder="Search..."
       rounded
       hide-details
-      clearable
-      persistent-clear
-      clear-icon="mdi-close-circle"
-      @click:clear="clearSearch"
       prepend-inner-icon="mdi-magnify"
       variant="outlined"
       density="compact"
@@ -84,17 +80,6 @@ export default {
           this.$refs.searchField.focus();
         })
       }
-    },
-    /**
-     * 入力した検索語だけを消し、検索欄にフォーカスを戻します。
-     * clearable は値を null にするため、submit で "null" を検索しないよう空文字に揃えます。
-     * 小さい画面では blur で検索欄が閉じる処理があるため、閉じずに続けて入力できるようにします。
-     */
-    clearSearch() {
-      this.q = '';
-      nextTick(() => {
-        this.$refs.searchField?.focus();
-      });
     },
     closeSearch() {
       if (this.isSmall) {
