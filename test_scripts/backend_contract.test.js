@@ -980,12 +980,29 @@ test('websocket sends periodic status with expected fixture counts', { timeout: 
   }
 });
 
-test('setup_database_table recreates schema successfully in fixture environment', async () => {
+test('setup_database_table asks for confirmation and keeps data when the database has rows', async () => {
   if (!IS_FIXTURE) {
     return;
   }
 
+  const { json: before } = await fetchJson('/api/sound_addtime_list.php');
+  assert.ok(before.length > 0, 'fixture data should be present before setup');
   const { response, json } = await fetchJson('/api/setup_database_table.php', { method: 'POST' });
+  assertJsonContentType(response);
+  assert.equal(json.status, 'confirm_required');
+  const { json: after } = await fetchJson('/api/sound_addtime_list.php');
+  assert.equal(after.length, before.length);
+
+  const getResponse = await fetch(`${BASE_URL}/api/setup_database_table.php`);
+  assert.equal(getResponse.status, 405);
+});
+
+test('setup_database_table recreates schema successfully after confirmation in fixture environment', async () => {
+  if (!IS_FIXTURE) {
+    return;
+  }
+
+  const { response, json } = await fetchJson('/api/setup_database_table.php', formRequest({ confirm_rebuild: '1' }));
   assertJsonContentType(response);
   assert.deepEqual(json, { status: 'success' });
 });

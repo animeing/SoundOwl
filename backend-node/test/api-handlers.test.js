@@ -61,7 +61,7 @@ test('handlers cover status settings setup sound list detail search play and reg
     read: vi.fn(async () => ({ sound_directory: '/fixture/library', exclusionPaths: ['skip', '髯､螟悶ヱ繧ｹC', 'ignored-dir-a'] })),
     write: vi.fn(async () => {}),
   };
-  const schemaService = { create: vi.fn(async () => {}) };
+  const schemaService = { create: vi.fn(async () => {}), hasData: vi.fn(async () => false) };
   const registrar = {
     refreshByHash: vi.fn(async (hash) => ({ count: hash === h01 ? 8 : 0 })),
     registerDirectory: vi.fn(async () => ({ count: 8 })),
@@ -87,7 +87,7 @@ test('handlers cover status settings setup sound list detail search play and reg
   assert.deepEqual((await handlers.getSetting()).body, { sound_directory: '/fixture/library', exclusionPaths: ['skip', '髯､螟悶ヱ繧ｹC', 'ignored-dir-a'], effective_sound_directory: '/fixture/library', sound_directory_source: 'settings' });
   assert.equal((await handlers.updateSetting({ form: { a: 'b' } })).body, '');
   assert.equal(settingsStore.write.mock.calls[0][0].a, 'b');
-  assert.deepEqual((await handlers.setupDatabaseTable()).body, { status: 'success' });
+  assert.deepEqual((await handlers.setupDatabaseTable({ method: 'POST', form: {} })).body, { status: 'success' });
   assert.deepEqual((await handlers.soundAddtimeList()).body, ['add']);
   assert.deepEqual((await handlers.playCountList()).body, ['play']);
   assert.deepEqual((await handlers.soundData({ query: {} })).body, []);
@@ -411,3 +411,29 @@ async function tempJson(value) {
   return file;
 }
 
+
+test('setupDatabaseTable asks for confirmation before rebuilding a database that has data', async () => {
+  const schemaService = { create: vi.fn(async () => {}), hasData: vi.fn(async () => true) };
+  const handlers = createApiHandlers({
+    repository: fullRepositoryMock(),
+    settingsStore: { read: vi.fn(async () => ({})), write: vi.fn() },
+    schemaService,
+    registrar: { refreshByHash: vi.fn(), registerDirectory: vi.fn() },
+    mediaService: mediaMock(),
+    pulseStore: pulseMock(),
+    lockService: { status: vi.fn() },
+  });
+
+  const getResponse = await handlers.setupDatabaseTable({ method: 'GET', form: {} });
+  assert.equal(getResponse.status, 405);
+  assert.equal(getResponse.headers.allow, 'POST');
+
+  const unconfirmed = await handlers.setupDatabaseTable({ method: 'POST', form: {} });
+  assert.equal(unconfirmed.status, 200);
+  assert.equal(unconfirmed.body.status, 'confirm_required');
+  assert.equal(schemaService.create.mock.calls.length, 0);
+
+  const confirmed = await handlers.setupDatabaseTable({ method: 'POST', form: { confirm_rebuild: '1' } });
+  assert.deepEqual(confirmed.body, { status: 'success' });
+  assert.equal(schemaService.create.mock.calls.length, 1);
+});

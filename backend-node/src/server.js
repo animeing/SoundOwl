@@ -4,7 +4,7 @@ import { loadConfig } from './config.js';
 import { createMysqlPool } from './db/mysql.js';
 import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
-import { createSchema } from './db/schema.js';
+import { createSchema, databaseHasData } from './db/schema.js';
 import { SoundOwlRepository } from './db/soundRepository.js';
 import { RegistrationFailureStore } from './db/registrationFailureStore.js';
 import { createRedisClient } from './redis/soundRedis.js';
@@ -71,6 +71,7 @@ async function buildRuntime(env = process.env) {
     repository,
     settingsStore,
     schemaService: {
+      hasData: () => databaseHasData(db),
       create: async () => {
         await createSchema(db, {
           schemaPath: path.resolve(__dirname, '../../parts/setup/db/soundowl_table_mysql.sql'),
