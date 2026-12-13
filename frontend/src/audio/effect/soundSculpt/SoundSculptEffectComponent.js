@@ -323,6 +323,10 @@ export class SoundSculptEffectComponent extends AudioComponent {
         this.previousFrequencyEffects[key] = JSON.parse(JSON.stringify(frequencyBands[key]));
       }
       this.previousFrequencyEffects[key].smoothing = frequencyBands[key].smoothing;
+      // 突発音の判定は直前フレームとの比較なので、平均値も毎フレーム更新する。
+      // 曲の切替直後の1フレーム目の値で固定すると、その値が小さかった曲では
+      // 曲の終わりまで全帯域が突発音と判定され、ゲインが上下限に張り付く。
+      this.previousFrequencyEffects[key].avg = frequencyBands[key].avg;
     }
   }
 
