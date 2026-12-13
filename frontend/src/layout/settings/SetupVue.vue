@@ -116,7 +116,7 @@ export default {
           if(data.status == 'confirm_required') {
             let confirmWindow = new MessageButtonWindow();
             confirmWindow.value = `The database already contains data.
-                        Rebuilding it deletes all registered sounds, playlists and play history.
+                        Rebuilding it deletes all registered sounds, playlists, play history and registration failure history.
                         Do you want to rebuild the database?`;
             confirmWindow.addItem('OK', ()=>{
               confirmWindow.close();

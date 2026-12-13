@@ -56,6 +56,10 @@ test('databaseHasData ignores empty and missing tables and reports the first tab
   const empty = { query: async (sql) => (sql.includes('`artist`') ? Promise.reject(missing) : [[]]) };
   assert.equal(await databaseHasData(empty), false);
 
+  // 曲を1件も保存できなかった初回登録でも、失敗の履歴はセットアップで消えるので確認の対象にする。
+  const failuresOnly = { query: async (sql) => (sql.includes('`registration_failures`') ? [[{ 1: 1 }]] : [[]]) };
+  assert.equal(await databaseHasData(failuresOnly), true);
+
   const broken = { query: async () => Promise.reject(Object.assign(new Error('down'), { errno: 2002 })) };
   await assert.rejects(databaseHasData(broken), /down/);
 });

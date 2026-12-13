@@ -76,7 +76,7 @@ function createApiHandlers(deps) {
       if (!confirmed && await schemaService.hasData()) {
         return json({
           status: 'confirm_required',
-          detail: 'The database already contains data. Rebuilding deletes all registered sounds, playlists and play history.',
+          detail: 'The database already contains data. Rebuilding deletes all registered sounds, playlists, play history and registration failure history.',
         });
       }
       await schemaService.create();

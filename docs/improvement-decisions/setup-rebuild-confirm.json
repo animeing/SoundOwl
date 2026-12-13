@@ -2,7 +2,7 @@
   "title": "セットアップで登録済みデータのある DB を作り直す前に確認ダイアログを出す（#458）",
   "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#458 への利用者の回答（作り直しになる場合に限りダイアログで確認）をどう実装したかを残す。実行時には読み込まない。",
   "baseline": "main / 968f0f8",
-  "concern": "セットアップ画面の SetUp は setup_database_table.php を呼び、初期化SQL（parts/setup/db/soundowl_table_mysql.sql）が既存テーブルを DROP して作り直す。登録済みの曲・プレイリスト・再生履歴がある状態で押しても確認が無く、全部消える。API も GET を含むどのメソッドでも作り直す。",
+  "concern": "セットアップ画面の SetUp は setup_database_table.php を呼び、初期化SQL（parts/setup/db/soundowl_table_mysql.sql）が既存テーブルを DROP して作り直す。登録済みの曲・プレイリスト・再生履歴・登録失敗の履歴がある状態で押しても確認が無く、全部消える（登録失敗の履歴は作成後に failureStore.clearAll() で消える）。API も GET を含むどのメソッドでも作り直す。",
   "existing": {
     "behavior": "SetupVue.vue の SetUp は同期 XHR で setup_database_table.php を呼び、成功後に曲登録を始める。バックエンドの setupDatabaseTable は無条件に createSchema を実行する。",
     "reason_checked": "SetupVue.vue、handlers.js、httpServer.js のルート表、schema.js、初期化SQL、docker の initdb（空テーブルを先に作る）、既存のダイアログ（MessageButtonWindow / CurrentAudioList.vue の OK・CANCEL 確認）を確認した。",
@@ -18,17 +18,17 @@
     "unused": {
       "current": "データが無い DB（初回）ではそのまま作成する。",
       "proposed": "変わらない。ダイアログは出ない。",
-      "tradeoff": "なし。"
+      "tradeoff": "データが無い DB では各テーブルに LIMIT 1 の SELECT が7回増えるだけで、画面の流れ・メッセージ・所要時間は従来と同じなので、利用者の不利益は無い。"
     },
     "first": {
       "current": "DB やテーブルが無い初回は作成する。",
       "proposed": "DB・テーブルが無い（1049/1146）場合はデータ無しとして扱い、確認無しで作成する。docker の initdb が作る空テーブルもデータ無しとして扱う。",
-      "tradeoff": "なし。"
+      "tradeoff": "初回は確認を挟まないため従来と同じ手順で作成できる。存在しない DB・テーブルのエラー（1049/1146）だけをデータ無しとして扱い、それ以外のエラーは作り直さずに返すので、確認を飛ばして消すことは無い。"
     },
     "reuse": {
       "current": "再セットアップで毎回データが消える。",
       "proposed": "再セットアップでは毎回確認が出る。CANCEL なら既存データを残したまま曲登録を続ける。",
-      "tradeoff": "なし。"
+      "tradeoff": "再セットアップのたびに OK か CANCEL の1クリックが増える。作り直しを意図した利用者には手間だが、押し間違いで全データを失う不利益の方が大きいため受け入れる。"
     },
     "failure": {
       "current": "作成失敗はエラーメッセージを出す。",
@@ -38,10 +38,10 @@
     "concurrent": {
       "current": "同時に押すと二重に作り直す。",
       "proposed": "変わらない（確認の前後で排他は追加しない）。",
-      "tradeoff": "なし。"
+      "tradeoff": "排他を足さないため、2つのタブで同時に OK すると従来どおり二重に作り直す。結果はどちらも空の DB で、確認無しにデータが消える経路は増えない。今回の依頼（確認ダイアログ）の範囲外なので変えない。"
     }
   },
-  "costs": "バックエンドにデータ有無の確認（6テーブルに LIMIT 1 の SELECT）と応答1種類、フロントエンドに確認ダイアログ、単体テスト・契約テスト・Playwright テストを追加する。作成処理を非同期 XHR に変える。",
+  "costs": "バックエンドにデータ有無の確認（7テーブルに LIMIT 1 の SELECT）と応答1種類、フロントエンドに確認ダイアログ、単体テスト・契約テスト・Playwright テストを追加する。作成処理を非同期 XHR に変える。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "利用者の回答どおり、作り直しで失うものがある場合だけ確認を出す。確認はアプリの既存ダイアログを使い、判断はサーバー側でも行うので API を直接呼んでもデータは消えない。",
@@ -80,14 +80,14 @@
       },
       {
         "requested": "作り直しになる場合に限る",
-        "delivered": "登録データ（曲・アルバム・アーティスト・プレイリスト・再生履歴）が1行でもある場合だけ確認を出し、空の DB では出さない。",
+        "delivered": "登録データ（曲・アルバム・アーティスト・プレイリスト・再生履歴・登録失敗の履歴）が1行でもある場合だけ確認を出し、空の DB では出さない。",
         "evidence": "databaseHasData の単体テストと、空 DB でダイアログが出ない Playwright テスト。",
         "status": "met"
       }
     ],
     "review": {
-      "challenge": "テーブルの有無で判定すると docker の initdb が作る空テーブルで毎回確認が出ないか、フロントだけの確認では API 直叩きで消えないか、CANCEL で処理が止まって曲登録できなくならないか、を反証した。",
-      "finding": "テーブルの有無ではなく行の有無で判定し、判定はサーバー側で行う。CANCEL は既存 DB を残して曲登録へ進む。",
+      "challenge": "テーブルの有無で判定すると docker の initdb が作る空テーブルで毎回確認が出ないか、フロントだけの確認では API 直叩きで消えないか、CANCEL で処理が止まって曲登録できなくならないか、を反証した。セットアップが消すのは初期化SQLの DROP 対象だけか（登録失敗の履歴も作成後に消す）、も確認した。",
+      "finding": "テーブルの有無ではなく行の有無で判定し、判定はサーバー側で行う。CANCEL は既存 DB を残して曲登録へ進む。 登録失敗の履歴（registration_failures）も作成後に空にされるため、確認対象に含めた。",
       "response": "行の有無で判定し、confirm_rebuild=1 が無い限りサーバーは作り直さない。CANCEL 時は 'Kept the existing database.' を出して登録を続ける。",
       "verified_against_source": "handlers.js、schema.js、SetupVue.vue、テスト結果を照合した。"
     },

@@ -52,8 +52,9 @@ async function createSchema(db, { schemaPath, databaseName = 'sound' }) {
   }
 }
 
-// 初期化SQLが DROP して作り直す、利用者のデータを持つテーブル。
-const DATA_TABLES = ['sound_link', 'album', 'artist', 'playlist', 'playlist_data', 'sound_play_history'];
+// セットアップが消す、利用者のデータを持つテーブル。初期化SQLが DROP するテーブルに加え、
+// 作成後に schemaService.create() が空にする登録失敗の履歴（registration_failures）も含める。
+const DATA_TABLES = ['sound_link', 'album', 'artist', 'playlist', 'playlist_data', 'sound_play_history', 'registration_failures'];
 const ER_BAD_DB_ERROR = 1049;
 const ER_NO_SUCH_TABLE = 1146;
 
