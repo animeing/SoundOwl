@@ -10,6 +10,8 @@ import {
 import { createRandom, synthesizeSong } from '../../test_scripts/fixtures/bpm_fixture_audio.mjs';
 
 const RATE = ANALYSIS_SAMPLE_RATE;
+// 合成曲の推定は1曲あたり約1秒かかり、網羅計測中はさらに遅くなるため、既定の5秒より長く待つ。
+const SLOW = { timeout: 60_000 };
 
 /** テンポが分かっている合成曲の推定値が、正解から 0.5 BPM 以内に入ることを確かめる。 */
 async function assertTempo(bpm, options) {
@@ -25,7 +27,7 @@ function f32leBuffer(samples) {
   return buffer;
 }
 
-test('estimateBpm finds the tempo of songs with different drum patterns', async () => {
+test('estimateBpm finds the tempo of songs with different drum patterns', SLOW, async () => {
   await assertTempo(128, { pattern: 'four' });
   await assertTempo(92, { pattern: 'rock' });
   await assertTempo(120, { pattern: 'rock' });
@@ -34,19 +36,19 @@ test('estimateBpm finds the tempo of songs with different drum patterns', async 
   await assertTempo(150, { pattern: 'rock' });
 });
 
-test('estimateBpm resolves a tempo between whole numbers to one decimal place', async () => {
+test('estimateBpm resolves a tempo between whole numbers to one decimal place', SLOW, async () => {
   const estimated = await assertTempo(123.4, { pattern: 'rock' });
   assert.equal(Math.round(estimated * 10), estimated * 10);
 });
 
-test('estimateBpm still answers for a short song that fits two-beat refinement only', async () => {
+test('estimateBpm still answers for a short song that fits two-beat refinement only', SLOW, async () => {
   // 7秒・55 BPM では4拍分の周期が解析範囲の半分を超えるため、2拍分の周期で精度を上げる。
   const estimated = await estimateBpm(synthesizeSong(55, { sampleRate: RATE, seconds: 7, pattern: 'four' }), RATE);
   assert.equal(typeof estimated, 'number');
   assert.ok(estimated > 0);
 });
 
-test('estimateBpm returns null when there is no beat to measure', async () => {
+test('estimateBpm returns null when there is no beat to measure', SLOW, async () => {
   const random = createRandom(7);
   // 6秒に満たない音源。
   assert.equal(await estimateBpm(synthesizeSong(120, { sampleRate: RATE, seconds: 5 }), RATE), null);
@@ -69,7 +71,7 @@ test('pcmFromBuffer reads little-endian floats and ignores a trailing partial sa
   assert.deepEqual(Array.from(pcmFromBuffer(buffer)), [0.5, -0.25]);
 });
 
-test('analyzeBpm decodes the first minutes as 11025 Hz mono float PCM with ffmpeg', async () => {
+test('analyzeBpm decodes the first minutes as 11025 Hz mono float PCM with ffmpeg', SLOW, async () => {
   const song = synthesizeSong(128, { sampleRate: RATE, seconds: 30, pattern: 'four' });
   let call;
   const result = await analyzeBpm('/music/song.flac', {
