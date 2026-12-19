@@ -52,6 +52,18 @@ class SoundRedis {
     return payload ? JSON.parse(payload) : null;
   }
 
+  /**
+   * 解析待ちと解析中のジョブ数を返します。ジョブは接続中の DB の曲を指すため、DB の切替前に確かめます。
+   * @returns {Promise<number>} 待ち行列と処理中リストの合計件数。
+   */
+  async countAudioProcessing() {
+    const [waiting, processing] = await Promise.all([
+      this.client.sendCommand(['LLEN', AUDIO_QUEUE]),
+      this.client.sendCommand(['LLEN', AUDIO_PROCESSING]),
+    ]);
+    return Number(waiting || 0) + Number(processing || 0);
+  }
+
   /** Remove a job only after its DB update or durable failure record is complete. */
   async acknowledgeAudioProcessing(job) {
     const removed = await this.client.sendCommand([

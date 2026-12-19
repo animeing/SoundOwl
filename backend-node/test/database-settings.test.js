@@ -10,6 +10,7 @@ import { createApiHandlers } from '../src/api/handlers.js';
 import { LockService } from '../src/api/lockService.js';
 import { AudioWorker } from '../src/services/audioWorker.js';
 import { RegistrationFailureStore } from '../src/db/registrationFailureStore.js';
+import { SoundRedis } from '../src/redis/soundRedis.js';
 
 const ENVIRONMENT = Object.freeze({
   host: 'soundowl-db',
@@ -362,4 +363,67 @@ test('failure history prepares its table again after a DB switch', async () => {
   store.reset();
   await store.ensureTable();
   assert.equal(queries.filter((sql) => sql.includes('CREATE TABLE')).length, prepared + 1);
+});
+
+test('setup checks and rebuilds one DB: it waits for a switch and a switch waits for it', async () => {
+  const lockService = new LockService();
+  const driver = fakeDriver();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver, retiredPoolCloseDelayMs: 0 });
+  let finishCreate;
+  const created = [];
+  const schemaService = {
+    hasData: async () => false,
+    create: () => new Promise((resolve) => {
+      created.push(database.settings().db_ip_address);
+      finishCreate = resolve;
+    }),
+  };
+  const handlers = createApiHandlers({ repository: {}, settingsStore: memorySettingsStore(), database, lockService, schemaService });
+
+  const setup = handlers.setupDatabaseTable({ method: 'POST', form: {} });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const saving = handlers.updateSetting({ form: FORM });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(driver.connections.length, 0, 'the switch waits until setup has finished on the DB it checked');
+  finishCreate();
+  assert.deepEqual((await setup).body, { status: 'success' });
+  assert.equal((await saving).status, 200);
+  assert.deepEqual(created, ['soundowl-db']);
+
+  const endSwitch = lockService.beginDatabaseSwitch();
+  const refused = await handlers.setupDatabaseTable({ method: 'POST', form: { confirm_rebuild: '1' } });
+  endSwitch();
+  assert.equal(refused.status, 409);
+  assert.deepEqual(created, ['soundowl-db']);
+});
+
+test('analysis jobs still queued for the current DB keep the DB from being switched', async () => {
+  const lockService = new LockService();
+  const driver = fakeDriver();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver });
+  const settingsStore = memorySettingsStore();
+  const response = await createApiHandlers({
+    repository: {},
+    settingsStore,
+    database,
+    lockService,
+    countPendingAnalysis: async () => 12,
+  }).updateSetting({ form: FORM });
+  assert.equal(response.status, 409);
+  assert.match(response.body.detail, /12 sounds are still waiting for analysis/);
+  assert.equal(driver.connections.length, 0);
+  assert.equal(settingsStore.writes.length, 0);
+  assert.equal(lockService.databaseSwitching, false);
+});
+
+test('SoundRedis counts queued and claimed analysis jobs', async () => {
+  const commands = [];
+  const redis = new SoundRedis({
+    async sendCommand(args) {
+      commands.push(args);
+      return args[1] === 'queue:audio-processing' ? 3 : 1;
+    },
+  });
+  assert.equal(await redis.countAudioProcessing(), 4);
+  assert.deepEqual(commands, [['LLEN', 'queue:audio-processing'], ['LLEN', 'queue:audio-processing:processing']]);
 });

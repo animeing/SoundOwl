@@ -122,7 +122,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorDetailStatus'
         "409":
-          description: Sound registration is running, so the DB connection was not changed. Nothing was saved.
+          description: >-
+            Sound registration, analysis or setup is running, sounds are still waiting for
+            analysis on the current DB, or another DB change is in progress. Nothing was saved.
           content:
             application/json:
               schema:
@@ -157,6 +159,12 @@ paths:
                   - $ref: "#/components/schemas/ErrorNoStatus"
         "405":
           description: Only POST is accepted.
+        "409":
+          description: The DB connection is being changed from the settings page, so setup did not run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetailStatus'
   /api/sound_search.php:
     post:
       tags: [Sounds]

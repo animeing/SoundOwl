@@ -1055,9 +1055,10 @@ test('update_setting switches the running backend to the DB fields saved on the 
   const before = (await fetchJson('/api/site_status.php')).json.regist_data_count.sound;
   try {
     // The MariaDB image creates the sound user with full rights on the sound database.
-    const switched = await fetchText('/api/update_setting.php', formRequest({
+    // Analysis jobs queued by earlier registration tests keep the DB from switching until the worker finishes them.
+    const switched = await updateSettingWhenIdle({
       ...fields, db_ip_address: 'soundowl-db', db_name: 'sound', db_user: 'sound', db_pass: 'sound',
-    }));
+    });
     assert.equal(switched.response.status, 200, switched.text);
     const setting = (await fetchJson('/api/get_setting.php')).json;
     assert.equal(setting.db_user, 'sound');
@@ -1073,13 +1074,25 @@ test('update_setting switches the running backend to the DB fields saved on the 
     assert.equal((await fetchJson('/api/site_status.php')).json.regist_data_count.sound, before);
   } finally {
     // Later steps reset the schema, which needs the root user.
-    const restored = await fetchText('/api/update_setting.php', formRequest({
+    const restored = await updateSettingWhenIdle({
       ...fields, db_ip_address: 'soundowl-db', db_name: 'sound', db_user: 'root', db_pass: 'sound',
-    }));
+    });
     assert.equal(restored.response.status, 200, restored.text);
   }
   assert.equal((await fetchJson('/api/get_setting.php')).json.db_user, 'root');
 });
+
+/** Save settings, retrying while the backend refuses a DB change because registration or analysis is still running. */
+async function updateSettingWhenIdle(data, timeoutMs = 60000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const result = await fetchText('/api/update_setting.php', formRequest(data));
+    if (result.response.status !== 409 || Date.now() >= deadline) {
+      return result;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
 
 function waitForOpen(socket) {
   return new Promise((resolve, reject) => {

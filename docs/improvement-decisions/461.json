@@ -37,11 +37,11 @@
     },
     "concurrent": {
       "current": "接続先は起動時に1つに決まる。",
-      "proposed": "切替の開始を先に宣言し（LockService.beginDatabaseSwitch）、宣言中は新しい登録を 409 で断り、解析ワーカーはジョブを取らずに待つ。登録・解析は DB を使い始める時点で同期的に数え（enterDatabaseWork）、切替は実行中の分が終わるまで最大30秒待ってから接続確認・保存・切替を行う。登録中（Step1/Step2）なら切替自体を 409 で断る。切替後は登録失敗履歴の表の準備状態を消して、切替先で作り直す。切替前の pool は60秒後に閉じる。",
-      "tradeoff": "登録・解析が2つの DB にまたがらない。切替の間（接続確認の最大5秒を含む）は登録を始められず、解析は少し遅れる。解析が30秒以内に終わらなければ切替を断る。"
+      "proposed": "切替の開始を先に宣言し（LockService.beginDatabaseSwitch）、宣言中は新しい登録を 409 で断り、解析ワーカーはジョブを取らずに待つ。登録・解析は DB を使い始める時点で同期的に数え（enterDatabaseWork）、切替は実行中の分が終わるまで最大30秒待ってから接続確認・保存・切替を行う。登録中（Step1/Step2）や、今の DB の曲を指す解析待ちジョブが Redis に残っている間は切替自体を 409 で断る（切替先で見つからずに捨てられるのを防ぐ）。セットアップのデータ確認から作成までも DB 作業として数え、途中で切り替わらないようにする。切替後は登録失敗履歴の表の準備状態を消して、切替先で作り直す。切替前の pool は60秒後に閉じる。",
+      "tradeoff": "登録・解析が2つの DB にまたがらない。切替の間（接続確認の最大5秒を含む）は登録を始められず、解析は少し遅れる。解析が30秒以内に終わらなければ切替を断る。解析待ちが残る間は切り替えられない。"
     }
   },
-  "costs": "DatabaseConnection（接続先の決定・接続確認・切替・DB 作成、約200行）と handlers の get_setting / update_setting の変更、server.js の起動処理の変更、画面2つのエラー表示を保守する。LockService に切替中の宣言と DB 作業の数を加え、登録・解析の開始で確かめる。テストは単体16件、Playwright 2件、実DBの契約テスト1件を追加した。Redis の接続先（redis_ip_address）は利用者の指示の範囲外のため、今回は変えていない。",
+  "costs": "DatabaseConnection（接続先の決定・接続確認・切替・DB 作成、約200行）と handlers の get_setting / update_setting の変更、server.js の起動処理の変更、画面2つのエラー表示を保守する。LockService に切替中の宣言と DB 作業の数を加え、登録・解析の開始で確かめる。テストは単体19件、Playwright 2件、実DBの契約テスト1件を追加した。Redis の接続先（redis_ip_address）は利用者の指示の範囲外のため、今回は変えていない。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "利用者が、Docker を使わずに動かす場合に DB 欄が必要であり、Docker でも同様に DB 欄を使うよう指示した。保存の印（db_source）がある場合だけ DB 欄を使うことで、既存の Docker 環境の settings.json に残る使われていなかった値で接続先が変わる事故を防げる。接続確認してから保存・切替するため、誤った値で動かなくなることを避けられる。",
@@ -67,7 +67,7 @@
     {
       "kind": "test",
       "reference": "backend-node/test/database-settings.test.js（node --test で mysql2 を使わない fake で実行）",
-      "finding": "16件が通過した（Codexの指摘3件への対処を含む）。"
+      "finding": "19件が通過した（Codexの指摘5件への対処を含む）。"
     }
   ]
 }

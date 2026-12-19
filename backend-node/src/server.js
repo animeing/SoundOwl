@@ -129,6 +129,7 @@ async function buildRuntime(env = process.env) {
     soundDirectoryOverride: config.soundDirectoryOverride,
     defaultSoundDirectory: config.defaultSoundDirectory,
     database,
+    countPendingAnalysis: () => redis.countAudioProcessing(),
     onDatabaseChanged: async () => {
       // 登録失敗履歴の表は DB ごとに用意するため、切替先で作り直せるようにする。
       failureStore.reset();

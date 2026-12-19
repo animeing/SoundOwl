@@ -38,6 +38,7 @@ function createApiHandlers(deps) {
     defaultSoundDirectory,
     database,
     onDatabaseChanged,
+    countPendingAnalysis,
   } = deps;
 
   return {
@@ -105,7 +106,15 @@ function createApiHandlers(deps) {
           return json({ status: 'error', detail: 'Sound registration is running. Change the DB settings after it finishes.' }, 409);
         }
         if (lockService?.waitForDatabaseWork && !(await lockService.waitForDatabaseWork())) {
-          return json({ status: 'error', detail: 'Sound registration or analysis is still using the DB. Try again in a moment.' }, 409);
+          return json({ status: 'error', detail: 'Sound registration, analysis or setup is still using the DB. Try again in a moment.' }, 409);
+        }
+        // 解析待ちのジョブは今の DB の曲を指す。切替先で探すと見つからずに捨てられるので、残っている間は切り替えない。
+        const pendingAnalysis = countPendingAnalysis ? await countPendingAnalysis() : 0;
+        if (pendingAnalysis > 0) {
+          return json({
+            status: 'error',
+            detail: `${pendingAnalysis} sounds are still waiting for analysis on the current DB. Change the DB settings after the analysis finishes.`,
+          }, 409);
         }
         try {
           await database.verify(requested);
@@ -139,15 +148,24 @@ function createApiHandlers(deps) {
         response.headers.allow = 'POST';
         return response;
       }
-      const confirmed = String(form.confirm_rebuild ?? '') === '1';
-      if (!confirmed && await schemaService.hasData()) {
-        return json({
-          status: 'confirm_required',
-          detail: 'The database already contains data. Rebuilding deletes all registered sounds, playlists, play history and registration failure history.',
-        });
+      // データの有無の確認から作成までを1つの DB で行う。途中で DB が切り替わると、確認していない DB を作り直してしまう。
+      const leaveDatabase = deps.lockService?.enterDatabaseWork ? deps.lockService.enterDatabaseWork() : () => {};
+      if (!leaveDatabase) {
+        return json({ status: 'error', detail: 'The DB settings are being changed. Try again in a moment.' }, 409);
       }
-      await schemaService.create();
-      return json({ status: 'success' });
+      try {
+        const confirmed = String(form.confirm_rebuild ?? '') === '1';
+        if (!confirmed && await schemaService.hasData()) {
+          return json({
+            status: 'confirm_required',
+            detail: 'The database already contains data. Rebuilding deletes all registered sounds, playlists, play history and registration failure history.',
+          });
+        }
+        await schemaService.create();
+        return json({ status: 'success' });
+      } finally {
+        leaveDatabase();
+      }
     },
 
     /** Return a bounded page of unresolved Step1/Step2 failures for Settings Detail. */
