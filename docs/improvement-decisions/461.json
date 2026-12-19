@@ -47,7 +47,7 @@
   "rationale": "利用者が、Docker を使わずに動かす場合に DB 欄が必要であり、Docker でも同様に DB 欄を使うよう指示した。保存の印（db_source）がある場合だけ DB 欄を使うことで、既存の Docker 環境の settings.json に残る使われていなかった値で接続先が変わる事故を防げる。接続確認してから保存・切替するため、誤った値で動かなくなることを避けられる。",
   "comparison_result": "変更前は DB 欄を保存しても接続先が変わらず、画面に使われていない値が出た。DB に接続できないとバックエンドが起動しなかった。変更後は画面に実際の接続先が出て、保存すると接続確認のうえ実行中に切り替わり、再起動後も使われる。保存していない既存環境は従来どおり環境変数で接続する。単体テストで、保存の印の有無による接続先の決定、接続確認・保存・切替、接続できない値・使えない値・登録中を保存しないこと、DB が無い場合の受付と作成を確認した。切替中に登録・解析を始めないこと、実行中の解析を待つこと、一部の項目だけの保存で DB 欄を失わないこと、切替後に登録失敗履歴の表を作り直すことも確認した。実DBの契約テストで、Docker の環境で sound ユーザーへ切り替えて API が動くこと、接続できない値が保存されないことを確認する。",
   "unresolved": [],
-  "next_check": "PRのCI（単体テスト、Backend Contract の実DB切替、Playwright、画面比較）とCodexレビューの結果を completion に記録する。",
+  "next_check": "本PRの確認は completion に記録した。Redis の接続先（redis_ip_address）は同じく画面の値が使われていないが、今回の指示の範囲外のため別に扱う。",
   "evidence": [
     {
       "kind": "code",
@@ -69,5 +69,41 @@
       "reference": "backend-node/test/database-settings.test.js（node --test で mysql2 を使わない fake で実行）",
       "finding": "25件が通過した（Codexの指摘10件への対処を含む）。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "設定画面の DB 欄が使われていないなら、使うように変更する",
+        "delivered": "DB 欄を変えて保存すると、接続確認のうえ settings.json に db_source=settings 付きで保存し、実行中の pool を切り替える。再起動時も db_source を見て DB 欄で接続する。get_setting は実際に接続している値を返す。",
+        "evidence": "Backend Contract run 50511219442（9aa5816）の契約テスト『update_setting switches the running backend to the DB fields saved on the settings page』で、実MariaDBに対し sound ユーザーへ切り替えて get_setting と site_status が新しい接続で動き、元の root へ戻せることを確認した。単体テスト25件（node --test）。",
+        "status": "met"
+      },
+      {
+        "requested": "Docker から展開した場合でも同様に DB 欄を使う",
+        "delivered": "DB 欄を保存した後は、Docker の環境変数（DB_SERVER など）より DB 欄を優先する。保存していない既存の Docker 環境は従来どおり環境変数で接続し、settings.json に残る使われていなかった値では接続先を変えない。",
+        "evidence": "上記の契約テストは Docker Compose のバックエンド（環境変数 DB_USER=root）に対して実行され、DB 欄の sound ユーザーで接続が切り替わった。単体テスト『startup uses the environment until the DB fields are saved』で印の有無による接続先を確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "Docker を使わずに展開した場合に、DB 欄で接続先を指定できる",
+        "delivered": "DB に接続できない・テーブルが無い場合も HTTP を起動し、設定画面・セットアップ画面で DB 欄を保存できる。DB がまだ無い場合は接続確認を受け付け、セットアップで CREATE DATABASE してからテーブルを作る。接続できない値は保存せず理由を表示し、セットアップは DB 作成へ進まない。",
+        "evidence": "単体テスト『a missing database is accepted before setup and created by ensureDatabaseExists』『a DB that cannot be reached is not saved…』、Playwright settings-db-connection.spec.mjs（Frontend Layout Regression run 50511219506、Windows Chromium・Ubuntu Firefox）が成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "画面の見た目は基準画像に合わせる（利用者の方針）",
+        "delivered": "DB 欄の配置・表示は変えず、エラー時のメッセージだけを追加した。基準画像は更新していない。",
+        "evidence": "Frontend Layout Regression run 50511219506 の画面比較が基準画像のまま成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "既存の Docker 環境の settings.json に残る localhost などで接続先が変わらないか、接続できない値で動かなくならないか、切替が実行中の登録・解析・セットアップ・プレイリスト画像・アルバム画像の cache と重なって2つの DB にまたがらないか、別の保存との競合で settings.json と接続先が食い違わないか、セットアップの作り直しの確認が別の DB に効かないかを反証した。",
+      "finding": "Codexレビューで計10件の競合・状態の指摘を受けた（登録中の切替、登録失敗履歴の表の準備状態、一部の項目だけの保存で DB 欄が消える、解析待ちジョブの消失、セットアップとの競合、保存の競合、アルバム画像 cache の混在2件、プレイリスト画像、作り直しの確認の対象）。",
+      "response": "切替を LockService で宣言し、登録・解析・セットアップ・プレイリスト画像・アルバム画像の読込を DB 作業として数えて切替と重ならないようにした。解析待ちが残る間は切り替えない。保存を直列にし、接続中の DB 欄を常に残す。登録失敗履歴の表の準備状態を切替後に消す。アルバム画像の cache を DB ごとに分ける。作り直しの確認に database_id を付け、DB が変わったら改めて確認する。それぞれに単体テストを追加し、9aa5816 で Codex の再レビューは指摘なし（👍）。",
+      "verified_against_source": "backend-node/src/db/databaseConnection.js、api/handlers.js、api/lockService.js、server.js、services/audioWorker.js、media/mediaService.js、media/playlistArt.js、redis/soundRedis.js、db/registrationFailureStore.js、frontend の SetupVue.vue・SettingServerComponent.vue を照合し、9aa5816 の Backend Contract run 50511219442、Docker run 50511219455、Frontend Layout Regression run 50511219506、Webpack run 50511219553、判断記録 run 50511219501 の成功を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
