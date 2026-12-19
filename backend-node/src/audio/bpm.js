@@ -20,6 +20,11 @@ const PRIOR_OCTAVE_WIDTH = 0.6;
 const MIN_PERIODICITY = 0.1;
 // ほぼ無音の音源はテンポ無しとする（-60 dBFS 相当）。
 const MIN_RMS = 0.001;
+// 約1秒より短い間の音量の揺れ（dB の二乗平均平方根）がこれより小さい音源は、拍の無い持続音としてテンポ無しとする。
+// 鳴り続ける和音や単音でも、解析の窓と音の周期のずれでスペクトルにごく小さな揺れが規則正しく生じ、
+// 自己相関は揺れの大きさで割るため、その揺れを拍と取り違える。持続音の揺れは 0.4 dB 未満（合成した和音・正弦波・
+// のこぎり波・ビブラート）、拍のある曲はキックやスネアで数 dB 揺れ、強く潰した曲（tanh で 16 倍）でも約 1.8 dB ある。
+const MIN_LOUDNESS_FLUCTUATION_DB = 0.5;
 // 解析は同じプロセスで API と並んで動くため、この数のフレームごとに処理を譲り、
 // 1曲の解析で HTTP や WebSocket の応答を止めない。
 const FRAMES_PER_SLICE = 256;
@@ -78,7 +83,7 @@ function pcmFromBuffer(buffer) {
  * 最後に4拍分（短い音源では2拍分）の周期で精度を上げます。
  * @param {Float32Array|number[]} samples -1〜1 のモノラルサンプル列。
  * @param {number} sampleRate サンプリング周波数。
- * @returns {Promise<number|null>} 推定した BPM（小数第1位まで）。短すぎる・無音・拍の周期が弱い音源は null。
+ * @returns {Promise<number|null>} 推定した BPM（小数第1位まで）。短すぎる・無音・音量が揺れない持続音・拍の周期が弱い音源は null。
  */
 async function estimateBpm(samples, sampleRate) {
   if (samples.length < sampleRate * MIN_ANALYSIS_SECONDS || rms(samples) < MIN_RMS) {
@@ -87,7 +92,7 @@ async function estimateBpm(samples, sampleRate) {
   const framesPerSecond = sampleRate / HOP_SIZE;
   const envelope = await onsetEnvelope(samples, sampleRate);
   const zeroLag = autocorrelation(envelope, 0);
-  if (zeroLag === 0) {
+  if (zeroLag === 0 || loudnessFluctuation(samples, sampleRate) < MIN_LOUDNESS_FLUCTUATION_DB) {
     return null;
   }
 
@@ -215,6 +220,55 @@ async function onsetEnvelope(samples, sampleRate) {
     envelope[frame] -= mean;
   }
   return envelope;
+}
+
+/**
+ * 約1秒より短い間の音量の揺れの大きさを求めます。
+ * 解析と同じ窓（FRAME_SIZE）・間隔（HOP_SIZE）でフレームの音量を dB で求め、前後約0.5秒の平均との差の二乗平均平方根を返します。
+ * 曲の盛り上がりのようなゆっくりした変化は平均に含まれるため、拍のような短い揺れだけが残ります。
+ * @param {Float32Array|number[]} samples モノラルのサンプル列（FRAME_SIZE 以上）。
+ * @param {number} sampleRate サンプリング周波数。
+ * @returns {number} 音量の揺れ（dB）。
+ */
+function loudnessFluctuation(samples, sampleRate) {
+  const frameCount = Math.floor((samples.length - FRAME_SIZE) / HOP_SIZE) + 1;
+  const levels = new Float64Array(frameCount);
+  // 窓の二乗和を、前のフレームから出る分を引き、入る分を足して求める。
+  let energy = 0;
+  for (let index = 0; index < FRAME_SIZE; index += 1) {
+    energy += samples[index] * samples[index];
+  }
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    if (frame > 0) {
+      const start = frame * HOP_SIZE;
+      for (let index = 0; index < HOP_SIZE; index += 1) {
+        const leaving = samples[start - HOP_SIZE + index];
+        const entering = samples[start + FRAME_SIZE - HOP_SIZE + index];
+        energy += entering * entering - leaving * leaving;
+      }
+    }
+    // 無音のフレームでも対数が有限になるよう、-120 dB 相当を下限にする。
+    levels[frame] = 10 * Math.log10(Math.max(energy, 0) / FRAME_SIZE + 1e-12);
+  }
+
+  const radius = Math.round(sampleRate / HOP_SIZE / 2);
+  let windowSum = 0;
+  let windowStart = 0;
+  let windowEnd = 0;
+  let squareSum = 0;
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    while (windowEnd < frameCount && windowEnd <= frame + radius) {
+      windowSum += levels[windowEnd];
+      windowEnd += 1;
+    }
+    while (windowStart < frame - radius) {
+      windowSum -= levels[windowStart];
+      windowStart += 1;
+    }
+    const difference = levels[frame] - windowSum / (windowEnd - windowStart);
+    squareSum += difference * difference;
+  }
+  return Math.sqrt(squareSum / frameCount);
 }
 
 /**
