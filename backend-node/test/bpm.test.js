@@ -7,7 +7,7 @@ import {
   pcmFromBuffer,
   refineLag,
 } from '../src/audio/bpm.js';
-import { createRandom, synthesizeSong } from '../../test_scripts/fixtures/bpm_fixture_audio.mjs';
+import { createRandom, synthesizeDrone, synthesizeSong } from '../../test_scripts/fixtures/bpm_fixture_audio.mjs';
 
 const RATE = ANALYSIS_SAMPLE_RATE;
 // 合成曲の推定は1曲あたり約1秒かかり、網羅計測中はさらに遅くなるため、既定の5秒より長く待つ。
@@ -58,6 +58,28 @@ test('estimateBpm returns null when there is no beat to measure', SLOW, async ()
   assert.equal(await estimateBpm(new Float32Array(RATE * 20).fill(0.5), RATE), null);
   // 白色雑音には拍の周期が無い。
   assert.equal(await estimateBpm(Float32Array.from({ length: RATE * 30 }, () => (random() * 2 - 1) * 0.3), RATE), null);
+});
+
+test('estimateBpm returns null for sustained tones that have no beat', SLOW, async () => {
+  // 鳴り続ける音（和音・正弦波・倍音の多いのこぎり波）。解析の窓と音の周期のずれで生じるごく小さな揺れを、拍と取り違えない。
+  assert.equal(await estimateBpm(synthesizeDrone({ sampleRate: RATE }), RATE), null);
+  assert.equal(await estimateBpm(synthesizeDrone({ sampleRate: RATE, frequencies: [440] }), RATE), null);
+  const sawtooth = Float32Array.from({ length: RATE * 20 }, (_, index) => {
+    let value = 0;
+    for (let harmonic = 1; harmonic * 110 < 5000; harmonic += 1) {
+      value += Math.sin((2 * Math.PI * harmonic * 110 * index) / RATE) / harmonic;
+    }
+    return value * 0.4;
+  });
+  assert.equal(await estimateBpm(sawtooth, RATE), null);
+});
+
+test('estimateBpm still finds the tempo of a quiet song and a heavily limited song', SLOW, async () => {
+  // 音量の小さい曲（-40 dB）と、音圧を上げるために強く潰した曲でも、拍は持続音と区別できる。
+  const quiet = synthesizeSong(128, { sampleRate: RATE, seconds: 60, pattern: 'four' }).map((sample) => sample * 0.01);
+  assert.ok(Math.abs((await estimateBpm(quiet, RATE)) - 128) <= 0.5);
+  const limited = synthesizeSong(120, { sampleRate: RATE, seconds: 60, pattern: 'rock' }).map((sample) => Math.tanh(sample * 16) / Math.tanh(16));
+  assert.ok(Math.abs((await estimateBpm(limited, RATE)) - 120) <= 0.5);
 });
 
 test('refineLag keeps the whole-frame lag when the autocorrelation is flat around it', () => {

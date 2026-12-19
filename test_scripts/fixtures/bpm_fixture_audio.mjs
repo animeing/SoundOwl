@@ -1,15 +1,29 @@
-// テンポが分かっている試験用の曲を合成します。
+// テンポが分かっている試験用の曲と、拍の無い持続音・解析できない音源を合成します。
 // ドラム（キック・スネア・ハイハット）、ベース、和音、旋律を重ねた単純な曲で、
 // 同じ引数からは常に同じ波形を作ります（乱数は種から作る）。
-// node test_scripts/fixtures/bpm_fixture_audio.mjs <出力先ディレクトリ> で BPM 結合試験用の WAV を書き出します。
+// node test_scripts/fixtures/bpm_fixture_audio.mjs <出力先ディレクトリ> で BPM 結合試験用の音源を書き出します。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** BPM 結合試験で書き出す曲。ファイル名と正解の BPM。 */
+const FIXTURE_SAMPLE_RATE = 22050;
+
+/**
+ * BPM 結合試験で書き出す音源。
+ * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
+ * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源）。
+ * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
+ */
 const BPM_FIXTURE_SONGS = [
-  { file: 'bpm-128-four-on-the-floor.wav', bpm: 128, pattern: 'four' },
-  { file: 'bpm-92-rock.wav', bpm: 92, pattern: 'rock' },
+  { file: 'bpm-new-beat-128.wav', state: 'new', audio: 'beat', bpm: 128, pattern: 'four' },
+  { file: 'bpm-new-no-beat.wav', state: 'new', audio: 'no_beat' },
+  { file: 'bpm-new-broken.wav', state: 'new', audio: 'broken' },
+  { file: 'bpm-unmeasured-beat-92.wav', state: 'unmeasured', audio: 'beat', bpm: 92, pattern: 'rock' },
+  { file: 'bpm-unmeasured-no-beat.wav', state: 'unmeasured', audio: 'no_beat' },
+  { file: 'bpm-unmeasured-broken.wav', state: 'unmeasured', audio: 'broken' },
+  { file: 'bpm-measured-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 77 },
+  { file: 'bpm-measured-no-beat.wav', state: 'measured', audio: 'no_beat', storedBpm: 0 },
+  { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
 ];
 
 /**
@@ -86,6 +100,23 @@ function synthesizeSong(bpm, { sampleRate = 22050, seconds = 40, seed = 1, patte
 }
 
 /**
+ * 拍の無い持続音（オルガンのように鳴り続ける和音）を合成します。音の立ち上がりも音量の揺れも無い。
+ * @param {{sampleRate?:number,seconds?:number,frequencies?:number[]}} [options] 和音の周波数。
+ * @returns {Float32Array} -1〜1 のモノラル波形。
+ */
+function synthesizeDrone({ sampleRate = 22050, seconds = 20, frequencies = [110, 164.8, 220] } = {}) {
+  const samples = new Float32Array(Math.floor(sampleRate * seconds));
+  const level = 0.6 / frequencies.length;
+  for (let index = 0; index < samples.length; index += 1) {
+    const time = index / sampleRate;
+    for (const frequency of frequencies) {
+      samples[index] += Math.sin(2 * Math.PI * frequency * time) * level;
+    }
+  }
+  return samples;
+}
+
+/**
  * モノラル波形を 16bit PCM の WAV にします。
  * @param {Float32Array} samples -1〜1 のモノラル波形。
  * @param {number} sampleRate サンプリング周波数。
@@ -113,6 +144,25 @@ function encodeWav(samples, sampleRate) {
   return buffer;
 }
 
+/**
+ * 結合試験の音源1件分のファイル内容を作ります。
+ * broken は WAV の形式番号を存在しない値（0x7777）にしたもので、タグは読めても ffmpeg は音声を取り出せない。
+ * @param {{audio:'beat'|'no_beat'|'broken',bpm?:number,pattern?:'rock'|'four'|'halftime'}} song BPM_FIXTURE_SONGS の1件。
+ * @returns {Buffer} WAV ファイルの内容。
+ */
+function fixtureFile(song) {
+  const sampleRate = FIXTURE_SAMPLE_RATE;
+  if (song.audio === 'beat') {
+    return encodeWav(synthesizeSong(song.bpm, { sampleRate, pattern: song.pattern }), sampleRate);
+  }
+  if (song.audio === 'no_beat') {
+    return encodeWav(synthesizeDrone({ sampleRate }), sampleRate);
+  }
+  const wav = encodeWav(synthesizeSong(120, { sampleRate, seconds: 10 }), sampleRate);
+  wav.writeUInt16LE(0x7777, 20);
+  return wav;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const outputDirectory = process.argv[2];
   if (!outputDirectory) {
@@ -121,9 +171,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   fs.mkdirSync(outputDirectory, { recursive: true });
   for (const song of BPM_FIXTURE_SONGS) {
-    const sampleRate = 22050;
-    fs.writeFileSync(path.join(outputDirectory, song.file), encodeWav(synthesizeSong(song.bpm, { sampleRate, pattern: song.pattern }), sampleRate));
+    fs.writeFileSync(path.join(outputDirectory, song.file), fixtureFile(song));
   }
 }
 
-export { BPM_FIXTURE_SONGS, createRandom, encodeWav, synthesizeSong };
+export { BPM_FIXTURE_SONGS, createRandom, encodeWav, fixtureFile, synthesizeDrone, synthesizeSong };
