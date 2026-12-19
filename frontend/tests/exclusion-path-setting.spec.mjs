@@ -58,8 +58,11 @@ test('each saved exclusion path is its own block marked as a regular expression'
   const list = page.getByRole('group', { name: 'Exclusion Paths' });
   await expect(list.locator('.v-chip')).toHaveText('RegExp');
   await expect(list.getByText('Each entry is a regular expression.', { exact: false })).toBeVisible();
-  await expect(list.locator('.v-text-field__prefix').first()).toHaveText('/');
-  await expect(list.locator('.v-text-field__suffix').first()).toHaveText('/');
+  await expect(list.locator('.exclusion-path-input .mdi-regex')).toHaveCount(2);
+  const regexIcon = list.locator('.exclusion-path-input .mdi-regex').first();
+  await expect(regexIcon).toBeVisible();
+  // アイコンフォントに該当するグリフがあり、空の枠にならないこと。
+  expect(await regexIcon.evaluate((element) => getComputedStyle(element, '::before').content)).not.toMatch(/^(none|normal|""|)$/);
 });
 
 test('legacy pipe-separated settings open as separate blocks', async ({ page }, testInfo) => {

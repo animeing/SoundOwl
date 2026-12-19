@@ -17,7 +17,7 @@
     <v-btn
       color="fixed-dark-surface"
       style="color: rgb(var(--v-theme-on-fixed-dark-surface));"
-      class="pa-2"
+      class="pa-2 text-uppercase"
       prepend-icon="mdi-plus"
       :disabled="disabled"
       @click="addEntry"
