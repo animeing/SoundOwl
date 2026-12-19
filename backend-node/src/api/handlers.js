@@ -41,6 +41,80 @@ function createApiHandlers(deps) {
     countPendingAnalysis,
   } = deps;
 
+  /** 設定の保存を直列にするための、直前の保存の完了。 */
+  let settingsWrites = Promise.resolve();
+
+  /**
+   * 設定を保存する。DB 欄が今の接続先と違うときは、新しい値で接続できることを確かめてから保存し、
+   * 以後の処理をその DB へ切り替える。接続できない値は保存せず、今の接続のまま 400 を返す。
+   * @param {{form?:Record<string, unknown>}} request API request DTO。
+   * @returns {Promise<ApiResponse>} 成功時は空文字、失敗時は status と detail を持つ JSON。
+   */
+  async function saveSettings({ form = {} } = {}) {
+    const values = { ...form };
+    // 接続に使うかどうかの印はバックエンドだけが付ける。送られた値で接続確認を飛ばさせない。
+    delete values.db_source;
+    if (!database) {
+      await settingsStore.write(values);
+      return text('');
+    }
+    const current = database.settings();
+    const requested = databaseConfigFromForm(form, database.config);
+    if (!requested || sameDatabaseTarget(requested, database.config)) {
+      if (current.db_source === SETTINGS_SOURCE) {
+        // 再起動後も同じ接続先を使うよう、一部の項目だけ送られた場合も接続中の DB 欄をすべて残す。
+        Object.assign(values, databaseFields(database.config), { db_source: SETTINGS_SOURCE });
+      }
+      await settingsStore.write(values);
+      return text('');
+    }
+    const invalid = invalidDatabaseConfig(requested);
+    if (invalid) {
+      return json({ status: 'error', detail: invalid }, 400);
+    }
+    const lockService = deps.lockService;
+    // 切替中は新しい登録・解析を始めさせない。確認の後に始まった処理が2つの DB にまたがらないよう、先に切替を宣言する。
+    const endSwitch = lockService?.beginDatabaseSwitch ? lockService.beginDatabaseSwitch() : () => {};
+    if (!endSwitch) {
+      return json({ status: 'error', detail: 'The DB settings are already being changed. Try again in a moment.' }, 409);
+    }
+    try {
+      const lock = lockService ? await lockService.status() : null;
+      if (lock?.regist_status) {
+        return json({ status: 'error', detail: 'Sound registration is running. Change the DB settings after it finishes.' }, 409);
+      }
+      if (lockService?.waitForDatabaseWork && !(await lockService.waitForDatabaseWork())) {
+        return json({ status: 'error', detail: 'Sound registration, analysis or setup is still using the DB. Try again in a moment.' }, 409);
+      }
+      // 解析待ちのジョブは今の DB の曲を指す。切替先で探すと見つからずに捨てられるので、残っている間は切り替えない。
+      const pendingAnalysis = countPendingAnalysis ? await countPendingAnalysis() : 0;
+      if (pendingAnalysis > 0) {
+        return json({
+          status: 'error',
+          detail: `${pendingAnalysis} sounds are still waiting for analysis on the current DB. Change the DB settings after the analysis finishes.`,
+        }, 409);
+      }
+      try {
+        await database.verify(requested);
+      } catch (error) {
+        return json({
+          status: 'error',
+          detail: `Could not connect to the DB with the new settings, so nothing was saved. (${error?.code || error?.message || 'unknown error'})`,
+        }, 400);
+      }
+      await settingsStore.write({ ...values, ...databaseFields(requested), db_source: SETTINGS_SOURCE });
+      database.switchTo(requested, SETTINGS_SOURCE);
+      if (onDatabaseChanged) {
+        // 切替後の保守（履歴パーティションなど）の失敗では、保存と切替を取り消さない。
+        await Promise.resolve().then(onDatabaseChanged).catch((error) => console.error('DB maintenance after the DB change failed:', error));
+      }
+      return text('');
+    } finally {
+      endSwitch();
+    }
+  }
+
+
   return {
     async siteStatus() {
       return json(await statusPayload(repository, deps.lockService, true, settingsStore));
@@ -67,73 +141,15 @@ function createApiHandlers(deps) {
     },
 
     /**
-     * 設定を保存する。DB 欄が今の接続先と違うときは、新しい値で接続できることを確かめてから保存し、
-     * 以後の処理をその DB へ切り替える。接続できない値は保存せず、今の接続のまま 400 を返す。
+     * 設定を保存する（saveSettings を参照）。保存は届いた順に1件ずつ行う。
      * @param {{form?:Record<string, unknown>}} request API request DTO。
      * @returns {Promise<ApiResponse>} 成功時は空文字、失敗時は status と detail を持つ JSON。
      */
-    async updateSetting({ form = {} } = {}) {
-      const values = { ...form };
-      // 接続に使うかどうかの印はバックエンドだけが付ける。送られた値で接続確認を飛ばさせない。
-      delete values.db_source;
-      if (!database) {
-        await settingsStore.write(values);
-        return text('');
-      }
-      const current = database.settings();
-      const requested = databaseConfigFromForm(form, database.config);
-      if (!requested || sameDatabaseTarget(requested, database.config)) {
-        if (current.db_source === SETTINGS_SOURCE) {
-          // 再起動後も同じ接続先を使うよう、一部の項目だけ送られた場合も接続中の DB 欄をすべて残す。
-          Object.assign(values, databaseFields(database.config), { db_source: SETTINGS_SOURCE });
-        }
-        await settingsStore.write(values);
-        return text('');
-      }
-      const invalid = invalidDatabaseConfig(requested);
-      if (invalid) {
-        return json({ status: 'error', detail: invalid }, 400);
-      }
-      const lockService = deps.lockService;
-      // 切替中は新しい登録・解析を始めさせない。確認の後に始まった処理が2つの DB にまたがらないよう、先に切替を宣言する。
-      const endSwitch = lockService?.beginDatabaseSwitch ? lockService.beginDatabaseSwitch() : () => {};
-      if (!endSwitch) {
-        return json({ status: 'error', detail: 'The DB settings are already being changed. Try again in a moment.' }, 409);
-      }
-      try {
-        const lock = lockService ? await lockService.status() : null;
-        if (lock?.regist_status) {
-          return json({ status: 'error', detail: 'Sound registration is running. Change the DB settings after it finishes.' }, 409);
-        }
-        if (lockService?.waitForDatabaseWork && !(await lockService.waitForDatabaseWork())) {
-          return json({ status: 'error', detail: 'Sound registration, analysis or setup is still using the DB. Try again in a moment.' }, 409);
-        }
-        // 解析待ちのジョブは今の DB の曲を指す。切替先で探すと見つからずに捨てられるので、残っている間は切り替えない。
-        const pendingAnalysis = countPendingAnalysis ? await countPendingAnalysis() : 0;
-        if (pendingAnalysis > 0) {
-          return json({
-            status: 'error',
-            detail: `${pendingAnalysis} sounds are still waiting for analysis on the current DB. Change the DB settings after the analysis finishes.`,
-          }, 409);
-        }
-        try {
-          await database.verify(requested);
-        } catch (error) {
-          return json({
-            status: 'error',
-            detail: `Could not connect to the DB with the new settings, so nothing was saved. (${error?.code || error?.message || 'unknown error'})`,
-          }, 400);
-        }
-        await settingsStore.write({ ...values, ...databaseFields(requested), db_source: SETTINGS_SOURCE });
-        database.switchTo(requested, SETTINGS_SOURCE);
-        if (onDatabaseChanged) {
-          // 切替後の保守（履歴パーティションなど）の失敗では、保存と切替を取り消さない。
-          await Promise.resolve().then(onDatabaseChanged).catch((error) => console.error('DB maintenance after the DB change failed:', error));
-        }
-        return text('');
-      } finally {
-        endSwitch();
-      }
+    updateSetting(request) {
+      // DB の切替と別の保存が重なると、後から書いた方が接続先と違う DB 欄を残すため、保存を直列にする。
+      const run = settingsWrites.then(() => saveSettings(request));
+      settingsWrites = run.catch(() => {});
+      return run;
     },
 
     /**

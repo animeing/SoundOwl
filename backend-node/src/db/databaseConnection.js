@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { mysqlPoolOptions, waitForMysql } from './mysql.js';
 
@@ -92,6 +93,17 @@ function invalidDatabaseConfig(config) {
     return 'Use only letters, digits, _, $ and - in the DB Name.';
   }
   return null;
+}
+
+/**
+ * 接続先 DB ごとに Redis の cache を分けるための接頭辞を作ります。
+ * データは DB サーバーと DB 名で決まるため、ユーザーとパスワードは含めません。
+ * @param {MysqlConfig} config 接続設定。
+ * @returns {string} 接続先 DB を表す短い接頭辞。
+ */
+function databaseCacheNamespace(config) {
+  const digest = createHash('sha256').update(`${config.host}\n${config.database}`).digest('hex').slice(0, 16);
+  return `db-${digest}`;
 }
 
 /**
@@ -223,6 +235,7 @@ export {
   DatabaseConnection,
   ENVIRONMENT_SOURCE,
   SETTINGS_SOURCE,
+  databaseCacheNamespace,
   databaseConfigFromForm,
   invalidDatabaseConfig,
   resolveDatabaseConfig,

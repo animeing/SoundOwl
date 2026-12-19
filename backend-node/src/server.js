@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
-import { DatabaseConnection, resolveDatabaseConfig } from './db/databaseConnection.js';
+import { DatabaseConnection, databaseCacheNamespace, resolveDatabaseConfig } from './db/databaseConnection.js';
 import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
@@ -88,6 +88,8 @@ async function buildRuntime(env = process.env) {
   const repository = new SoundOwlRepository(db);
   const failureStore = new RegistrationFailureStore(db);
   const redis = await createRedisClient(config.redis);
+  // アルバム画像の cache は DB ごとに分け、接続先を切り替えた後に前の DB の画像を返さないようにする。
+  redis.setCacheNamespace(databaseCacheNamespace(database.config));
   await redis.recoverAudioProcessing();
   const statusChanges = new StatusChangeNotifier({ minIntervalMs: config.websocket.changeThrottleMs });
   // 登録の開始・終了は画面の登録中表示を待たせないよう即時に送る。
@@ -133,6 +135,7 @@ async function buildRuntime(env = process.env) {
     onDatabaseChanged: async () => {
       // 登録失敗履歴の表は DB ごとに用意するため、切替先で作り直せるようにする。
       failureStore.reset();
+      redis.setCacheNamespace(databaseCacheNamespace(database.config));
       await maintainDatabase();
       databaseReady = true;
     },

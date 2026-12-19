@@ -18,6 +18,26 @@ class SoundRedis {
    */
   constructor(client) {
     this.client = client;
+    /** アルバム cache のキーに付ける接続先 DB ごとの接頭辞。空なら従来どおりアルバムの hash だけ。 */
+    this.cacheNamespace = '';
+  }
+
+  /**
+   * アルバム cache を接続先 DB ごとに分けます。アルバムの hash は DB が違っても同じになり得るため、
+   * DB を切り替えた後に前の DB の画像を返さないようにします。
+   * @param {string} namespace 接続先 DB を表す接頭辞。
+   * @returns {void}
+   */
+  setCacheNamespace(namespace) {
+    this.cacheNamespace = String(namespace || '');
+  }
+
+  /**
+   * @param {string} key アルバムの hash。
+   * @returns {string} 接続先 DB の接頭辞を付けた cache のキー。
+   */
+  albumCacheKey(key) {
+    return this.cacheNamespace ? `${this.cacheNamespace}:${key}` : key;
   }
 
   /** @returns {Promise<void>} 未接続の場合だけ Redis へ接続します。 */
@@ -106,14 +126,14 @@ class SoundRedis {
   async cacheAlbum(key, value, ttlSeconds = 3600) {
     const payload = JSON.stringify(serializeAlbumCache(value));
     if (this.client.setEx) {
-      return this.client.setEx(key, ttlSeconds, payload);
+      return this.client.setEx(this.albumCacheKey(key), ttlSeconds, payload);
     }
-    return this.client.setex(key, ttlSeconds, payload);
+    return this.client.setex(this.albumCacheKey(key), ttlSeconds, payload);
   }
 
   /** @param {string} key Redis cache key。 @returns {Promise<Record<string, any>|null>} 復元済み album cache。未登録の場合は null。 */
   async getCachedAlbum(key) {
-    const payload = await this.client.get(key);
+    const payload = await this.client.get(this.albumCacheKey(key));
     return payload ? deserializeAlbumCache(JSON.parse(payload)) : null;
   }
 

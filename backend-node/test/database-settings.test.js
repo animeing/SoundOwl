@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   DatabaseConnection,
+  databaseCacheNamespace,
   databaseConfigFromForm,
   invalidDatabaseConfig,
   resolveDatabaseConfig,
@@ -297,7 +298,6 @@ test('a DB switch waits for running DB work and keeps new registration and analy
   assert.equal((await handlers.soundRegist({ query: {} })).status, 409);
   assert.deepEqual(await worker.processOne(), { status: 'idle' });
   assert.equal(pops, 0);
-  assert.equal((await handlers.updateSetting({ form: { ...FORM, db_name: 'other' } })).status, 409);
 
   leaveRunningJob();
   assert.equal((await saving).status, 200);
@@ -426,4 +426,54 @@ test('SoundRedis counts queued and claimed analysis jobs', async () => {
   });
   assert.equal(await redis.countAudioProcessing(), 4);
   assert.deepEqual(commands, [['LLEN', 'queue:audio-processing'], ['LLEN', 'queue:audio-processing:processing']]);
+});
+
+test('settings saves run one at a time, so an overlapping save cannot leave the old DB fields behind', async () => {
+  const driver = fakeDriver();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver, retiredPoolCloseDelayMs: 0 });
+  let saved = {};
+  const order = [];
+  const settingsStore = {
+    async read() { return { ...saved }; },
+    async write(values) {
+      order.push(values.db_ip_address);
+      // The first write is slow, as a disk write can be.
+      await new Promise((resolve) => setTimeout(resolve, order.length === 1 ? 30 : 0));
+      saved = { ...values };
+    },
+  };
+  const handlers = handlersFor({ database, settingsStore });
+  const [switched, unrelated] = await Promise.all([
+    handlers.updateSetting({ form: FORM }),
+    // A page opened before the switch posts only an unrelated field.
+    handlers.updateSetting({ form: { sound_directory: '/other' } }),
+  ]);
+  assert.equal(switched.status, 200);
+  assert.equal(unrelated.status, 200);
+  assert.deepEqual(order, ['db.lan', 'db.lan']);
+  assert.deepEqual(resolveDatabaseConfig(ENVIRONMENT, saved).config, database.config);
+  assert.equal(saved.sound_directory, '/other');
+
+  // A failed save does not block the next one.
+  const failing = handlersFor({ database, settingsStore: { read: async () => ({}), write: async () => { throw new Error('disk full'); } } });
+  await assert.rejects(failing.updateSetting({ form: { sound_directory: '/x' } }), /disk full/);
+  assert.equal((await failing.updateSetting({ form: { ...FORM, db_name: 'bad name' } })).status, 400);
+});
+
+test('album art cache keys are separated per DB target', async () => {
+  const keys = [];
+  const redis = new SoundRedis({
+    async setEx(key) { keys.push(key); },
+    async get(key) { keys.push(key); return null; },
+  });
+  await redis.cacheAlbum('album-1', {});
+  assert.equal(keys[0], 'album-1');
+  const first = databaseCacheNamespace(ENVIRONMENT);
+  const other = databaseCacheNamespace({ ...ENVIRONMENT, host: 'db.lan' });
+  assert.notEqual(first, other);
+  assert.equal(databaseCacheNamespace({ ...ENVIRONMENT, user: 'sound', password: 'x' }), first);
+  redis.setCacheNamespace(other);
+  await redis.cacheAlbum('album-1', {});
+  await redis.getCachedAlbum('album-1');
+  assert.deepEqual(keys.slice(1), [`${other}:album-1`, `${other}:album-1`]);
 });
