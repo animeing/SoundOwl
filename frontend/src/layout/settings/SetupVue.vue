@@ -14,7 +14,7 @@
 import { MessageButtonWindow, toBoolean } from '../../base';
 import { LockStatus, SetupDataBase, SoundRegistAction, UpdateSetting } from '../../page';
 import SettingFormComponent from './contents/SettingFormComponent.vue';
-import { showSoundRegistrationError, showSoundRegistrationResult } from './registrationFeedback.js';
+import { showInvalidExclusionPaths, showSoundRegistrationError, showSoundRegistrationResult } from './registrationFeedback.js';
 
 export default {
   name:'SetupVue',
@@ -25,6 +25,10 @@ export default {
   methods:{
         
     async setUp() {
+      if (!this.$refs.formRef.hasValidExclusionPaths()) {
+        showInvalidExclusionPaths();
+        return;
+      }
       await new Promise((resolve, reject)=>{
         let lockStatus = new LockStatus();
         lockStatus.sourceAsync = !1;

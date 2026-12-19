@@ -46,6 +46,9 @@ jobs:
     - name: Test play history failure notice
       run: npm run test:play-history --prefix frontend
 
+    - name: Test exclusion path entries (C0 and C1 100%)
+      run: npm run test:exclusion-paths --prefix frontend
+
     - name : build
       run :  |
         cd frontend

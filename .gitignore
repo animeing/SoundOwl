@@ -17,6 +17,7 @@
 /backend-node/coverage/
 /backend-node/coverage-bpm/
 /backend-node/coverage-origin/
+/backend-node/coverage-exclusion/
 /test-results/
 /backend-node/test-results/
 **/test-results/

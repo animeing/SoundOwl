@@ -67,7 +67,7 @@
             <p v-if="soundDirectorySource === 'environment'" class="text-caption">SOUND_PATH or SOUND_DIRECTORY fixes this path in the backend. Change that environment variable to use another directory.</p>
             <p v-else-if="soundDirectorySource === 'default'" class="text-caption">Using the backend default. Save another directory here to change the scan path.</p>
             <p v-else-if="soundDirectorySource === 'unconfigured'" class="text-caption">Set an absolute directory inside the backend container before registering sounds.</p>
-            <v-textarea class="settings-field" label="Exclusion Paths" v-model="exclusionPaths" name="exclusionPaths" rows="2" auto-grow variant="filled" :disabled="settingsLocked" />
+            <ExclusionPathList v-model="exclusionPathEntries" :disabled="settingsLocked" />
           </v-card-text>
         </v-card>
       <!-- WebSocket ------------------------------------------------->
@@ -85,11 +85,12 @@
 <script>
 import { SoundOwlProperty } from '../../../websocket';
 import { GetSetting } from '../../../page';
-import { BaseFrameWork } from '../../../base';
 import { getBackendServer } from '../../../utilization/path';
 import RegistrationFailurePanel from './RegistrationFailurePanel.vue';
+import ExclusionPathList from '../parts/ExclusionPathList.vue';
+import { hasOnlyValidExclusionPatterns, toExclusionEntries, toExclusionPatterns } from '../../../utilization/exclusionPaths.js';
 export default {
-  components: { RegistrationFailurePanel },
+  components: { RegistrationFailurePanel, ExclusionPathList },
   emits: ['backend-update'],
   props: {
     backendSaving: {
@@ -112,7 +113,7 @@ export default {
       sound:'',
       savedSoundDirectory:'',
       soundDirectorySource:'unconfigured',
-      exclusionPaths: '',
+      exclusionPathEntries: [],
       websocketRetryCount:0,
       websocketRetryIntervalMs:10000,
 
@@ -168,7 +169,7 @@ export default {
       this.savedSoundDirectory = settings.sound_directory || '';
       this.soundDirectorySource = settings.sound_directory_source || 'settings';
       this.sound = settings.effective_sound_directory ?? this.savedSoundDirectory;
-      this.exclusionPaths = this.toExclusionText(settings.exclusionPaths);
+      this.exclusionPathEntries = toExclusionEntries(settings.exclusionPaths);
       this.websocketRetryCount = settings.websocket_retry_count;
       this.websocketRetryIntervalMs = settings.websocket_retry_interval;
     },
@@ -186,22 +187,17 @@ export default {
         db_user: this.user,
         db_pass: this.pass,
         sound_directory: this.soundDirectorySource === 'environment' ? this.savedSoundDirectory : this.sound,
-        exclusionPaths: this.toExclusionArray(this.exclusionPaths),
+        exclusionPaths: toExclusionPatterns(this.exclusionPathEntries),
         websocket_retry_count: this.websocketRetryCount,
         websocket_retry_interval: this.websocketRetryIntervalMs
       };
     },
-    toExclusionText(value) {
-      if (Array.isArray(value)) {
-        return value.join('\n');
-      }
-      return String(value || '').replaceAll('|','\n');
-    },
-    toExclusionArray(value) {
-      return BaseFrameWork.removeEmptyLines(value)
-        .split(/\r?\n/)
-        .map((item) => item.trim())
-        .filter(Boolean);
+    /**
+     * 保存前に、正規表現として使えない除外パスが無いかを確かめる。使えないブロックには欄の下に理由が出ている。
+     * @returns {boolean} 保存してよいときは true。
+     */
+    hasValidExclusionPaths() {
+      return hasOnlyValidExclusionPatterns(this.exclusionPathEntries);
     },
     updateCurrentStatus(){
       const wasRegistering = this.registStatusStep1 || this.registStatusStep2;

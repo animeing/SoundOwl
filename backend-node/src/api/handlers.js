@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { decompressHash } from '../utils/hash.js';
+import { describeInvalidExclusionPatterns, findInvalidExclusionPatterns } from '../services/exclusionPatterns.js';
 
 /**
  * @typedef {Object} ApiResponse
@@ -55,7 +56,16 @@ function createApiHandlers(deps) {
       });
     },
 
+    /**
+     * 設定を保存する。正規表現として使えない除外パスがあれば保存せず、番号を示して400を返す。
+     * @param {{form:Record<string, unknown>}} request 設定画面のフォーム値。
+     * @returns {Promise<ApiResponse>} 保存したときは空の本文、除外パスが不正なときは400応答。
+     */
     async updateSetting({ form }) {
+      const invalidExclusions = findInvalidExclusionPatterns(normalizeExclusionPaths(form.exclusionPaths));
+      if (invalidExclusions.length > 0) {
+        return invalidExclusionResponse(invalidExclusions);
+      }
       await settingsStore.write(form);
       return text('');
     },
@@ -170,7 +180,7 @@ function createApiHandlers(deps) {
     /**
      * 保存値と環境変数から走査先を決め、安全でないパスでは登録を始めない。
      * @param {{query:Record<string,string>}} request 個別更新する曲の hash を指定できるリクエスト。
-     * @returns {Promise<ApiResponse>} 登録数、または走査先不正時の400応答。
+     * @returns {Promise<ApiResponse>} 登録数、または走査先・除外パスが不正なときの400応答。
      */
     async soundRegist({ query }) {
       const release = deps.lockService?.beginStep1 ? deps.lockService.beginStep1() : () => {};
@@ -192,6 +202,11 @@ function createApiHandlers(deps) {
         }
         const settings = await settingsStore.read();
         const exclusions = normalizeExclusionPaths(settings.exclusionPaths);
+        const invalidExclusions = findInvalidExclusionPatterns(exclusions);
+        if (invalidExclusions.length > 0) {
+          // 検証を入れる前に保存された値でも、走査の途中で例外にせず直す場所を伝える。
+          return invalidExclusionResponse(invalidExclusions);
+        }
         const resolvedSoundDirectory = resolveSoundDirectory(settings.sound_directory, soundDirectoryOverride, defaultSoundDirectory);
         if (!resolvedSoundDirectory.path || !path.isAbsolute(resolvedSoundDirectory.path) || isFileSystemRoot(resolvedSoundDirectory.path)) {
           return json({
@@ -466,6 +481,19 @@ function normalizeExclusionPaths(value) {
     .filter((item) => item !== null && item !== undefined)
     .map((item) => String(item).trim())
     .filter(Boolean);
+}
+
+/**
+ * 正規表現として使えない除外パスがあることを、画面での番号とともに400で返す。
+ * @param {{position:number,pattern:string}[]} invalid 使えない除外パス（1件以上）。
+ * @returns {ApiResponse} status error と説明を持つ400応答。
+ */
+function invalidExclusionResponse(invalid) {
+  return json({
+    status: 'error',
+    detail: describeInvalidExclusionPatterns(invalid),
+    invalidExclusionPaths: invalid,
+  }, 400);
 }
 
 /**

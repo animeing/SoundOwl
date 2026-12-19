@@ -36,7 +36,7 @@ import SettingFormComponent from './SettingFormComponent.vue';
 import { SiteStatus, SoundRegistAction, UpdateSetting } from '../../../page';
 import { reconnectWebSocket, SoundOwlProperty } from '../../../websocket';
 import { saveBackendServer } from '../../../utilization/path';
-import { showSoundRegistrationError, showSoundRegistrationResult } from '../registrationFeedback.js';
+import { showInvalidExclusionPaths, showSettingUpdateError, showSoundRegistrationError, showSoundRegistrationResult } from '../registrationFeedback.js';
 
 export default {
   name:'SettingServerComponent',
@@ -79,6 +79,10 @@ export default {
       }
     },
     async settingUpdate(){
+      if (!this.$refs.formRef.hasValidExclusionPaths()) {
+        showInvalidExclusionPaths();
+        return;
+      }
       const formData = this.$refs.formRef.getFormData();
       const updateSetting = new UpdateSetting();
       for(const [key, value] of Object.entries(formData)) {
@@ -94,6 +98,7 @@ export default {
         message.open();
         message.close(500);
       });
+      updateSetting.httpRequestor.addEventListener('error', event => showSettingUpdateError(event.detail?.response));
       updateSetting.execute();
     },
     updateWebConnection() {
