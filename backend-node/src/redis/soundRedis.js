@@ -34,10 +34,24 @@ class SoundRedis {
 
   /**
    * @param {string} key アルバムの hash。
+   * @param {string} [namespace=this.cacheNamespace] キーに付ける接頭辞。
    * @returns {string} 接続先 DB の接頭辞を付けた cache のキー。
    */
-  albumCacheKey(key) {
-    return this.cacheNamespace ? `${this.cacheNamespace}:${key}` : key;
+  albumCacheKey(key, namespace = this.cacheNamespace) {
+    return namespace ? `${namespace}:${key}` : key;
+  }
+
+  /**
+   * 呼んだ時点の接続先 DB の接頭辞に固定したアルバム cache を返します。
+   * 読込の途中で DB が切り替わっても、前の DB から読んだ値を切替後の DB のキーへ書かないようにします。
+   * @returns {{getCachedAlbum:(key:string)=>Promise<Record<string, unknown>|null>,cacheAlbum:(key:string,value:Record<string, unknown>,ttlSeconds?:number)=>Promise<any>}} 接頭辞を固定した cache 操作。
+   */
+  albumCacheScope() {
+    const namespace = this.cacheNamespace;
+    return {
+      getCachedAlbum: (key) => this.getCachedAlbum(key, namespace),
+      cacheAlbum: (key, value, ttlSeconds) => this.cacheAlbum(key, value, ttlSeconds, namespace),
+    };
   }
 
   /** @returns {Promise<void>} 未接続の場合だけ Redis へ接続します。 */
@@ -123,17 +137,17 @@ class SoundRedis {
    * @param {number} [ttlSeconds=3600] cache の TTL 秒数。
    * @returns {Promise<any>} Redis の set コマンド結果。
    */
-  async cacheAlbum(key, value, ttlSeconds = 3600) {
+  async cacheAlbum(key, value, ttlSeconds = 3600, namespace = this.cacheNamespace) {
     const payload = JSON.stringify(serializeAlbumCache(value));
     if (this.client.setEx) {
-      return this.client.setEx(this.albumCacheKey(key), ttlSeconds, payload);
+      return this.client.setEx(this.albumCacheKey(key, namespace), ttlSeconds, payload);
     }
-    return this.client.setex(this.albumCacheKey(key), ttlSeconds, payload);
+    return this.client.setex(this.albumCacheKey(key, namespace), ttlSeconds, payload);
   }
 
   /** @param {string} key Redis cache key。 @returns {Promise<Record<string, any>|null>} 復元済み album cache。未登録の場合は null。 */
-  async getCachedAlbum(key) {
-    const payload = await this.client.get(this.albumCacheKey(key));
+  async getCachedAlbum(key, namespace = this.cacheNamespace) {
+    const payload = await this.client.get(this.albumCacheKey(key, namespace));
     return payload ? deserializeAlbumCache(JSON.parse(payload)) : null;
   }
 

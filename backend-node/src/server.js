@@ -102,7 +102,7 @@ async function buildRuntime(env = process.env) {
     failureStore,
     onDataChanged: () => statusChanges.notifyChanged(),
   });
-  const playlistArtService = new PlaylistArtService({ repository });
+  const playlistArtService = new PlaylistArtService({ repository, lockService });
   const mediaService = new MediaService({ repository, redis, blankImagePath: config.blankImagePath, playlistArtService });
   const handlers = createApiHandlers({
     repository,

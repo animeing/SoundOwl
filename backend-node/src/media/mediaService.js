@@ -48,10 +48,12 @@ class MediaService {
       return this.blankImage();
     }
     await this.redis.configureImageCache();
-    const cached = await this.redis.getCachedAlbum(albumHash);
+    // 設定画面で DB を切り替えても前の DB の画像を新しい DB のキーへ書かないよう、cache の接続先を最初に固定する。
+    const albumCache = this.redis.albumCacheScope ? this.redis.albumCacheScope() : this.redis;
+    const cached = await albumCache.getCachedAlbum(albumHash);
     const album = cached || await this.repository.findAlbumByHash(albumHash);
     if (!cached) {
-      await this.redis.cacheAlbum(albumHash, album || {});
+      await albumCache.cacheAlbum(albumHash, album || {});
     }
     if (!album?.album_art) {
       return this.blankImage();

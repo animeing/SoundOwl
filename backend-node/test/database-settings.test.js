@@ -12,6 +12,8 @@ import { LockService } from '../src/api/lockService.js';
 import { AudioWorker } from '../src/services/audioWorker.js';
 import { RegistrationFailureStore } from '../src/db/registrationFailureStore.js';
 import { SoundRedis } from '../src/redis/soundRedis.js';
+import { PlaylistArtService } from '../src/media/playlistArt.js';
+import { MediaService } from '../src/media/mediaService.js';
 
 const ENVIRONMENT = Object.freeze({
   host: 'soundowl-db',
@@ -476,4 +478,55 @@ test('album art cache keys are separated per DB target', async () => {
   await redis.cacheAlbum('album-1', {});
   await redis.getCachedAlbum('album-1');
   assert.deepEqual(keys.slice(1), [`${other}:album-1`, `${other}:album-1`]);
+});
+
+test('playlist artwork is read, composed and saved on one DB', async () => {
+  const lockService = new LockService();
+  let finishCompose;
+  const writes = [];
+  const service = new PlaylistArtService({
+    repository: {
+      listPlaylistArtAlbumHashes: async () => [],
+      findAlbumByHash: async () => null,
+      updatePlaylistArt: async (name) => { writes.push(name); },
+    },
+    compose: () => new Promise((resolve) => { finishCompose = () => resolve(Buffer.from('png')); }),
+    lockService,
+  });
+  const composing = service.refresh('Morning');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(lockService.databaseWorkCount, 1, 'a switch waits for the artwork being made');
+  finishCompose();
+  assert.deepEqual(await composing, Buffer.from('png'));
+  assert.equal(lockService.databaseWorkCount, 0);
+
+  const endSwitch = lockService.beginDatabaseSwitch();
+  await assert.rejects(service.refresh('Morning'), (error) => error.code === 'DB_SWITCHING');
+  endSwitch();
+  assert.deepEqual(writes, ['Morning']);
+});
+
+test('album art read during a DB switch is cached under the DB it was read from', async () => {
+  const keys = [];
+  const redis = new SoundRedis({
+    async setEx(key) { keys.push(['set', key]); },
+    async get(key) { keys.push(['get', key]); return null; },
+    async configSet() {},
+  });
+  redis.configureImageCache = async () => {};
+  redis.setCacheNamespace('db-old');
+  const media = new MediaService({
+    repository: {
+      async findAlbumByHash() {
+        // The DB is switched while this album is read from the old DB.
+        redis.setCacheNamespace('db-new');
+        return { album_art: Buffer.from('art'), art_mime: 'image/png' };
+      },
+    },
+    redis,
+    blankImagePath: '/dev/null',
+  });
+  const art = await media.getAlbumArt('album-1');
+  assert.equal(art.status, 200);
+  assert.deepEqual(keys, [['get', 'db-old:album-1'], ['set', 'db-old:album-1']]);
 });
