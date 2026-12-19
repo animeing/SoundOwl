@@ -14,9 +14,10 @@ const UNDETECTED_BPM = 0;
 async function measureBpm({ analyzeBpm, repository, filePath, soundHash, logger = console }) {
   try {
     const { bpm } = await analyzeBpm(filePath);
-    const value = bpm ?? UNDETECTED_BPM;
-    await repository.updateBpm(soundHash, value);
-    return { status: 'saved', bpm: value };
+    // テンポを決められなかった曲（null）は、未計測（NULL）と区別するため 0 を保存する。
+    const bpmToSave = bpm ?? UNDETECTED_BPM;
+    await repository.updateBpm(soundHash, bpmToSave);
+    return { status: 'saved', bpm: bpmToSave };
   } catch (error) {
     logger.error('BPM analysis failed:', filePath, error);
     return { status: 'failed' };

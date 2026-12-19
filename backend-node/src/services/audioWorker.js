@@ -1,16 +1,32 @@
 import { measureBpm } from './bpmMeasurement.js';
 
+/**
+ * 解析キューに積まれる1件のジョブ。
+ * @typedef {object} AudioAnalysisJob
+ * @property {string} file_path 解析する音声ファイルのパス。
+ * @property {string} hash 曲の sound_hash。
+ * @property {boolean} [bpm_only] true の時は、登録済みで BPM が未計測の曲として、音量は測り直さず BPM だけを測る。
+ */
+
+/**
+ * 曲のテンポを解析する関数。ffmpeg が音声を読めない時は reject する。
+ * @callback AnalyzeBpm
+ * @param {string} filePath 解析する音声ファイルのパス。
+ * @returns {Promise<{bpm:number|null}>} 推定した BPM。拍が見つからない曲は null。
+ */
+
 /** Process claimed audio jobs and keep unfinished work recoverable. */
 class AudioWorker {
   /**
-   * @param {{redis:{popAudioProcessing:Function,acknowledgeAudioProcessing:Function,requeueAudioProcessing:Function},
-   * repository:{findSoundByHash:Function,updateLoudness:Function,updateBpm?:Function},
-   * analyzeLoudness:Function,analyzeBpm?:((filePath:string)=>Promise<{bpm:number|null}>)|null,
-   * failureStore?:{record:Function,resolve:Function}|null,
-   * lockService?:{beginStep2:()=>()=>void}|null,onDataChanged?:(()=>void)|null}} dependencies
-   * onDataChanged は解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使います。
-   * analyzeBpm を渡すと、音量の解析に続けて曲のテンポ（BPM）も測って保存します。
-   * bpm_only の付いたジョブ（登録済みで BPM が未計測の曲）では、音量は測り直さず BPM だけを測ります。
+   * @param {object} dependencies 解析ワーカーが使う部品。
+   * @param {{popAudioProcessing:Function,acknowledgeAudioProcessing:Function,requeueAudioProcessing:Function}} dependencies.redis 解析キュー。
+   * @param {{findSoundByHash:Function,updateLoudness:Function,updateBpm?:(soundHash:string,bpm:number)=>Promise<void>}} dependencies.repository 曲の保存先。
+   * @param {Function} dependencies.analyzeLoudness 音量を解析する関数。
+   * @param {AnalyzeBpm|null} [dependencies.analyzeBpm=null] 渡すと、音量の解析に続けて曲のテンポ（BPM）も測って保存する。
+   * bpm_only の付いたジョブ（AudioAnalysisJob）では、音量は測り直さず BPM だけを測る。null の時は BPM を測らない。
+   * @param {{record:Function,resolve:Function}|null} [dependencies.failureStore=null] 登録失敗の記録先。
+   * @param {{beginStep2:()=>()=>void}|null} [dependencies.lockService=null] 解析中の状態を知らせる仕組み。
+   * @param {(()=>void)|null} [dependencies.onDataChanged=null] 解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使う。
    */
   constructor({ redis, repository, analyzeLoudness, analyzeBpm = null, failureStore = null, lockService = null, onDataChanged = null }) {
     this.redis = redis;
@@ -24,6 +40,7 @@ class AudioWorker {
 
   /** Claim one job. A crash leaves it in the processing list for startup recovery. */
   async processOne(timeoutSeconds = 5) {
+    /** @type {AudioAnalysisJob|null} */
     const job = await this.redis.popAudioProcessing(timeoutSeconds);
     if (!job) return { status: 'idle' };
 
@@ -95,7 +112,7 @@ class AudioWorker {
 
   /**
    * ジョブの曲の BPM を測って保存します。例外は投げません。
-   * @param {{hash:string,file_path:string}} job 解析ジョブ。
+   * @param {AudioAnalysisJob} job 解析ジョブ。
    * @returns {Promise<{status:'saved',bpm:number}|{status:'failed'}>} 保存した値、または失敗（解析関数が無い場合も失敗）。
    */
   async measureBpm(job) {
