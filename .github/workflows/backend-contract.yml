@@ -96,6 +96,8 @@ jobs:
           stale_date=$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT DATE_FORMAT(DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY), '%Y-%m-%d')")
           docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_play_history ADD PARTITION (PARTITION p_stale VALUES LESS THAN (TO_DAYS('$stale_date')))"
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED)) < TO_DAYS(CURRENT_DATE()) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history'")" = 1
+          # History older than one year must be removed at startup; history within the year must stay.
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "INSERT INTO sound_play_history (sound_hash, play_date) VALUES ('retention-initial', '2022-06-01 10:00:00'), ('retention-expired', DATE_SUB(NOW(), INTERVAL 400 DAY)), ('retention-kept', DATE_SUB(NOW(), INTERVAL 40 DAY))"
 
       - name: Reproduce a database created before the bpm column
         run: |
@@ -126,6 +128,11 @@ jobs:
         run: |
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
 
+      - name: Verify backend removed play history older than one year
+        run: |
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_NAME = 'p_initial'")" = 0
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash IN ('retention-initial', 'retention-expired')")" = 0
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash = 'retention-kept'")" = 1
       - name: Seed contract fixture data
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
 

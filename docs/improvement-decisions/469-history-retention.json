@@ -1,0 +1,73 @@
+{
+  "title": "再生履歴の1年より古い分を消す処理を戻す",
+  "purpose": "AGENTS.md が求める改善判断と完了判定の記録。#469 の修正（c5beb1e）で旧DBイベントを廃止した際、TRUNCATEと再採番だけでなく1年より古い履歴の削除も失われた。利用者の指示（2026-12-19「1年より古い履歴は消す。これは必要な処理です」）に基づき、削除だけを安全な形で戻す。実行時には読み込まない。",
+  "baseline": "main / 28085b4",
+  "concern": "旧イベントの manage_partitions_and_compact_ids は1年より古いパーティションを毎日外していたが、c5beb1e で旧イベントを廃止した後のバックエンドのパーティション保守（playHistoryPartitions.js）は不足パーティションの追加だけを行い、古い履歴を消さない。このままでは再生履歴と日ごとのパーティションが際限なく増える。",
+  "existing": {
+    "behavior": "ensurePlayHistoryPartitions は起動時・DB初期化直後・毎時に GET_LOCK を取り、旧イベントを DROP し、当日から7日先までの不足パーティションを追加する。履歴を消す処理はどこにもない。再生回数は sound_link.play_count に別に保持され、履歴とは同じトランザクションで記録される。",
+    "reason_checked": "backend-node/src/db/playHistoryPartitions.js、server.js の呼出元、parts/setup/db/soundowl_table_mysql.sql（main 2f3d98e の旧プロシージャを含む）、docs/incidents/2026-11-15-play-history-and-stateful-gaps.md、.github/workflows/backend-contract.yml と mariadb.yml、test_scripts/fixtures/backend_contract_seed.sql を確認した。",
+    "intent": "インシデント記録は、旧プロシージャが古いパーティションを削除しTRUNCATEで全行を再挿入するため単純な再有効化は不適切だったと書いており、廃止の理由はTRUNCATEと再採番にあった。保持期間の削除をやめる意図を示す記述・テストは見つからなかったため、削除が失われたのは廃止に伴う副作用と判断した。利用者も削除は必要な処理だと明言している。"
+  },
+  "keep_current": "履歴がすべて残るため、1年以上前の再生履歴も見られる。削除処理のための追加コードやDDLが走らない。",
+  "scenarios": {
+    "used": {
+      "current": "再生のたびに履歴が1件増え、古い行は消えない。",
+      "proposed": "保守のたびに、上限が1年前の日付以前のパーティションを丸ごと外し、期限をまたぐパーティションに残る1年より古い行を DELETE する。",
+      "tradeoff": "1年より古い再生履歴は見られなくなる。再生回数は sound_link に別に持つため変わらない。"
+    },
+    "unused": {
+      "current": "再生しなければ履歴は増えない。",
+      "proposed": "再生しなくても保守の時点で1年より古い行は消える。",
+      "tradeoff": "対象が無ければ DROP は行わず、DELETE は0行で終わる。"
+    },
+    "first": {
+      "current": "初期化直後は p_initial（2023-01-01未満）だけがあり、起動時に日ごとのパーティションが足される。",
+      "proposed": "日ごとのパーティションを足した後で、上限が1年前以前の p_initial を外す。旧プロシージャと同じ順序。既存DBでは初回の保守で溜まっていた古い履歴がまとめて消える。",
+      "tradeoff": "既存DBの初回だけ外すパーティション・消す行が多くなり得る。最後のパーティションは外さないため、履歴を書けなくなることはない。"
+    },
+    "reuse": {
+      "current": "毎時の保守は不足パーティションの確認だけで終わる。",
+      "proposed": "毎時の保守で期限切れの確認も行う。外す対象が無ければ information_schema の参照と、パーティションで絞られる DELETE が1回走るだけ。",
+      "tradeoff": "毎時のクエリが2つ増える。家庭内の規模で問題になる負担ではないが、性能の改善・悪化は主張しない。"
+    },
+    "failure": {
+      "current": "不足パーティションの追加に失敗すると起動を止める（履歴を書けないため）。",
+      "proposed": "削除は追加の後に行い、削除の失敗はログに出すだけで起動や毎時の保守を止めない。最後のパーティションと MAXVALUE は外さない。",
+      "tradeoff": "削除の失敗が続くと古い履歴が残るが、再生と履歴の記録は止まらない。"
+    },
+    "concurrent": {
+      "current": "複数のバックエンドが同時に保守しても GET_LOCK で1つずつ実行される。",
+      "proposed": "削除も同じロックの中で行うため、追加と削除が並行しない。再生の書込みは当日のパーティションに入り、外す対象（1年前以前）と重ならない。",
+      "tradeoff": "新しい並行条件は増えない。"
+    }
+  },
+  "costs": "deleteExpiredPlayHistory の関数1つ（約30行）と単体テスト3件、CIの実DBでの確認1ステップを保守する。契約テストの再生履歴の固定日付を、保持期間に入る相対日付に変えた（固定日付のままだと2027年5月以降に削除されてテストが落ちるため）。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が1年より古い履歴の削除を必要な処理と指示しており、旧イベント廃止の理由（TRUNCATEと再採番）とは独立に戻せる。パーティションごと外す方式は旧プロシージャと同じで、残る古い行だけ DELETE するため、TRUNCATEや全件再挿入は行わない。",
+  "comparison_result": "変更前は再生履歴が消えず、1年より古い行も残る。変更後は保守のたびに上限が1年前以前のパーティションを外し、残る古い行を消す。1年以内の履歴、再生回数、パーティションの追加は変わらない。単体テストで、外す対象の選び方・最後のパーティションと MAXVALUE を残すこと・削除失敗で保守が止まらないことを確認し、CIの実DBで古い行の削除と1年以内の行の保持を確認する。",
+  "unresolved": [],
+  "next_check": "PRのCI（Backend Contract の実DB確認、単体テスト）とCodexレビューの結果を completion に記録する。",
+  "evidence": [
+    {
+      "kind": "history",
+      "reference": "parts/setup/db/soundowl_table_mysql.sql @ 2f3d98e（旧 manage_partitions_and_compact_ids）",
+      "finding": "PARTITION_DESCRIPTION < TO_DAYS(DATE_SUB(CURRENT_DATE, INTERVAL 1 YEAR)) のパーティションを DROP していた。その後に TRUNCATE と全件再挿入を行っていた。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/playHistoryPartitions.js @ 28085b4",
+      "finding": "不足パーティションの追加だけで、履歴を消す処理が無い。c5beb1e で旧イベントを DROP するようになった。"
+    },
+    {
+      "kind": "code",
+      "reference": "docs/incidents/2026-11-15-play-history-and-stateful-gaps.md @ 28085b4",
+      "finding": "旧イベントの再有効化を避けた理由は TRUNCATE と全行再挿入であり、保持期間の削除をやめる意図は書かれていない。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/play-history-partitions.test.js（node --test で実行）",
+      "finding": "既存の追加テストに加え、期限切れパーティションの選択、最後のパーティションと MAXVALUE の保持、削除失敗時に保守が止まらないことの4件が通過した。"
+    }
+  ]
+}
