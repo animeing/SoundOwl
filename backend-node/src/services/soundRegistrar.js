@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { sha1 } from '../utils/hash.js';
 import { FailureHistoryUnavailableError } from '../db/registrationFailureStore.js';
+import { needsBpmMeasurement, queueBpmMeasurement } from './bpmMeasurement.js';
 
 const SOUND_EXTENSIONS = /\.(mp3|m4a|wav|ogg|flac|ape)$/i;
 
@@ -61,6 +62,7 @@ class SoundRegistrar {
 
   /**
    * 音楽ディレクトリを再帰走査し、未登録の音源ファイルを登録します。
+   * 登録済みで BPM が未計測の曲には、BPM だけを測る解析を積みます。
    * @param {string} rootDirectory 走査を開始する音楽ディレクトリ。
    * @param {string[]} [exclusionPaths=[]] 走査対象から除外するパス正規表現文字列。
    * @returns {Promise<{count:number,failedCount:number,failures:Array<{target:string,reason:string}>}> 曲総数と今回処理できなかった音源。
@@ -99,6 +101,9 @@ class SoundRegistrar {
           }
           failures.push({ target: file, reason });
         }
+      } else if (needsBpmMeasurement(existing)) {
+        // 登録済みでも BPM が未計測（bpm 列を足す前に登録した曲など）なら、BPM だけを測る解析を積む。
+        await queueBpmMeasurement(this.redis, existing);
       }
     }
     return {
