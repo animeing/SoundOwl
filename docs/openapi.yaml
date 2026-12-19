@@ -65,15 +65,30 @@ paths:
   /api/get_setting.php:
     get:
       tags: [Settings]
-      summary: Return saved settings and the effective Sound Directory.
+      summary: Return saved settings, the DB connection in use and the effective Sound Directory.
+      description: >-
+        db_ip_address, db_name, db_user and db_pass are the values the backend is
+        connected with, not only the values in settings.json. db_source says whether
+        they come from the DB fields saved on the settings page or from the environment.
       responses:
         "200":
-          description: Saved settings plus the scan path and its source.
+          description: Saved settings plus the DB connection in use, the scan path and its source.
           content:
             application/json:
               schema:
                 type: object
                 properties:
+                  db_ip_address:
+                    type: string
+                  db_name:
+                    type: string
+                  db_user:
+                    type: string
+                  db_pass:
+                    type: string
+                  db_source:
+                    type: string
+                    enum: [settings, environment]
                   effective_sound_directory:
                     type: string
                   sound_directory_source:
@@ -84,6 +99,12 @@ paths:
     post:
       tags: [Settings]
       summary: Write posted form fields into settings.json.
+      description: >-
+        When the DB fields differ from the connection in use, the backend first checks
+        that it can connect with them (a database that does not exist yet is accepted
+        so that setup can create it). It then saves them and switches the running
+        backend to that DB; the DB fields stay in use after a restart, also in Docker.
+        Values it cannot connect with are not saved.
       requestBody:
         required: false
         content:
@@ -94,6 +115,18 @@ paths:
       responses:
         "200":
           description: The compatibility endpoint emits no JSON body.
+        "400":
+          description: The DB fields are invalid or the backend could not connect with them. Nothing was saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetailStatus'
+        "409":
+          description: Sound registration is running, so the DB connection was not changed. Nothing was saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetailStatus'
   /api/setup_database_table.php:
     post:
       tags: [Setup]

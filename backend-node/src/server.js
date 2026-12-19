@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
-import { createMysqlPool } from './db/mysql.js';
+import { DatabaseConnection, resolveDatabaseConfig } from './db/databaseConnection.js';
 import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
@@ -29,6 +29,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /**
+ * 起動時の接続先を決めるため settings.json を読みます。ファイルが無い・壊れている場合は環境変数で接続します。
+ * @param {{read:()=>Promise<Record<string, unknown>>}} settingsStore 設定ファイルのストア。
+ * @returns {Promise<Record<string, unknown>>} 保存済みの設定。読めなければ空。
+ */
+async function readSavedSettings(settingsStore) {
+  try {
+    return await settingsStore.read();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      console.error('Could not read settings.json. Using the DB settings from the environment:', error);
+    }
+    return {};
+  }
+}
+
+/**
  * 環境変数から runtime を構築し、HTTP server だけを返します。
  * テストや外部起動コードが WebSocket/Worker を直接扱わず API server だけ必要な場合に使います。
  * @param {NodeJS.ProcessEnv} [env=process.env] process.env 互換の環境変数。
@@ -46,19 +62,33 @@ async function buildServer(env = process.env) {
  */
 async function buildRuntime(env = process.env) {
   const config = loadConfig(env);
-  const db = await createMysqlPool(config.db);
-  await ensurePlayHistoryPartitions(db);
-  // アルバム一覧の収録アーティスト集計は sound_link を album_hash で絞るため、既存の DB にも索引を足す。
-  // 索引は速さのためだけなので、追加に失敗しても起動は止めない。
-  await ensureSoundLinkAlbumIndex(db).catch((error) => console.error('sound_link album_hash index maintenance failed:', error));
-  // 曲のテンポを保存する bpm 列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
-  // 列が足せなくても曲の再生・登録はできるため、起動は止めない（BPM の保存だけが失敗として記録される）。
-  await ensureSoundLinkBpmColumn(db).catch((error) => console.error('sound_link bpm column maintenance failed:', error));
+  const settingsStore = createSettingsStore(config.settingsPath);
+  // 設定画面の DB 欄を保存していれば、その値で接続する（Docker でも同じ）。保存していなければ環境変数を使う。
+  const database = new DatabaseConnection(resolveDatabaseConfig(config.db, await readSavedSettings(settingsStore)));
+  const db = database.pool;
+  const maintainDatabase = async () => {
+    await ensurePlayHistoryPartitions(db);
+    // アルバム一覧の収録アーティスト集計は sound_link を album_hash で絞るため、既存の DB にも索引を足す。
+    // 索引は速さのためだけなので、追加に失敗しても保守は止めない。
+    await ensureSoundLinkAlbumIndex(db).catch((error) => console.error('sound_link album_hash index maintenance failed:', error));
+    // 曲のテンポを保存する bpm 列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
+    // 列が足せなくても曲の再生・登録はできるため、保守は止めない（BPM の保存だけが失敗として記録される）。
+    await ensureSoundLinkBpmColumn(db).catch((error) => console.error('sound_link bpm column maintenance failed:', error));
+  };
+  // DB に接続できない、またはテーブルがまだ無い（セットアップ前）ときも HTTP は起動する。
+  // 設定画面で接続先を直したり、セットアップでテーブルを作ったりできるようにするため。
+  let databaseReady = false;
+  try {
+    await database.waitUntilReady(config.db.retry);
+    await maintainDatabase();
+    databaseReady = true;
+  } catch (error) {
+    console.error('Could not prepare the DB. Check the DB settings on the settings page, or run the setup:', error);
+  }
   const repository = new SoundOwlRepository(db);
   const failureStore = new RegistrationFailureStore(db);
   const redis = await createRedisClient(config.redis);
   await redis.recoverAudioProcessing();
-  const settingsStore = createSettingsStore(config.settingsPath);
   const statusChanges = new StatusChangeNotifier({ minIntervalMs: config.websocket.changeThrottleMs });
   // 登録の開始・終了は画面の登録中表示を待たせないよう即時に送る。
   // Step2 の曲ごとの終了と再開始は間引きにまとめる（createLockChangeHandler を参照）。
@@ -78,9 +108,10 @@ async function buildRuntime(env = process.env) {
     schemaService: {
       hasData: () => databaseHasData(db),
       create: async () => {
+        await database.ensureDatabaseExists();
         await createSchema(db, {
           schemaPath: path.resolve(__dirname, '../../parts/setup/db/soundowl_table_mysql.sql'),
-          databaseName: config.db.database,
+          databaseName: database.config.database,
         });
         await ensurePlayHistoryPartitions(db);
         await failureStore.clearAll();
@@ -97,6 +128,11 @@ async function buildRuntime(env = process.env) {
     equalizerPresetPath: path.resolve(__dirname, '../assets/sound_equalizer_preset.json'),
     soundDirectoryOverride: config.soundDirectoryOverride,
     defaultSoundDirectory: config.defaultSoundDirectory,
+    database,
+    onDatabaseChanged: async () => {
+      await maintainDatabase();
+      databaseReady = true;
+    },
   });
   const httpServer = createHttpServer(handlers, { cors: config.cors });
   const websocket = config.websocket.enabled ? createStatusWebSocket({
@@ -118,6 +154,7 @@ async function buildRuntime(env = process.env) {
     onDataChanged: () => statusChanges.notifyChanged(),
   });
   let partitionTimer = null;
+  let recoveryTimer = null;
   const workerLoop = config.worker.enabled ? createWorkerLoop({
     worker,
     timeoutSeconds: config.worker.timeoutSeconds,
@@ -145,6 +182,17 @@ async function buildRuntime(env = process.env) {
             ensurePlayHistoryPartitions(db).catch((error) => console.error('Play history partition maintenance failed:', error));
           }, 60 * 60 * 1000);
           partitionTimer.unref();
+          if (!databaseReady) {
+            // 起動時に DB を準備できなかったときは、DB が後から使えるようになるのを短い間隔で待つ。
+            recoveryTimer = setInterval(() => {
+              maintainDatabase().then(() => {
+                databaseReady = true;
+                clearInterval(recoveryTimer);
+                recoveryTimer = null;
+              }).catch(() => {});
+            }, 30 * 1000);
+            recoveryTimer.unref();
+          }
           resolve();
         });
       });
@@ -153,6 +201,10 @@ async function buildRuntime(env = process.env) {
       if (partitionTimer) {
         clearInterval(partitionTimer);
         partitionTimer = null;
+      }
+      if (recoveryTimer) {
+        clearInterval(recoveryTimer);
+        recoveryTimer = null;
       }
       if (workerLoop) {
         workerLoop.stop();

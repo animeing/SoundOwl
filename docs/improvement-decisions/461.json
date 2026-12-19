@@ -1,0 +1,73 @@
+{
+  "title": "設定画面のDB欄で保存した値で実際にDBへ接続する",
+  "purpose": "AGENTS.md が求める改善判断と完了判定の記録。#461 の方針は利用者が決めた（2026-12-19「設定画面のDB欄が使われてないなら使うように変更。Dockerからの展開の場合でも同様。これはDockerを使わずに展開した場合に利用するため必要。」）。読み取り専用にする案は採らない。実行時には読み込まない。",
+  "baseline": "main / 28085b4",
+  "concern": "設定画面とセットアップ画面の DB 欄は settings.json に保存されるが、バックエンドは起動時に環境変数（DB_SERVER など、未指定なら既定値）だけで接続し、保存値をどこからも読まない。保存成功と表示されても接続先は変わらない。Docker を使わずに動かす場合は DB 欄で接続先を指定する手段が無く、既定値で DB に接続できないとバックエンドが起動に失敗するため、画面から直すこともできない。",
+  "existing": {
+    "behavior": "server.js は loadConfig(env).db で mysql2 の pool を作り、30回の接続待ちに失敗すると起動を止める。起動時の履歴パーティション保守の失敗（テーブルが無い場合を含む）でも起動を止める。get_setting は settings.json をそのまま返し、update_setting は送られた値で settings.json を書き換えるだけ。setup_database_table は環境変数の DB 名で CREATE DATABASE と USE をするが、pool 自体が DB 名付きで接続するため、DB が無いと接続できない。",
+    "reason_checked": "backend-node/src/config.js、server.js、db/mysql.js、db/schema.js、api/handlers.js、api/settingsStore.js、frontend/src/layout/settings の SetupVue.vue・SettingFormComponent.vue・SettingServerComponent.vue、docker-compose.yml、make.sh、backend-node/config/settings.json、.github/workflows/backend-contract.yml、test_scripts/backend_contract.test.js を確認した。",
+    "intent": "PHP 版では設定画面の DB 欄で接続していた（セットアップ画面が DB 欄の入力から始まるのはその名残）。Node 版へ移した際に環境変数を正本にしたが、画面の DB 欄を残した理由を示すコメント・テストは無かった。環境変数を正本にした意図は Docker Compose での配置と考えられるが、確認できたのはコードの挙動まで。"
+  },
+  "keep_current": "Docker では compose の環境変数だけで接続先が決まり、settings.json の内容で接続先が変わらない。実行中に接続先を切り替える仕組みが無いので、状態が単純。",
+  "scenarios": {
+    "used": {
+      "current": "DB 欄を変えて保存しても接続先は変わらず、画面には使われていない値が出る。",
+      "proposed": "DB 欄が今の接続先と違えば、新しい値で1回接続を確かめてから settings.json に保存し（db_source=settings を付ける）、実行中の pool を新しい接続先へ切り替えて履歴パーティションなどの保守を行う。再起動後も DB 欄の値を使う（Docker でも環境変数より優先）。get_setting は実際に接続している値と db_source を返す。",
+      "tradeoff": "画面の値と実際の接続先が一致する。Docker でも DB 欄を変えれば接続先が変わるため、compose の環境変数を変えても DB 欄を保存した環境では効かなくなる（README に戻し方を書いた）。"
+    },
+    "unused": {
+      "current": "DB 欄を触らなければ環境変数で接続する。",
+      "proposed": "DB 欄を保存していない（db_source が無い）間は従来どおり環境変数で接続する。既存の Docker 環境の settings.json に残る localhost などの値では接続先を変えない。同じ値のまま他の設定を保存しても db_source は付けない。",
+      "tradeoff": "既存環境の動作は変わらない。"
+    },
+    "first": {
+      "current": "Docker を使わない初回は、既定値で DB に接続できないとバックエンドが起動せず、セットアップ画面も使えない。DB が無いと接続できない。",
+      "proposed": "DB に接続できない、またはテーブルが無い場合も HTTP を起動し、30秒ごとに DB の準備を再試行する。DB 欄の接続確認では、サーバーに接続できて DB だけが無い場合を受け付け、セットアップの DB 作成では DB 名を指定しない接続で CREATE DATABASE してからテーブルを作る。セットアップ画面は設定の保存が成功してから DB 作成へ進む。",
+      "tradeoff": "DB に接続できない間も起動するため、DB を使う API はその間エラーを返す（従来は起動自体が止まっていた）。起動時のパーティション保守の失敗でも起動を止めず、ログと再試行にする。"
+    },
+    "reuse": {
+      "current": "再起動しても環境変数で接続する。",
+      "proposed": "再起動時は settings.json の db_source を見て、DB 欄の値か環境変数かを決める。",
+      "tradeoff": "settings.json を手で編集する場合は db_source の意味を知る必要がある（README に記載）。"
+    },
+    "failure": {
+      "current": "画面の保存は常に成功と表示され、接続先が誤っていても気付けない。",
+      "proposed": "接続できない値・使えない DB 名・空のホストやユーザーは保存せず 400 と理由を返し、今の接続を続ける。画面とセットアップ画面は理由を表示し、セットアップは DB 作成へ進まない。切替後の保守の失敗では保存と切替を取り消さない。",
+      "tradeoff": "接続確認に最大5秒待つ場合がある。DB 名は CREATE DATABASE に埋め込むため英数字・_・$・- に限った。"
+    },
+    "concurrent": {
+      "current": "接続先は起動時に1つに決まる。",
+      "proposed": "曲の登録中は DB の切替を 409 で断る。切替後の処理は新しい pool へ回し、切替前の pool は使用中の処理が終わる時間（60秒）を置いてから閉じる。repository などは切替を意識しない入口（pool）を共有する。",
+      "tradeoff": "切替の瞬間に古い pool で実行中の処理は古い DB で終わる。登録中は断るため、登録が2つの DB にまたがることは無い。"
+    }
+  },
+  "costs": "DatabaseConnection（接続先の決定・接続確認・切替・DB 作成、約200行）と handlers の get_setting / update_setting の変更、server.js の起動処理の変更、画面2つのエラー表示を保守する。テストは単体10件、Playwright 2件、実DBの契約テスト1件を追加した。Redis の接続先（redis_ip_address）は利用者の指示の範囲外のため、今回は変えていない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が、Docker を使わずに動かす場合に DB 欄が必要であり、Docker でも同様に DB 欄を使うよう指示した。保存の印（db_source）がある場合だけ DB 欄を使うことで、既存の Docker 環境の settings.json に残る使われていなかった値で接続先が変わる事故を防げる。接続確認してから保存・切替するため、誤った値で動かなくなることを避けられる。",
+  "comparison_result": "変更前は DB 欄を保存しても接続先が変わらず、画面に使われていない値が出た。DB に接続できないとバックエンドが起動しなかった。変更後は画面に実際の接続先が出て、保存すると接続確認のうえ実行中に切り替わり、再起動後も使われる。保存していない既存環境は従来どおり環境変数で接続する。単体テストで、保存の印の有無による接続先の決定、接続確認・保存・切替、接続できない値・使えない値・登録中を保存しないこと、DB が無い場合の受付と作成を確認した。実DBの契約テストで、Docker の環境で sound ユーザーへ切り替えて API が動くこと、接続できない値が保存されないことを確認する。",
+  "unresolved": [],
+  "next_check": "PRのCI（単体テスト、Backend Contract の実DB切替、Playwright、画面比較）とCodexレビューの結果を completion に記録する。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/server.js・config.js @ 28085b4",
+      "finding": "接続は loadConfig(env).db だけで作られ、settings.json の db_* は読まれない。接続待ちに失敗すると起動が止まる。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/SetupVue.vue・SettingFormComponent.vue @ 28085b4",
+      "finding": "セットアップと設定画面は DB 欄を update_setting で保存し、セットアップは保存の成否を待たずに DB 作成へ進む（同期 XHR で空の応答を JSON として読むため成功イベントも出ない）。"
+    },
+    {
+      "kind": "code",
+      "reference": "docker-compose.yml・backend-node/config/settings.json・make.sh @ 28085b4",
+      "finding": "Docker は settings.json を bind mount し、リポジトリ既定の settings.json の DB 欄は localhost。make.sh は soundowl-db を書く。どちらも従来は接続に使われていない。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/database-settings.test.js（node --test で mysql2 を使わない fake で実行）",
+      "finding": "10件が通過した。"
+    }
+  ]
+}

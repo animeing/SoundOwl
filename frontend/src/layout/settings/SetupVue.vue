@@ -50,35 +50,7 @@ export default {
         });
         messageButtonWindow.open();
         lockStatus.execute();
-      }).then(()=>{
-        let updateSetting = new UpdateSetting;
-        updateSetting.sourceAsync = !1;
-        updateSetting.httpRequestor.addEventListener('success', _event=>{
-          console.log('setting complate.');
-          let messageButtonWindow = new MessageButtonWindow();
-          messageButtonWindow.value = 'Setting complete.';
-          messageButtonWindow.addItem('Close', ()=>{
-            messageButtonWindow.close();
-          });
-          messageButtonWindow.open();
-          return;
-        });
-        const formData = this.$refs.formRef.getFormData();
-        for(const [key, value] of Object.entries(formData)) {
-          if (Array.isArray(value)) {
-            value.forEach((item) => updateSetting.formDataMap.append(`${key}[]`, item));
-          } else {
-            updateSetting.formDataMap.set(key, value);
-          }
-        }
-        let messageButtonWindow = new MessageButtonWindow();
-        messageButtonWindow.value = 'Setting start.';
-        messageButtonWindow.addItem('Close', ()=>{
-          messageButtonWindow.close();
-        });
-        messageButtonWindow.open();
-        updateSetting.execute();
-      }).then(()=>this.createDatabase()).then(()=>{
+      }).then(()=>this.saveSettings()).then(()=>this.createDatabase()).then(()=>{
         //即座にデータを入れようとすると失敗するので1秒後に実行する
         setTimeout(()=>{
           const registrationProgress = new MessageButtonWindow();
@@ -97,6 +69,51 @@ export default {
           soundRegistAction.execute();
         }, 1000);
       }).catch(()=>{});
+    },
+
+    /**
+     * 入力された設定を保存する。DB 欄の値で接続できない場合はバックエンドが保存しないので、
+     * 理由を表示してセットアップを止める（接続できない DB にテーブルを作りに行かない）。
+     * @returns {Promise<void>} 保存できたら解決し、できなければ reject する。
+     */
+    saveSettings() {
+      return new Promise((resolve, reject)=>{
+        let updateSetting = new UpdateSetting;
+        updateSetting.httpRequestor.addEventListener('success', _event=>{
+          console.log('setting complate.');
+          let messageButtonWindow = new MessageButtonWindow();
+          messageButtonWindow.value = 'Setting complete.';
+          messageButtonWindow.addItem('Close', ()=>{
+            messageButtonWindow.close();
+          });
+          messageButtonWindow.open();
+          resolve();
+        });
+        updateSetting.httpRequestor.addEventListener('error', event=>{
+          let messageButtonWindow = new MessageButtonWindow();
+          messageButtonWindow.value = event.detail?.response?.detail || 'Could not save the settings.';
+          messageButtonWindow.addItem('Close', ()=>{
+            messageButtonWindow.close();
+          });
+          messageButtonWindow.open();
+          reject(new Error('Could not save the settings.'));
+        });
+        const formData = this.$refs.formRef.getFormData();
+        for(const [key, value] of Object.entries(formData)) {
+          if (Array.isArray(value)) {
+            value.forEach((item) => updateSetting.formDataMap.append(`${key}[]`, item));
+          } else {
+            updateSetting.formDataMap.set(key, value);
+          }
+        }
+        let messageButtonWindow = new MessageButtonWindow();
+        messageButtonWindow.value = 'Setting start.';
+        messageButtonWindow.addItem('Close', ()=>{
+          messageButtonWindow.close();
+        });
+        messageButtonWindow.open();
+        updateSetting.execute();
+      });
     },
 
     /**

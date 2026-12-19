@@ -1,6 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { decompressHash } from '../utils/hash.js';
+import {
+  SETTINGS_SOURCE,
+  databaseConfigFromForm,
+  invalidDatabaseConfig,
+  sameDatabaseTarget,
+} from '../db/databaseConnection.js';
 
 /**
  * @typedef {Object} ApiResponse
@@ -30,6 +36,8 @@ function createApiHandlers(deps) {
     equalizerPresetPath,
     soundDirectoryOverride,
     defaultSoundDirectory,
+    database,
+    onDatabaseChanged,
   } = deps;
 
   return {
@@ -42,7 +50,8 @@ function createApiHandlers(deps) {
     },
 
     /**
-     * 保存設定に、実際に走査する音楽ディレクトリと設定元を加えて返す。
+     * 保存設定に、実際に走査する音楽ディレクトリと設定元、実際に接続している DB の値を加えて返す。
+     * DB 欄は settings.json の値ではなく接続中の値を返すため、画面に出る値と使われている値が食い違わない。
      * @returns {Promise<ApiResponse>} 保存値と有効値を含む設定応答。
      */
     async getSetting() {
@@ -50,13 +59,64 @@ function createApiHandlers(deps) {
       const resolvedSoundDirectory = resolveSoundDirectory(settings.sound_directory, soundDirectoryOverride, defaultSoundDirectory);
       return json({
         ...settings,
+        ...(database ? database.settings() : {}),
         effective_sound_directory: resolvedSoundDirectory.path,
         sound_directory_source: resolvedSoundDirectory.source,
       });
     },
 
-    async updateSetting({ form }) {
-      await settingsStore.write(form);
+    /**
+     * 設定を保存する。DB 欄が今の接続先と違うときは、新しい値で接続できることを確かめてから保存し、
+     * 以後の処理をその DB へ切り替える。接続できない値は保存せず、今の接続のまま 400 を返す。
+     * @param {{form?:Record<string, unknown>}} request API request DTO。
+     * @returns {Promise<ApiResponse>} 成功時は空文字、失敗時は status と detail を持つ JSON。
+     */
+    async updateSetting({ form = {} } = {}) {
+      const values = { ...form };
+      // 接続に使うかどうかの印はバックエンドだけが付ける。送られた値で接続確認を飛ばさせない。
+      delete values.db_source;
+      if (!database) {
+        await settingsStore.write(values);
+        return text('');
+      }
+      const current = database.settings();
+      const requested = databaseConfigFromForm(form, database.config);
+      if (!requested || sameDatabaseTarget(requested, database.config)) {
+        if (current.db_source === SETTINGS_SOURCE) {
+          values.db_source = SETTINGS_SOURCE;
+        }
+        await settingsStore.write(values);
+        return text('');
+      }
+      const invalid = invalidDatabaseConfig(requested);
+      if (invalid) {
+        return json({ status: 'error', detail: invalid }, 400);
+      }
+      const lock = deps.lockService ? await deps.lockService.status() : null;
+      if (lock?.regist_status) {
+        return json({ status: 'error', detail: 'Sound registration is running. Change the DB settings after it finishes.' }, 409);
+      }
+      try {
+        await database.verify(requested);
+      } catch (error) {
+        return json({
+          status: 'error',
+          detail: `Could not connect to the DB with the new settings, so nothing was saved. (${error?.code || error?.message || 'unknown error'})`,
+        }, 400);
+      }
+      await settingsStore.write({
+        ...values,
+        db_ip_address: requested.host,
+        db_name: requested.database,
+        db_user: requested.user,
+        db_pass: requested.password,
+        db_source: SETTINGS_SOURCE,
+      });
+      database.switchTo(requested, SETTINGS_SOURCE);
+      if (onDatabaseChanged) {
+        // 切替後の保守（履歴パーティションなど）の失敗では、保存と切替を取り消さない。
+        await Promise.resolve().then(onDatabaseChanged).catch((error) => console.error('DB maintenance after the DB change failed:', error));
+      }
       return text('');
     },
 

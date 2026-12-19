@@ -1041,6 +1041,46 @@ test('update_setting rewrites settings.json with posted values', async () => {
   assert.deepEqual(setting.json.exclusionPaths, ['NONE']);
 });
 
+test('update_setting switches the running backend to the DB fields saved on the settings page', async () => {
+  if (!IS_FIXTURE) {
+    return;
+  }
+  const fields = {
+    redis_ip_address: 'soundowl-redis',
+    sound_directory: '/music',
+    exclusionPaths: 'NONE',
+    websocket_retry_count: '9',
+    websocket_retry_interval: '4321',
+  };
+  const before = (await fetchJson('/api/site_status.php')).json.regist_data_count.sound;
+  try {
+    // The MariaDB image creates the sound user with full rights on the sound database.
+    const switched = await fetchText('/api/update_setting.php', formRequest({
+      ...fields, db_ip_address: 'soundowl-db', db_name: 'sound', db_user: 'sound', db_pass: 'sound',
+    }));
+    assert.equal(switched.response.status, 200, switched.text);
+    const setting = (await fetchJson('/api/get_setting.php')).json;
+    assert.equal(setting.db_user, 'sound');
+    assert.equal(setting.db_source, 'settings');
+    assert.equal((await fetchJson('/api/site_status.php')).json.regist_data_count.sound, before);
+
+    const refused = await fetchText('/api/update_setting.php', formRequest({
+      ...fields, db_ip_address: 'unreachable.invalid', db_name: 'sound', db_user: 'sound', db_pass: 'sound',
+    }));
+    assert.equal(refused.response.status, 400);
+    assert.equal(JSON.parse(refused.text).status, 'error');
+    assert.equal((await fetchJson('/api/get_setting.php')).json.db_ip_address, 'soundowl-db');
+    assert.equal((await fetchJson('/api/site_status.php')).json.regist_data_count.sound, before);
+  } finally {
+    // Later steps reset the schema, which needs the root user.
+    const restored = await fetchText('/api/update_setting.php', formRequest({
+      ...fields, db_ip_address: 'soundowl-db', db_name: 'sound', db_user: 'root', db_pass: 'sound',
+    }));
+    assert.equal(restored.response.status, 200, restored.text);
+  }
+  assert.equal((await fetchJson('/api/get_setting.php')).json.db_user, 'root');
+});
+
 function waitForOpen(socket) {
   return new Promise((resolve, reject) => {
     socket.once('open', resolve);
