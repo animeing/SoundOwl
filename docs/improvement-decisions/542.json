@@ -41,7 +41,7 @@
       "tradeoff": "並行要求・中断・再試行の振る舞いは変わらないため、追加の確認は不要。"
     }
   },
-  "costs": "フロントエンドに変換・検証の関数（utilization/exclusionPaths.js）と、1件分の部品（ExclusionPathField.vue）・一覧の部品（ExclusionPathList.vue）を追加し、設定フォームと保存・セットアップの前に検証を入れる。バックエンドに検証関数（services/exclusionPatterns.js）を追加し、updateSetting と soundRegist から使う。単体テスト（フロントエンド node:test、バックエンド vitest）と画面のテスト（Playwright）を追加し、Webpack と Backend Contract のワークフローに命令・分岐網羅 100% の確認を足す。設定画面とセットアップ画面の基準画像を例外として更新する。",
+  "costs": "フロントエンドに変換・検証の関数（utilization/exclusionPaths.js）と、1件分の部品（ExclusionPathField.vue）・一覧と検索の部品（ExclusionPathList.vue）を追加し、設定フォームと保存・セットアップの前に検証を入れる。バックエンドに検証関数（services/exclusionPatterns.js）を追加し、updateSetting と soundRegist から使う。単体テスト（フロントエンド node:test、バックエンド vitest）と画面のテスト（Playwright）を追加し、Webpack と Backend Contract のワークフローに命令・分岐網羅 100% の確認を足す。設定画面とセットアップ画面の基準画像を例外として更新する。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "#542 は所有者が正式対応と判断した。2026-12-19 の指示で、正規表現による入力であることが分かる表示、1件1ブロックの追加・削除、ブロックの部品化、既存の画面との調和が求められた。部分一致へ変える案は既存設定の意味を変えるうえ、指示が正規表現の明示を求めているため採らない。走査と同じ new RegExp で保存前に検証すれば、誤判定なしに使えない値だけを止められる。",
@@ -89,6 +89,12 @@
         "requested": "既存の他のレイアウトと違和感のない出来栄えにする",
         "delivered": "入力欄は他の設定欄と同じ filled・56px・ラベルの位置で、追加ボタンは既存の操作ボタン（SETTING UPDATE など）と同じ色と大文字表記にした。削除ボタンは入力欄の高さの中央に置き、カードの内側に収める。",
         "evidence": "exclusion-path-setting.spec.mjs で Sound Directory 欄との左端・高さの一致、削除ボタンの位置を確認し、更新した基準画像で見た目を確認する。",
+        "status": "met"
+      },
+      {
+        "requested": "除外パスが増えても見にくくならないよう、高さに上限を設けてスクロールでき、登録を検索できるようにする。高さは隣り合うブロックと同じにする（PRでの指示、2026-12-20）",
+        "delivered": "一覧部分を Sound カードの残りの高さだけを使う縦スクロール領域にし（最低2件分）、件数でカードが伸びないようにした。横に並ぶ DB・WebSocket カードとは同じ高さにそろう。見出し行にヘッダーの検索欄と同じ見た目の検索欄を置き、部分一致（大文字・小文字を区別しない）で該当するブロックだけを元の番号のまま表示する。保存は検索に関係なく全件を送る。",
+        "evidence": "exclusion-path-setting.spec.mjs で、30件でも Sound カードの高さが2件のときと同じで、横に並ぶ DB カードと同じ高さであること、一覧の中だけがスクロールし最後の1件まで届くこと、検索の絞り込み・該当なし表示・保存内容・追加時の検索解除を確認する。filterExclusionEntries は単体テストで網羅率100%。",
         "status": "met"
       },
       {

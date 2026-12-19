@@ -59,9 +59,9 @@
           </v-card-text>
         </v-card>
       <!-- Sound ----------------------------------------------------->
-        <v-card class="settings-panel box flex-grow-1 flex-shrink-1" style="background: inherit;">
+        <v-card class="settings-panel sound-panel box flex-grow-1 flex-shrink-1" style="background: inherit;">
           <v-card-title>Sound</v-card-title>
-          <v-card-text>
+          <v-card-text class="sound-panel-body">
             <v-divider></v-divider>
             <v-text-field class="settings-field" label="Sound Directory" v-model="sound" name="sound_directory" variant="filled" :disabled="settingsLocked || soundDirectorySource === 'environment'" />
             <p v-if="soundDirectorySource === 'environment'" class="text-caption">SOUND_PATH or SOUND_DIRECTORY fixes this path in the backend. Change that environment variable to use another directory.</p>
@@ -282,5 +282,17 @@ export default {
 .settings-panel {
   min-width: min(300px, 100%);
   max-width: 100%;
+}
+
+/* 除外パスの一覧がカードの残りの高さを使えるよう、本文を縦の flex にする。 */
+.sound-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.sound-panel-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
 }
 </style>

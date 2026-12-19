@@ -26,9 +26,10 @@ const baseSettings = {
  * @param {import('@playwright/test').TestInfo} testInfo
  * @param {string|string[]} exclusionPaths 設定 API が返す除外パス。
  * @param {{status:number,body:unknown}} [saveResponse] 保存 API の応答。
+ * @param {boolean} [expectBlock=true] 1件目のブロックが出るまで待つか。
  * @returns {Promise<string[][]>} 保存要求ごとの exclusionPaths[] の値。
  */
-async function openSettings(page, testInfo, exclusionPaths, saveResponse = { status: 200, body: '' }) {
+async function openSettings(page, testInfo, exclusionPaths, saveResponse = { status: 200, body: '' }, expectBlock = true) {
   const frontendUrl = testInfo.project.use.baseURL;
   const saved = [];
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
@@ -44,7 +45,9 @@ async function openSettings(page, testInfo, exclusionPaths, saveResponse = { sta
     await route.fulfill({ status: saveResponse.status, headers: JSON_HEADERS, body: JSON.stringify(saveResponse.body) });
   });
   await page.goto(buildRouteUrl(frontendUrl, '/setting'), { waitUntil: 'domcontentloaded' });
-  await expect(page.getByLabel('Exclusion Path 1', { exact: true })).toBeVisible();
+  if (expectBlock) {
+    await expect(page.getByLabel('Exclusion Path 1', { exact: true })).toBeVisible();
+  }
   return saved;
 }
 
@@ -136,4 +139,75 @@ test('the backend reason is shown when it refuses the exclusion paths', async ({
 test('a saved invalid pattern is marked as soon as Settings opens', async ({ page }, testInfo) => {
   await openSettings(page, testInfo, ['[']);
   await expect(page.locator('.exclusion-path-field').first().getByText('This is not a valid regular expression.')).toBeVisible();
+});
+
+const soundCard = (page) => page.locator('.settings-panel', { hasText: 'Sound Directory' });
+const dbCard = (page) => page.locator('.settings-panel', { hasText: 'DB Name' });
+const manyPaths = Array.from({ length: 30 }, (_, index) => `Ignored Folder ${String(index + 1).padStart(2, '0')}`);
+
+test('many exclusion paths scroll inside the list without making the Sound card taller', async ({ page }, testInfo) => {
+  await openSettings(page, testInfo, ['Temporary Files', 'Ignore This Folder']);
+  const twoEntryHeight = (await soundCard(page).boundingBox()).height;
+
+  await page.unroute('**/api/get_setting.php');
+  await page.route('**/api/get_setting.php', (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ ...baseSettings, exclusionPaths: manyPaths }),
+  }));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(fields(page)).toHaveCount(30);
+
+  const [sound, db] = await Promise.all([soundCard(page).boundingBox(), dbCard(page).boundingBox()]);
+  expect(Math.abs(sound.height - twoEntryHeight)).toBeLessThanOrEqual(1);
+  if (Math.abs(sound.y - db.y) <= 1) {
+    // 横に並ぶカードとは同じ高さにそろう。
+    expect(Math.abs(sound.height - db.height)).toBeLessThanOrEqual(1);
+  }
+  const scroller = page.locator('.exclusion-path-scroll');
+  const size = await scroller.evaluate((element) => ({ visible: element.clientHeight, content: element.scrollHeight }));
+  expect(size.visible).toBeGreaterThanOrEqual(156);
+  expect(size.content).toBeGreaterThan(size.visible);
+
+  const last = page.locator('.exclusion-path-field').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last.locator('input')).toHaveValue('Ignored Folder 30');
+  await expect.poll(() => last.evaluate((element) => {
+    const row = element.getBoundingClientRect();
+    const list = element.parentElement.getBoundingClientRect();
+    return row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
+  })).toBe(true);
+  if (testInfo.project.name.includes('1920x1080') || testInfo.project.name.includes('320x667')) {
+    await testInfo.attach('exclusion-path-many-entries', { body: await page.screenshot(), contentType: 'image/png' });
+  }
+});
+
+test('searching shows only matching blocks with their original numbers and saves every block', async ({ page }, testInfo) => {
+  const saved = await openSettings(page, testInfo, ['Temporary Files', '(tmp|cache)$', 'Cache Folder']);
+  const search = page.getByRole('textbox', { name: 'Search exclusion paths' });
+  await search.fill('CACHE');
+  await expect(fields(page)).toHaveCount(2);
+  await expect(page.getByLabel('Exclusion Path 2', { exact: true })).toHaveValue('(tmp|cache)$');
+  await expect(page.getByLabel('Exclusion Path 3', { exact: true })).toHaveValue('Cache Folder');
+  await expect(page.getByLabel('Exclusion Path 1', { exact: true })).toHaveCount(0);
+
+  await search.fill('nothing like this');
+  await expect(fields(page)).toHaveCount(0);
+  await expect(page.getByText('No exclusion paths match the search.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'setting update', exact: true }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toEqual(['Temporary Files', '(tmp|cache)$', 'Cache Folder']);
+
+  // 追加すると検索を解除し、新しいブロックに移る。
+  await page.getByRole('button', { name: 'add exclusion path' }).click();
+  await expect(search).toHaveValue('');
+  await expect(fields(page)).toHaveCount(4);
+  await expect(page.getByLabel('Exclusion Path 4', { exact: true })).toBeFocused();
+});
+
+test('an empty list says that every folder is scanned', async ({ page }, testInfo) => {
+  await openSettings(page, testInfo, [], undefined, false);
+  await expect(page.getByRole('group', { name: 'Exclusion Paths' })).toBeVisible();
+  await expect(page.getByText('No exclusion paths. Every folder is scanned.')).toBeVisible();
 });

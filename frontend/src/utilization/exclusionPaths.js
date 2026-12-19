@@ -65,3 +65,16 @@ export function exclusionPatternError(pattern) {
 export function hasOnlyValidExclusionPatterns(entries) {
   return entries.every((entry) => exclusionPatternError(entry.pattern) === '');
 }
+
+/**
+ * 検索語を含むブロックだけを、元の並び順と番号（1始まり）のまま返す。大文字・小文字は区別しない。
+ * @param {{id:number,pattern:string}[]} entries 画面のブロック一覧。
+ * @param {string} query 検索語。空白だけなら全件を返す。
+ * @returns {{entry:{id:number,pattern:string},position:number}[]} 表示するブロックと番号。
+ */
+export function filterExclusionEntries(entries, query) {
+  const needle = String(query ?? '').trim().toLowerCase();
+  return entries
+    .map((entry, index) => ({ entry, position: index + 1 }))
+    .filter(({ entry }) => !needle || String(entry.pattern ?? '').toLowerCase().includes(needle));
+}

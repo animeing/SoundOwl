@@ -4,6 +4,7 @@ import {
   INVALID_EXCLUSION_PATTERN_MESSAGE,
   createExclusionEntry,
   exclusionPatternError,
+  filterExclusionEntries,
   hasOnlyValidExclusionPatterns,
   toExclusionEntries,
   toExclusionPatterns,
@@ -52,4 +53,16 @@ test('hasOnlyValidExclusionPatterns blocks saving while any block is unusable', 
   assert.equal(hasOnlyValidExclusionPatterns([]), true);
   assert.equal(hasOnlyValidExclusionPatterns([{ pattern: 'ok' }, { pattern: '' }]), true);
   assert.equal(hasOnlyValidExclusionPatterns([{ pattern: 'ok' }, { pattern: '(' }]), false);
+});
+
+test('filterExclusionEntries keeps the original numbers and ignores letter case', () => {
+  const entries = [{ id: 1, pattern: 'Temporary Files' }, { id: 2, pattern: '(tmp|cache)$' }, { id: 3, pattern: 'Cache Folder' }, { id: 4, pattern: undefined }];
+  assert.deepEqual(filterExclusionEntries(entries, ' cache ').map(({ entry, position }) => [entry.id, position]), [[2, 2], [3, 3]]);
+  assert.deepEqual(filterExclusionEntries(entries, 'missing'), []);
+});
+
+test('filterExclusionEntries shows every block when the search is empty', () => {
+  const entries = [{ id: 1, pattern: 'a' }, { id: 2, pattern: '' }];
+  assert.deepEqual(filterExclusionEntries(entries, '').map(({ position }) => position), [1, 2]);
+  assert.deepEqual(filterExclusionEntries(entries, null).map(({ position }) => position), [1, 2]);
 });

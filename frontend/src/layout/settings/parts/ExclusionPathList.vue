@@ -3,21 +3,39 @@
     <div class="exclusion-path-heading">
       <span class="exclusion-path-title">Exclusion Paths</span>
       <v-chip size="small" label>RegExp</v-chip>
+      <v-text-field
+        v-model="query"
+        class="exclusion-path-search"
+        placeholder="Search..."
+        aria-label="Search exclusion paths"
+        prepend-inner-icon="mdi-magnify"
+        variant="outlined"
+        density="compact"
+        rounded
+        hide-details
+        clearable
+        base-color="rgba(var(--v-theme-on-surface), 0.7)"
+      />
     </div>
     <p class="text-caption">Each entry is a regular expression. Folders whose path matches an entry are not scanned.</p>
-    <ExclusionPathField
-      v-for="(entry, index) in modelValue"
-      :key="entry.id"
-      :pattern="entry.pattern"
-      :position="index + 1"
-      :disabled="disabled"
-      @update:pattern="updatePattern(entry.id, $event)"
-      @remove="removeEntry(entry.id)"
-    />
+    <!-- 件数が増えてもカードを伸ばさず、この中だけをスクロールする。 -->
+    <div ref="scroller" class="exclusion-path-scroll">
+      <ExclusionPathField
+        v-for="{ entry, position } in visibleEntries"
+        :key="entry.id"
+        :pattern="entry.pattern"
+        :position="position"
+        :disabled="disabled"
+        @update:pattern="updatePattern(entry.id, $event)"
+        @remove="removeEntry(entry.id)"
+      />
+      <p v-if="modelValue.length === 0" class="text-caption exclusion-path-empty">No exclusion paths. Every folder is scanned.</p>
+      <p v-else-if="visibleEntries.length === 0" class="text-caption exclusion-path-empty">No exclusion paths match the search.</p>
+    </div>
     <v-btn
       color="fixed-dark-surface"
       style="color: rgb(var(--v-theme-on-fixed-dark-surface));"
-      class="pa-2 text-uppercase"
+      class="pa-2 text-uppercase exclusion-path-add"
       prepend-icon="mdi-plus"
       :disabled="disabled"
       @click="addEntry"
@@ -27,9 +45,9 @@
 
 <script>
 import ExclusionPathField from './ExclusionPathField.vue';
-import { createExclusionEntry } from '../../../utilization/exclusionPaths.js';
+import { createExclusionEntry, filterExclusionEntries } from '../../../utilization/exclusionPaths.js';
 
-/** 除外パスを1件1ブロックで並べ、追加・削除する。v-model は {id, pattern} の配列。 */
+/** 除外パスを1件1ブロックで並べ、検索・追加・削除する。v-model は {id, pattern} の配列。 */
 export default {
   name: 'ExclusionPathList',
   components: { ExclusionPathField },
@@ -38,6 +56,14 @@ export default {
     disabled: { type: Boolean, default: false }
   },
   emits: ['update:modelValue'],
+  data() {
+    return { query: '' };
+  },
+  computed: {
+    visibleEntries() {
+      return filterExclusionEntries(this.modelValue, this.query);
+    }
+  },
   methods: {
     updatePattern(id, pattern) {
       this.$emit('update:modelValue', this.modelValue.map((entry) => (entry.id === id ? { ...entry, pattern } : entry)));
@@ -45,11 +71,12 @@ export default {
     removeEntry(id) {
       this.$emit('update:modelValue', this.modelValue.filter((entry) => entry.id !== id));
     },
-    /** 空のブロックを足し、続けて入力できるようにその欄へ移る。 */
+    /** 検索を解除して空のブロックを末尾に足し、その欄へ移る（一覧は欄が見える位置までスクロールする）。 */
     addEntry() {
+      this.query = '';
       this.$emit('update:modelValue', [...this.modelValue, createExclusionEntry()]);
       this.$nextTick(() => {
-        const inputs = this.$el.querySelectorAll('.exclusion-path-input input');
+        const inputs = this.$refs.scroller.querySelectorAll('.exclusion-path-input input');
         inputs[inputs.length - 1]?.focus();
       });
     }
@@ -58,12 +85,18 @@ export default {
 </script>
 
 <style scoped>
+/* Sound カードの残りの高さを使い、件数では伸びない（横に並ぶ DB・WebSocket カードと同じ高さを保つ）。 */
 .exclusion-path-list {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding-top: 8px;
 }
 
 .exclusion-path-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -73,7 +106,27 @@ export default {
   line-height: 1.5;
 }
 
-.exclusion-path-list .text-caption {
-  margin-bottom: 8px;
+.exclusion-path-search {
+  flex: 0 1 240px;
+  min-width: 160px;
+  margin-left: auto;
+}
+
+.exclusion-path-list > .text-caption {
+  margin: 4px 0 8px;
+}
+
+/* 高さの元にならないよう flex-basis を 0 にし、最低でもブロック2件分（56px の欄と 22px の説明行）を見せる。 */
+.exclusion-path-scroll {
+  flex: 1 1 0;
+  min-height: 156px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.exclusion-path-add {
+  align-self: flex-start;
+  margin-top: 8px;
 }
 </style>
