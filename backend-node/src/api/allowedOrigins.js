@@ -15,6 +15,10 @@ import path from 'node:path';
 function createAllowedOrigins({ envOrigins = ['*'], filePath, logger = console }) {
   const environment = [...envOrigins];
   let saved = [];
+  // 保存は1件ずつ順に行い、一時ファイルを書いてから置き換える。
+  // 同時の更新でファイルが壊れず、最後に受け付けた一覧が残る。
+  let pendingWrite = Promise.resolve();
+  let writeCount = 0;
   return {
     /** httpServer が要求ごとに読む、現在の許可一覧。 */
     get allowOrigins() {
@@ -46,9 +50,17 @@ function createAllowedOrigins({ envOrigins = ['*'], filePath, logger = console }
       if (invalid.length > 0) {
         return { ok: false, invalid };
       }
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
-      await fs.writeFile(filePath, `${JSON.stringify({ origins }, null, 2)}\n`);
-      saved = origins;
+      const write = pendingWrite.then(async () => {
+        writeCount += 1;
+        const temporaryPath = `${filePath}.${process.pid}.${writeCount}.tmp`;
+        await fs.mkdir(path.dirname(filePath), { recursive: true });
+        await fs.writeFile(temporaryPath, `${JSON.stringify({ origins }, null, 2)}\n`);
+        await fs.rename(temporaryPath, filePath);
+        saved = origins;
+      });
+      // 失敗した保存の後も、次の保存を続けられるようにする。失敗は呼び出し元へ返す。
+      pendingWrite = write.catch(() => {});
+      await write;
       return { ok: true, invalid: [] };
     },
   };

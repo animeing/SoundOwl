@@ -91,6 +91,44 @@ test('createAllowedOrigins starts with no saved origins when the file is missing
   assert.equal(errors.length, 1);
 });
 
+test('concurrent saves are written one at a time and leave the last list in a valid file', async () => {
+  const filePath = await tempFile();
+  const allowedOrigins = createAllowedOrigins({ envOrigins: ['*'], filePath });
+  const shortList = ['http://a.lan'];
+  const longList = Array.from({ length: 40 }, (_, index) => `http://host-${index}.soundowl.lan:${8000 + index}`);
+  for (let round = 0; round < 20; round += 1) {
+    const results = await Promise.all([allowedOrigins.save(longList), allowedOrigins.save(shortList)]);
+    assert.deepEqual(results, [{ ok: true, invalid: [] }, { ok: true, invalid: [] }]);
+    assert.deepEqual(JSON.parse(await fs.readFile(filePath, 'utf8')), { origins: shortList });
+    assert.deepEqual(allowedOrigins.describe().saved, shortList);
+  }
+  assert.deepEqual((await fs.readdir(path.dirname(filePath))).filter((name) => name.endsWith('.tmp')), []);
+});
+
+test('a failed save is reported, keeps the previous list, and later saves still work', async () => {
+  const filePath = await tempFile();
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const blocked = path.join(path.dirname(filePath), 'not-a-directory');
+  await fs.writeFile(blocked, 'file');
+  const failing = createAllowedOrigins({ envOrigins: ['*'], filePath: path.join(blocked, 'allowed-origins.json') });
+  await assert.rejects(failing.save(['http://a.lan']));
+  assert.deepEqual(failing.describe().saved, []);
+
+  const allowedOrigins = createAllowedOrigins({ envOrigins: ['*'], filePath });
+  await allowedOrigins.save(['http://kept.lan']);
+  await fs.chmod(path.dirname(filePath), 0o500);
+  try {
+    if (process.getuid?.() !== 0) {
+      await assert.rejects(allowedOrigins.save(['http://lost.lan']));
+      assert.deepEqual(allowedOrigins.describe().saved, ['http://kept.lan']);
+    }
+  } finally {
+    await fs.chmod(path.dirname(filePath), 0o700);
+  }
+  assert.deepEqual(await allowedOrigins.save(['http://next.lan']), { ok: true, invalid: [] });
+  assert.deepEqual(allowedOrigins.describe().saved, ['http://next.lan']);
+});
+
 test('allowed origin handlers describe, replace, refuse invalid values and accept only POST', async () => {
   const filePath = await tempFile();
   const allowedOrigins = createAllowedOrigins({ envOrigins: ['*'], filePath });
