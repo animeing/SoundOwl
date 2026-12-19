@@ -148,6 +148,7 @@ function assertSoundRecord(record) {
   assertNullableString(record.track_no, 'track_no');
   assert.ok(numberValue(record.play_count, 'play_count') >= 0);
   assert.ok(numberValue(record.loudness_target, 'loudness_target') <= 0);
+  assertBpm(record.bpm);
   assert.ok(Object.hasOwn(record, 'album'));
   assert.equal(typeof record.album, 'object');
   assertNullableString(record.album.album_hash, 'album.album_hash');
@@ -171,6 +172,7 @@ function assertSoundDetailRecord(record) {
   assertNullableString(record.track_no, 'track_no');
   assert.ok(numberValue(record.play_count, 'play_count') >= 0);
   assert.ok(numberValue(record.loudness_target, 'loudness_target') <= 0);
+  assertBpm(record.bpm);
   assert.equal(typeof record.mime, 'string');
   assert.match(record.mime, /^audio\//);
 }
@@ -237,6 +239,11 @@ function assertStatusPayload(json, includeCounts = false) {
 
 function assertNullableString(value, label) {
   assert.ok(value === null || typeof value === 'string', `${label} should be string or null`);
+}
+
+// bpm は未計測なら null、測ってテンポが無ければ 0、それ以外は曲のテンポ（MariaDB の decimal は文字列で届く）。
+function assertBpm(value) {
+  assert.ok(value === null || numberValue(value, 'bpm') >= 0, `bpm should be null or a non-negative number: ${value}`);
 }
 
 function assertDateTimeString(value, label) {
