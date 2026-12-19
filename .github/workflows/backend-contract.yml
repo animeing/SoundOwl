@@ -131,8 +131,13 @@ jobs:
         run: |
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
 
-      - name: Verify backend removed play history older than one year
+      - name: Verify the DB event removes play history older than one year
         run: |
+          # The backend no longer deletes history; the DB event does. Check the event is scheduled and run its procedure now.
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT @@global.event_scheduler")" = ON
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'delete_expired_play_history_event' AND STATUS = 'ENABLED'")" = 1
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash IN ('retention-initial', 'retention-expired', 'retention-kept')")" = 3
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "CALL delete_expired_play_history()"
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_NAME = 'p_initial'")" = 0
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash IN ('retention-initial', 'retention-expired')")" = 0
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash = 'retention-kept'")" = 1
