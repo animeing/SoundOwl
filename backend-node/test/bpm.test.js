@@ -58,6 +58,19 @@ test('estimateBpm returns null when there is no beat to measure', SLOW, async ()
   assert.equal(await estimateBpm(new Float32Array(RATE * 20).fill(0.5), RATE), null);
   // 白色雑音には拍の周期が無い。
   assert.equal(await estimateBpm(Float32Array.from({ length: RATE * 30 }, () => (random() * 2 - 1) * 0.3), RATE), null);
+  // 不規則な間隔で鳴る雑音の塊は、音量は大きく揺れるが周期が無い。
+  const burstRandom = createRandom(3);
+  const bursts = new Float32Array(RATE * 30);
+  for (let position = 0; position < bursts.length;) {
+    const gap = Math.floor((0.05 + burstRandom() * 0.6) * RATE);
+    const length = Math.floor((0.02 + burstRandom() * 0.3) * RATE);
+    const level = 0.1 + burstRandom() * 0.5;
+    for (let index = 0; index < length && position + gap + index < bursts.length; index += 1) {
+      bursts[position + gap + index] = (burstRandom() * 2 - 1) * level;
+    }
+    position += gap + length;
+  }
+  assert.equal(await estimateBpm(bursts, RATE), null);
 });
 
 test('estimateBpm returns null for sustained tones that have no beat', SLOW, async () => {
