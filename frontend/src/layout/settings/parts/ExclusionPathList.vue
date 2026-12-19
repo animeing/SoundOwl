@@ -55,15 +55,24 @@ export default {
   },
   emits: ['update:modelValue'],
   data() {
-    return { query: '' };
+    // keptIds: 検索中に編集したブロック。入力の途中で検索語を含まなくなっても欄が消えないよう、検索語を変えるまで残す。
+    return { query: '', keptIds: [] };
   },
   computed: {
     visibleEntries() {
-      return filterExclusionEntries(this.modelValue, this.query);
+      return filterExclusionEntries(this.modelValue, this.query, this.keptIds);
+    }
+  },
+  watch: {
+    query() {
+      this.keptIds = [];
     }
   },
   methods: {
     updatePattern(id, pattern) {
+      if (!this.keptIds.includes(id)) {
+        this.keptIds = [...this.keptIds, id];
+      }
       this.$emit('update:modelValue', this.modelValue.map((entry) => (entry.id === id ? { ...entry, pattern } : entry)));
     },
     removeEntry(id) {

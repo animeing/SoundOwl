@@ -68,13 +68,17 @@ export function hasOnlyValidExclusionPatterns(entries) {
 
 /**
  * 検索語を含むブロックだけを、元の並び順と番号（1始まり）のまま返す。大文字・小文字は区別しない。
+ * 検索中に編集したブロックは、編集で検索語を含まなくなっても消えないよう keptIds で残す。
  * @param {{id:number,pattern:string}[]} entries 画面のブロック一覧。
  * @param {string} query 検索語。空白だけなら全件を返す。
+ * @param {number[]} [keptIds=[]] 検索語に関係なく表示し続けるブロックの id。
  * @returns {{entry:{id:number,pattern:string},position:number}[]} 表示するブロックと番号。
  */
-export function filterExclusionEntries(entries, query) {
+export function filterExclusionEntries(entries, query, keptIds = []) {
   const needle = String(query ?? '').trim().toLowerCase();
   return entries
     .map((entry, index) => ({ entry, position: index + 1 }))
-    .filter(({ entry }) => !needle || String(entry.pattern ?? '').toLowerCase().includes(needle));
+    .filter(({ entry }) => !needle
+      || keptIds.includes(entry.id)
+      || String(entry.pattern ?? '').toLowerCase().includes(needle));
 }

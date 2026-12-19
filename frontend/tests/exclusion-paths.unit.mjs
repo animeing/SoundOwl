@@ -66,3 +66,8 @@ test('filterExclusionEntries shows every block when the search is empty', () => 
   assert.deepEqual(filterExclusionEntries(entries, '').map(({ position }) => position), [1, 2]);
   assert.deepEqual(filterExclusionEntries(entries, null).map(({ position }) => position), [1, 2]);
 });
+
+test('filterExclusionEntries keeps a block that was edited during the search even when it no longer matches', () => {
+  const entries = [{ id: 1, pattern: 'Temporary Files' }, { id: 2, pattern: '^x' }];
+  assert.deepEqual(filterExclusionEntries(entries, 'cache', [2]).map(({ entry, position }) => [entry.id, position]), [[2, 2]]);
+});

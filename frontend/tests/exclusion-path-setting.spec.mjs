@@ -191,6 +191,14 @@ test('searching shows only matching blocks with their original numbers and saves
   await expect(page.getByLabel('Exclusion Path 3', { exact: true })).toHaveValue('Cache Folder');
   await expect(page.getByLabel('Exclusion Path 1', { exact: true })).toHaveCount(0);
 
+  // 検索中に編集して検索語を含まなくなっても、入力中の欄は消えない。
+  const cacheFolder = page.getByLabel('Exclusion Path 3', { exact: true });
+  await cacheFolder.fill('');
+  await cacheFolder.pressSequentially('^Archive');
+  await expect(cacheFolder).toBeFocused();
+  await expect(cacheFolder).toHaveValue('^Archive');
+  await cacheFolder.fill('Cache Folder');
+
   await search.fill('nothing like this');
   await expect(fields(page)).toHaveCount(0);
   await expect(page.getByText('No exclusion paths match the search.')).toBeVisible();
