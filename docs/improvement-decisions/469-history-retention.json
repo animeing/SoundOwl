@@ -47,7 +47,7 @@
   "rationale": "利用者が1年より古い履歴の削除を必要な処理と指示しており、旧イベント廃止の理由（TRUNCATEと再採番）とは独立に戻せる。パーティションごと外す方式は旧プロシージャと同じで、残る古い行だけ DELETE するため、TRUNCATEや全件再挿入は行わない。",
   "comparison_result": "変更前は再生履歴が消えず、1年より古い行も残る。変更後は保守のたびに上限が1年前以前のパーティションを外し、残る古い行を消す。1年以内の履歴、再生回数、パーティションの追加は変わらない。単体テストで、外す対象の選び方・最後のパーティションと MAXVALUE を残すこと・削除失敗で保守が止まらないことを確認し、CIの実DBで古い行の削除と1年以内の行の保持を確認する。",
   "unresolved": [],
-  "next_check": "PRのCI（Backend Contract の実DB確認、単体テスト）とCodexレビューの結果を completion に記録する。",
+  "next_check": "本PRの確認は completion に記録した。既存の本番DBでは初回の保守で1年より古い履歴がまとめて消える。",
   "evidence": [
     {
       "kind": "history",
@@ -69,5 +69,35 @@
       "reference": "backend-node/test/play-history-partitions.test.js（node --test で実行）",
       "finding": "既存の追加テストに加え、期限切れパーティションの選択、最後のパーティションと MAXVALUE の保持、削除失敗時に保守が止まらないことの4件が通過した。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "1年より古い再生履歴を消す処理を戻す（利用者の指示: 再現なく履歴が増えるのを防ぐ）",
+        "delivered": "ensurePlayHistoryPartitions の最後に deleteExpiredPlayHistory を追加した。上限が1年前の日付以前のパーティションを外し、期限をまたぐパーティションに残る1年より古い行を DELETE する。起動時・DB初期化直後・毎時の保守で実行される。",
+        "evidence": "PR #553 の Backend Contract run 50506276491 の『Verify backend removed play history older than one year』で、実MariaDBの p_initial が外れ、2022年と400日前の行が消え、40日前の行が残ることを確認した。単体テスト4件（node --test、CIの base unit tests も成功）。",
+        "status": "met"
+      },
+      {
+        "requested": "旧イベントを廃止した理由（TRUNCATEと全件再挿入）を持ち込まない",
+        "delivered": "TRUNCATE・一時表・再採番は使わず、パーティションの DROP と範囲 DELETE だけで消す。旧イベントの DROP EVENT は維持した。",
+        "evidence": "playHistoryPartitions.js の差分を照合した。同 run の『Verify backend repaired the expired history partition』で旧イベントが0件のまま、当日のパーティションがあることを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "履歴の書込み・再生回数・既存の保守を壊さない",
+        "delivered": "不足パーティションの追加を先に行い、最後のパーティションと MAXVALUE は外さない。削除の失敗はログだけにした。再生回数は sound_link.play_count にあり変えない。契約テストのシードの履歴は保持期間に入る相対日付にした。",
+        "evidence": "同 run の『Run backend contract tests』（履歴一覧の順序を含む）と『Verify play count and history transaction in MariaDB』が成功した。単体テストで最後のパーティション・MAXVALUE の保持と削除失敗時の継続を確認した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "初期化直後の唯一のパーティション p_initial を外して履歴を書けなくしないか、削除の失敗で起動が止まらないか、契約テストの固定日付の履歴が将来消えてテストが落ちないか、1年以内の履歴まで消さないか、Codexが指摘した完了記録の欠落を反証した。",
+      "finding": "日ごとのパーティションを先に足すため p_initial は最後にならないが、念のため最後のパーティションを除外した。契約テストのシードは2026-05の固定日付で、2027年5月以降に削除対象になる。Codexレビューで completion の欠落を指摘された。",
+      "response": "最後のパーティションと MAXVALUE を除外する処理とテストを加え、削除は try/catch でログだけにした。シードを20・21日前の相対日付に変えた。実DBで1年以内の行が残ることをCIで確認する手順を加えた。completion を追加した。",
+      "verified_against_source": "backend-node/src/db/playHistoryPartitions.js、test/play-history-partitions.test.js、.github/workflows/backend-contract.yml、test_scripts/fixtures/backend_contract_seed.sql、旧プロシージャ（2f3d98e の soundowl_table_mysql.sql）を照合し、PR #553 の Backend Contract run 50506276491・Docker run 50506276391・判断記録 run 50506276379 の成功を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
