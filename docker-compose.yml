@@ -38,7 +38,8 @@ services:
       SOUND_PATH: ${SOUND_PATH:-}
       SOUND_DIRECTORY_DEFAULT: /music
       SETTINGS_PATH: /app/backend-node/config/settings.json
-      CORS_ALLOW_ORIGINS: "*"
+      # .env で上書きできる。例: CORS_ALLOW_ORIGINS=*,http://soundowl.lan
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-*}
     ports:
       - "3000:3000"
       - "8080:8080"

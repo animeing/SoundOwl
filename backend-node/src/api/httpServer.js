@@ -9,6 +9,8 @@ const ROUTES = {
   '/api/site_status.php': 'siteStatus',
   '/api/lock_status.php': 'lockStatus',
   '/api/get_setting.php': 'getSetting',
+  '/api/allowed_origins.php': 'allowedOrigins',
+  '/api/update_allowed_origins.php': 'updateAllowedOrigins',
   '/api/update_setting.php': 'updateSetting',
   '/api/setup_database_table.php': 'setupDatabaseTable',
   '/api/sound_addtime_list.php': 'soundAddtimeList',

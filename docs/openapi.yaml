@@ -94,6 +94,55 @@ paths:
       responses:
         "200":
           description: The compatibility endpoint emits no JSON body.
+  /api/allowed_origins.php:
+    get:
+      tags: [Settings]
+      summary: Return the origins that browser pages may send API requests from.
+      description: >-
+        `environment` is CORS_ALLOW_ORIGINS (`*` allows pages on the same host name as the API).
+        `saved` is the list added through update_allowed_origins.php.
+      responses:
+        "200":
+          description: Allowed origins.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  environment:
+                    type: array
+                    items:
+                      type: string
+                  saved:
+                    type: array
+                    items:
+                      type: string
+  /api/update_allowed_origins.php:
+    post:
+      tags: [Settings]
+      summary: Replace the saved list of extra allowed origins.
+      description: >-
+        Takes effect at once and is kept in allowed-origins.json. Like every API, it only accepts
+        browser requests from already allowed origins. Sending no origins clears the saved list.
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                origins:
+                  type: array
+                  items:
+                    type: string
+                    example: http://soundowl.lan
+      responses:
+        "200":
+          description: The new lists, with status success.
+        "400":
+          description: An origin had a path, query, user name or unsupported scheme; nothing was saved.
+        "405":
+          description: The request was not POST.
   /api/setup_database_table.php:
     post:
       tags: [Setup]

@@ -14,6 +14,7 @@ const __dirname = path.dirname(__filename);
  * @property {string} blankImagePath アルバムアートがない場合に返す PNG 画像のパス。
  * @property {string} placeholderImagePath フロントから直接取得する代替 WebP 画像のパス。
  * @property {string} settingsPath JSON 設定ファイルのパス。
+ * @property {string} allowedOriginsPath API から追加した送信元（CORS_ALLOW_ORIGINS に足す分）を保存する JSON ファイルのパス。
  * @property {{allowOrigins:string[]}} cors API、画像、音声、WebSocket の CORS 許可 Origin 一覧。
  * @property {{enabled:boolean,host:string,port:number,intervalMs:number,changeThrottleMs:number}} websocket WebSocket サーバの起動可否、待受、定期配信間隔、登録数変化の配信を間引く最短間隔。
  * @property {{enabled:boolean,timeoutSeconds:number,idleDelayMs:number,errorDelayMs:number}} worker 音量解析ワーカーの起動可否、ロック期限、待機時間。
@@ -47,6 +48,7 @@ function loadConfig(env = process.env) {
     blankImagePath: env.BLANK_IMAGE_PATH || path.resolve(__dirname, '../assets/blank-image.png'),
     placeholderImagePath: env.PLACEHOLDER_IMAGE_PATH || path.resolve(__dirname, '../assets/placeholder-image.webp'),
     settingsPath: env.SETTINGS_PATH || path.resolve(__dirname, '../config/settings.json'),
+    allowedOriginsPath: env.ALLOWED_ORIGINS_PATH || path.resolve(__dirname, '../config/allowed-origins.json'),
     cors: {
       allowOrigins: String(env.CORS_ALLOW_ORIGINS || '*').split(',').map((origin) => origin.trim()).filter(Boolean),
     },
