@@ -51,6 +51,9 @@ jobs:
       - name: Check BPM unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:bpm --prefix backend-node
 
+      - name: Check origin check unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:origin --prefix backend-node
+
       - name: Create fixture files and settings
         run: |
           mkdir -p test_scripts/fixtures/music/contract-fixture api/lock parts backend-node/config

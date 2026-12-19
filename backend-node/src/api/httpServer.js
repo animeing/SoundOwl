@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { URL } from 'node:url';
 import express from 'express';
+import { forbiddenOriginResponse, isAllowedOrigin } from './originPolicy.js';
 
 const ROUTES = {
   '/api/site_status.php': 'siteStatus',
@@ -56,6 +57,14 @@ function createHttpServer(handlers, options = {}) {
  */
 function createHttpApp(handlers, options = {}) {
   const app = express();
+  // 外部サイトのページからブラウザ経由で届いた要求は、本文を読む前に断る。
+  app.use((req, res, next) => {
+    if (isAllowedOrigin(req, options.cors?.allowOrigins)) {
+      next();
+      return;
+    }
+    writeResponse(res, forbiddenOriginResponse()).catch(next);
+  });
   app.use(express.raw({ type: () => true, limit: options.bodyLimit || '100mb' }));
   app.use(async (req, res) => {
     try {
@@ -187,6 +196,7 @@ function withCors(response, req, cors = {}) {
 
 /**
  * request origin と許可設定から CORS header を作成します。
+ * `*` は「API へ届いた Host と同じホスト名の Origin」を意味し、任意の Origin を反映しません（originPolicy.js）。
  * @param {import('node:http').IncomingMessage} req Origin header を参照する HTTP request。
  * @param {{allowOrigins?:string[]}} [cors={}] CORS 許可 origin 設定。
  * @returns {Record<string,string>} 許可できる場合は CORS header、許可できない場合は空 object。
@@ -194,8 +204,12 @@ function withCors(response, req, cors = {}) {
 function corsHeaders(req, cors = {}) {
   const origin = req.headers.origin || '';
   const allowOrigins = cors.allowOrigins || ['*'];
-  const allowsAny = allowOrigins.includes('*');
-  const allowedOrigin = allowsAny ? (origin || '*') : allowOrigins.find((item) => item === origin);
+  let allowedOrigin;
+  if (!origin) {
+    allowedOrigin = allowOrigins.includes('*') ? '*' : undefined;
+  } else {
+    allowedOrigin = isAllowedOrigin(req, allowOrigins) ? origin : undefined;
+  }
   if (!allowedOrigin) {
     return {};
   }
