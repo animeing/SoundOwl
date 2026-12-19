@@ -47,7 +47,7 @@
   "rationale": "利用者の依頼どおり列を足して登録時に測る。解析は既存の Step2（音量解析）と同じキューで行い、API の応答を待たせない。既存の曲はデータを消さずに列を足し、利用者が登録を押した時に BPM だけを測るので、起動時に重い処理を勝手に始めない。テンポ解析のライブラリは足さず、保守する依存を増やさない。",
   "comparison_result": "現状（BPM 無し）と比べ、合成曲で 85〜150 BPM を ±0.5 BPM 以内（128・92・120・100・150・123.4 を確認）で推定し、ffmpeg 経由の WAV・MP3 でも 128・92 を返した。拍の無い音（無音・直流・白色雑音・短い音源）は null（保存は 0）になる。登録・音量解析は BPM の失敗で結果が変わらないことを単体テストで確認した。",
   "unresolved": [],
-  "next_check": "本PRの確認はcompletionに記録した。",
+  "next_check": "完了の照合は completion に記録した。",
   "evidence": [
     {
       "kind": "code",
@@ -74,5 +74,53 @@
       "reference": "backend-node/integration/bpm.test.mjs, .github/workflows/backend-contract.yml",
       "finding": "実際の backend コンテナ（ffmpeg）・Redis・MariaDB で、テンポの分かっている曲を登録し、正しい BPM が DB に入ることを CI で確かめる。列の無い既存 DB に起動時に列が足されることも CI で確かめる。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "DB のカラムを増やして BPM を追加する",
+        "delivered": "sound_link に bpm decimal(5,1)（NULL は未計測、0 はテンポ無し）を追加。新規 DB は schema SQL、既存 DB は起動時の ALTER で足し、既存データは消さない。",
+        "evidence": "CI（Backend Contract、b84c8cc）で、bpm 列を DROP した既存 DB を backend が起動時に decimal(5,1)・NULL 可・既定 NULL で足したことを確認した。sound-link-columns.test.js が成功。",
+        "status": "met"
+      },
+      {
+        "requested": "登録時に BPM を計測して追加する",
+        "delivered": "曲の登録で積まれる解析ジョブ（Step2）が、音量に続けて BPM を測って保存する。登録済みで BPM が未計測の曲は、全体登録で BPM だけを測る。",
+        "evidence": "結合試験 integration/bpm.test.mjs が CI の実 backend コンテナ・Redis・MariaDB で成功し、128 BPM と 92 BPM の曲を登録して DB に正しい値（±0.5 以内）が入り、登録済みの曲には 0 が入って音量が変わらないことを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "テストコードを追加する。テストコードから作成する",
+        "delivered": "単体・結合のテストを実装より先のコミット（0ce3888）で追加し、その後に実装した。",
+        "evidence": "0ce3888 の時点で新しい単体テストが失敗（実装が無い）し、実装後に成功することを手元の node:test で確認した。CI でも全単体テストが成功。",
+        "status": "met"
+      },
+      {
+        "requested": "曲の BPM を解析して正しい値が DB に入っていることを結合で確認する",
+        "delivered": "テンポの分かっている合成曲（ドラム・ベース・和音・旋律）を contract-fixture に書き出し、全体登録 API から DB までを通して BPM を確かめる結合試験を追加した。",
+        "evidence": "CI の『Verify registration measures BPM and stores it in MariaDB』が成功（約5秒）。",
+        "status": "met"
+      },
+      {
+        "requested": "単体は実装箇所の C0・C1 を 100% にする",
+        "delivered": "vitest.bpm-coverage.config.js で bpm.js・soundLinkColumns.js・bpmMeasurement.js・audioWorker.js の命令・分岐・関数・行の閾値を 100% にし、CI で実行する。",
+        "evidence": "CI の『Check BPM unit test coverage (C0 and C1 100%)』で 4 ファイルとも Stmts・Branch・Funcs・Lines が 100%。登録処理・保存処理に足した分岐（全体登録の bpm_only 投入、updateBpm）も単体テストで通している。",
+        "status": "met"
+      },
+      {
+        "requested": "テストは既存の追加テスト CI で実行できるようにする（新規 CI を立てるならマージ条件に登録）",
+        "delivered": "新しい CI は作らず、既存の Backend Contract（docker-image.yml の build-and-test の前提）に網羅確認・列追加の確認・結合試験の手順を足した。",
+        "evidence": "PR #551 の build-and-test と backend-contract-test / contract が成功し、追加した手順もその中で実行された。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "既存の約1.2万曲で更新時に重い処理が勝手に始まらないか、BPM の失敗で登録や音量解析が失敗扱いにならないか、解析で API が止まらないか、列が無い既存 DB で落ちないか、倍・半分の取り違え、網羅計測の時間切れを反証した。",
+      "finding": "起動時は列を足すだけで計測は始めない。BPM の失敗はログのみ。解析は 256 フレームごとに処理を譲り待ちは最大約42ms。列が無い行では bpm が undefined になり計測を積まない。合成曲で 85〜150 BPM の外は倍・半分になる。網羅計測は既定の5秒を超えた（Codex の指摘と CI で確認）。",
+      "response": "既存曲の計測は利用者が全体登録を押した時に始める。重い単体テストには 60 秒の時間制限を付けた（b84c8cc）。倍・半分の限界は PR と報告に書いた。",
+      "verified_against_source": "audioWorker.js、soundRegistrar.js、bpmMeasurement.js、soundLinkColumns.js、server.js、backend-contract.yml と、b84c8cc の CI ログ（網羅表・結合試験・列追加の確認）を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
