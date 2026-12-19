@@ -1,0 +1,103 @@
+{
+  "title": "外部のWebページから家庭内ブラウザ経由で届くAPI要求を送信元（Origin）で断る（#541）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#541 の対策案を比較し、利用者が選んだ Origin 確認をどう実装したかを残す。実行時には読み込まない。",
+  "baseline": "main / 28085b4e240d222f0a29417d9b68c1fd5038722d",
+  "concern": "バックエンドAPIは認証も送信元の確認も持たず、CORS の既定（Compose の CORS_ALLOW_ORIGINS=\"*\"）は要求の Origin をそのまま許可として返す。家庭内の端末で別サイトのページを開くと、そのページからブラウザ経由で書き込み要求が届き、応答も読み取れる余地がある。フォーム形式の POST はブラウザが事前確認なしで送るため、CORS の許可先を絞るだけでは書き込みは止まらない。",
+  "existing": {
+    "behavior": "httpServer.js は全要求を処理し、corsHeaders は許可一覧が * のとき送信元の Origin をそのまま access-control-allow-origin に返す。フロントエンド（:80）は別ポートのバックエンド（:3000）へ axios / XHR でフォーム形式・multipart の要求を直接送り、音声は crossOrigin=anonymous で読み込む。",
+    "reason_checked": "docker-compose.yml、config.js、httpServer.js、handlers.js、frontend/src の送信処理（base.js、ApiClient、path.js、AudioPlayer.js）、frontend/server.js、レイアウト回帰・実DB E2E・契約テストの構成、#458 の判断を確認した。",
+    "intent": "CORS 全許可は、フロントエンドとバックエンドが別ポート・別ホストで動く構成でも設定なしで動かすためと推定する。外部ページからの要求を想定した記述は確認できなかった。#458 で全アプリへの認証基盤追加は必須解としないと判断済み。"
+  },
+  "keep_current": "現状維持なら設定なしでどの URL のフロントエンドからも使えるが、同じ端末で普段の Web 閲覧をする限り、外部ページからデータを消す要求や読み取りが届く余地が残る。",
+  "scenarios": {
+    "used": {
+      "current": "家庭内の端末から設定・登録・プレイリスト操作ができ、同じ端末で開いた外部ページからも同じ要求が届く。",
+      "proposed": "Origin が付いた要求は、許可一覧に明記された Origin か、許可一覧が * のときは API へ届いた Host と同じホスト名（ポート違いは可）の Origin だけを処理する。それ以外は本文を読む前に 403 を返し、CORS header も付けない。",
+      "tradeoff": "外部ページからの書き込み・読み取りを処理前に断れる。フロントエンドとバックエンドを別のホスト名で開く使い方では、CORS_ALLOW_ORIGINS にフロントエンドの URL を足す必要がある。"
+    },
+    "unused": {
+      "current": "再生・閲覧だけの利用でも外部ページから要求が届く余地は同じ。",
+      "proposed": "再生・閲覧の操作は変わらない。img / audio の読み込みやフロントエンドサーバーの中継など Origin の無い要求は従来どおり処理する。",
+      "tradeoff": "通常利用での手間や画面の変化はない。Origin の無い GET（img タグなど）で動く処理は外部からも起動できるまま残るが、データを消す操作は含まれない。"
+    },
+    "first": {
+      "current": "初回セットアップは設定なしで任意の URL から行える。",
+      "proposed": "README の手順どおり http://<server-ip>/ と http://<server-ip>:3000/ を使う構成では、設定なしで初回セットアップできる。",
+      "tradeoff": "フロントエンドとバックエンドのホスト名が違う構成だけ、初回に CORS_ALLOW_ORIGINS の設定が要る。403 の本文でその設定を案内する。"
+    },
+    "reuse": {
+      "current": "既存環境は CORS 全許可のまま動く。",
+      "proposed": "Compose の * はそのままで意味が「同じホスト名」に変わるため、同じホスト名で使っている既存環境は更新後もそのまま動く。",
+      "tradeoff": "ホスト名とIPを混ぜて使っていた既存環境は、更新後に API が 403 になる。CORS_ALLOW_ORIGINS にフロントエンドの URL を足せば戻る。"
+    },
+    "failure": {
+      "current": "送信元に関する失敗はない。",
+      "proposed": "許可しない Origin には 403 と設定の案内を JSON で返す。Origin や Host が解釈できない要求は許可しない側に倒す（Origin が無い要求を除く）。",
+      "tradeoff": "誤って断った場合は画面の API 呼び出しが失敗するが、データは変わらない。原因は 403 の本文で分かる。"
+    },
+    "concurrent": {
+      "current": "並行要求に関係する状態はない。",
+      "proposed": "判定は要求ごとのヘッダだけで行い、状態を持たない。",
+      "tradeoff": "並行要求・中断・再試行の振る舞いは変わらないため、追加の確認は不要。"
+    }
+  },
+  "costs": "originPolicy.js（判定関数と403応答）を追加し、httpServer.js の先頭ミドルウェアと corsHeaders から使う。単体テスト1ファイルを追加し、既存の corsHeaders のテストに Host を足す。フロントエンドとレイアウト基準画像は変えない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "比較した案のうち、CORS の許可先を絞るだけでは事前確認なしの書き込みを止められず、Sec-Fetch-Site は HTTPS でない家庭内 LAN ではブラウザが送らず、JSON 必須化やトークン・ログインはフロントエンドの全面的な変更や画面追加（基準画像の更新）を伴う。Origin 確認はバックエンドだけの変更で書き込みと読み取りの両方を処理前に断て、README の構成では設定も要らない。利用者がこの案を選んだ。",
+  "comparison_result": "単体テストで、別サイトの Origin からの POST・GET・事前確認が 403 になりハンドラが呼ばれないこと、同じホスト名の別ポートと Origin の無い要求は従来どおり処理されること、明示した許可一覧が優先されることを確認する。レイアウト回帰は合成モックで API を返し、この変更の対象パスでは実行されないため基準画像は変わらない。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/api/httpServer.js, docker-compose.yml",
+      "finding": "許可一覧が * のとき Origin をそのまま反映し、フォーム形式・multipart の要求を受け付ける。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/base.js, frontend/src/api/apiClient, frontend/src/utilization/path.js, frontend/src/audio/AudioPlayer.js",
+      "finding": "フロントエンドは別ポートのバックエンドへ直接要求し、README と Compose の構成では同じホスト名を使う。"
+    },
+    {
+      "kind": "code",
+      "reference": ".github/workflows/frontend-layout.yml, frontend/tests/layout-synthetic-mocks.mjs, frontend/playwright.real-db.config.mjs",
+      "finding": "レイアウト回帰は frontend 等の変更時だけ動き API は合成モック。実DB E2E はフロントとバックエンドを同じ 127.0.0.1 で動かす。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/origin-policy.test.js, backend-node/test/api-http-settings.test.js",
+      "finding": "判定関数の許可・拒否の各条件と、HTTP サーバーが別サイトの要求をハンドラ前に 403 で断ることを CI の npm test で確認する。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "外部サイトのページから家庭内ブラウザ経由で API を操作・読み取りされないよう、送信元（Origin）の確認で塞ぐ",
+        "delivered": "Origin が付いた要求は、許可一覧の Origin か同じホスト名の Origin だけを処理し、それ以外は本文を読む前に 403 を返す。CORS header も同じ判定で付ける。",
+        "evidence": "origin-policy.test.js で別サイトの POST・GET・事前確認が 403 になりハンドラが呼ばれないことを確認する。",
+        "status": "met"
+      },
+      {
+        "requested": "自宅サーバー上でブラウザから使う運用を壊さない",
+        "delivered": "README の http://<server-ip>/ と :3000 の構成、Origin の無い要求、明示した許可一覧はそのまま動く。ホスト名が違う構成向けに 403 の本文で設定を案内する。",
+        "evidence": "origin-policy.test.js の同じホスト名・Origin なし・許可一覧のテストと、同じ 127.0.0.1 を使う実DB E2E が CI で通ること。",
+        "status": "met"
+      },
+      {
+        "requested": "基本は基準画像に合わせる（画面を変えない）",
+        "delivered": "変更はバックエンドと記録だけで、フロントエンド・CSS・基準画像は変えない。",
+        "evidence": "変更ファイルが backend-node と docs に限られ、レイアウト回帰の対象パスに当たらない。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "Host ヘッダとの比較で同じホストの正規の要求まで断らないか、事前確認なしで届く書き込みが CORS header の有無に関係なく処理されないか、img / audio やフロントエンドサーバーの中継を断らないか、Origin が null や file の場合に通さないか、を反証した。",
+      "finding": "フロントエンドとバックエンドは README 構成で同じホスト名を使う。判定を本文の読み込み・ハンドラより前に置いたため、CORS header に頼らず処理自体が行われない。Origin の無い要求は判定対象外。null・file・解釈できない値は拒否する。",
+      "response": "ホスト名違いの構成は CORS_ALLOW_ORIGINS で明示でき、403 の本文で案内する。Origin の無い GET で動く処理と WebSocket の送信元確認は #541 の範囲外として残す（WebSocket は #543）。",
+      "verified_against_source": "httpServer.js、originPolicy.js、frontend の送信処理、テストとワークフローの構成を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
