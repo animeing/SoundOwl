@@ -1,0 +1,62 @@
+// 曲のテンポ（BPM）を測って sound_link.bpm に保存する処理です。
+// bpm 列は NULL が未計測、0 が「測ったがテンポを決められなかった」、それ以外が曲のテンポです。
+// BPM は付加情報のため、測れなくても曲の登録や音量解析は失敗にしません。列は NULL のまま残り、次の曲登録で測り直します。
+
+/** 測ったがテンポを決められなかった曲に保存する値。NULL（未計測）と区別し、毎回の登録で測り直さないようにする。 */
+const UNDETECTED_BPM = 0;
+
+/**
+ * 1曲の BPM を測って保存します。失敗しても例外は投げません。
+ * @param {{analyzeBpm:(filePath:string)=>Promise<{bpm:number|null}>,repository:{updateBpm:(soundHash:string,bpm:number)=>Promise<void>},
+ * filePath:string,soundHash:string,logger?:{error:Function}}} options 解析関数、保存先、対象の曲、失敗を書き出すロガー。
+ * @returns {Promise<{status:'saved',bpm:number}|{status:'failed'}>} 保存した値、または失敗。
+ */
+async function measureBpm({ analyzeBpm, repository, filePath, soundHash, logger = console }) {
+  try {
+    const { bpm } = await analyzeBpm(filePath);
+    const value = bpm ?? UNDETECTED_BPM;
+    await repository.updateBpm(soundHash, value);
+    return { status: 'saved', bpm: value };
+  } catch (error) {
+    logger.error('BPM analysis failed:', filePath, error);
+    return { status: 'failed' };
+  }
+}
+
+/**
+ * 登録済みの曲がまだ BPM を測っていないかを判定します。
+ * bpm 列を足す前の DB の行（bpm が undefined）は、保存先が無いため測らない扱いにします。
+ * @param {{bpm?:unknown}|null|undefined} sound sound_link の行。
+ * @returns {boolean} bpm が NULL（未計測）の時だけ true。
+ */
+function needsBpmMeasurement(sound) {
+  return sound?.bpm === null;
+}
+
+/**
+ * 登録済みの曲の BPM だけを測る解析ジョブを作ります。音量は測り直しません。
+ * @param {{sound_hash:string,data_link:string}} sound sound_link の行。
+ * @returns {{file_path:string,hash:string,bpm_only:true}} 解析キューへ積むジョブ。
+ */
+function bpmOnlyJob(sound) {
+  return { file_path: sound.data_link, hash: sound.sound_hash, bpm_only: true };
+}
+
+/**
+ * 登録済みの曲の BPM 計測を解析キューへ積みます。積めなくても例外は投げず、次の曲登録で積み直します。
+ * @param {{enqueueAudioProcessing:(job:object)=>Promise<unknown>}} redis 解析キュー。
+ * @param {{sound_hash:string,data_link:string}} sound sound_link の行。
+ * @param {{error:Function}} [logger=console] 失敗を書き出すロガー。
+ * @returns {Promise<boolean>} 積めた時は true。
+ */
+async function queueBpmMeasurement(redis, sound, logger = console) {
+  try {
+    await redis.enqueueAudioProcessing(bpmOnlyJob(sound));
+    return true;
+  } catch (error) {
+    logger.error('Could not queue BPM analysis:', sound.data_link, error);
+    return false;
+  }
+}
+
+export { UNDETECTED_BPM, bpmOnlyJob, measureBpm, needsBpmMeasurement, queueBpmMeasurement };

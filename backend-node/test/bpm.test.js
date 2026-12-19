@@ -59,8 +59,9 @@ test('estimateBpm returns null when there is no beat to measure', async () => {
 });
 
 test('refineLag keeps the whole-frame lag when the autocorrelation is flat around it', () => {
-  // 包絡が一定なら頂点の左右に傾きが無く、補正しない。
+  // 包絡が一定なら頂点の左右に傾きが無く、補正しない。長い列では4拍分、短い列では2拍分の周期で測る。
   assert.equal(refineLag(new Float32Array(2000).fill(1), 40), 40);
+  assert.equal(refineLag(new Float32Array(300).fill(1), 40), 40);
 });
 
 test('pcmFromBuffer reads little-endian floats and ignores a trailing partial sample', () => {

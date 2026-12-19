@@ -143,3 +143,62 @@ test('a BPM-only job is acknowledged as done when no BPM analyzer is configured'
   assert.deepEqual(await worker.processOne(), { status: 'bpm_failed' });
   assert.equal(redis.acknowledged.length, 1);
 });
+
+test('AudioWorker measures BPM even when the analysed-count notification throws', async () => {
+  const repository = soundRepository(sound);
+  const original = console.error;
+  const errors = [];
+  console.error = (...args) => errors.push(args);
+  try {
+    const worker = new AudioWorker({
+      redis: oneJobRedis(job),
+      repository,
+      analyzeLoudness: async () => ({ mean_volume: -9 }),
+      analyzeBpm: async () => ({ bpm: 120 }),
+      onDataChanged: () => { throw new Error('socket closed'); },
+    });
+    assert.deepEqual(await worker.processOne(), { status: 'updated', mean_volume: -9 });
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(repository.bpm, [['h', 120]]);
+  assert.equal(errors[0][0], 'Analysis count notification failed:');
+});
+
+test('AudioWorker leaves the claim for startup recovery when it can be neither saved nor requeued', async () => {
+  const redis = oneJobRedis(job);
+  redis.requeueAudioProcessing = async () => { throw new Error('redis down'); };
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const worker = new AudioWorker({
+      redis,
+      repository: soundRepository(sound),
+      analyzeLoudness: async () => ({ mean_volume: -9 }),
+      analyzeBpm: async () => assert.fail('BPM is measured only after loudness is saved'),
+      failureStore: { record: async () => { throw new Error('history unavailable'); }, resolve: async () => {} },
+    });
+    worker.repository.updateLoudness = async () => { throw new Error('db down'); };
+    await assert.rejects(worker.processOne(), /history unavailable/);
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(redis.acknowledged, []);
+});
+
+test('AudioWorker records a loudness failure and does not measure BPM for that job', async () => {
+  const redis = oneJobRedis(job);
+  const repository = soundRepository(sound);
+  const failures = [];
+  const worker = new AudioWorker({
+    redis,
+    repository,
+    analyzeLoudness: async () => { throw new Error('ffmpeg failed'); },
+    analyzeBpm: async () => assert.fail('BPM waits for the next registration'),
+    failureStore: { record: async (...args) => failures.push(args), resolve: async () => {} },
+  });
+  await assert.rejects(worker.processOne(), /ffmpeg failed/);
+  assert.deepEqual(failures, [[2, '/music/a.flac', 'Could not analyze or save audio loudness.']]);
+  assert.deepEqual(redis.acknowledged, [job]);
+  assert.deepEqual(repository.bpm, []);
+});

@@ -1,0 +1,78 @@
+{
+  "title": "曲の登録時にテンポ（BPM）を測って sound_link.bpm に保存する",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（DB に BPM の列を足し、登録時に測って入れる。テストコードを先に作り、結合で正しい値が DB に入ることを確かめ、単体は実装箇所の C0・C1 を 100% にする）をどう実装したかを残す。実行時には読み込まない。",
+  "baseline": "main / 28085b4",
+  "concern": "SoundOwl の曲にはテンポの情報が無く、テンポで曲を探したり並べたりする手掛かりが無い。利用者から、DB に BPM の列を足し、曲の登録時に測って保存するよう依頼があった。",
+  "existing": {
+    "behavior": "曲の登録は2段で、Step1（SoundRegistrar）がタグを読んで sound_link に保存し、Redis の解析キューへ積む。Step2（AudioWorker）が ffmpeg の volumedetect で平均音量を測り loudness_target に保存する。ディレクトリの全体登録は sound_link に無いファイルと、登録失敗の再試行対象だけを処理し、登録済みの曲は読み直さない。sound_link にテンポの列は無い。",
+    "reason_checked": "soundRegistrar.js、audioWorker.js、ffmpeg.js、soundRedis.js（キューと確認・戻し）、server.js（起動時の索引追加 ensureSoundLinkAlbumIndex）、schema SQL、契約テスト（backend_contract.test.js）、契約 CI（backend-contract.yml）、シード SQL を確認した。",
+    "intent": "音の解析（音量）は API の応答を待たせないよう Step2 の解析キューで1曲ずつ行う設計になっている。既存の DB への列・索引の追加は、データを消さないよう起動時に足りない時だけ ALTER する方式（#534 の album_hash 索引）が使われている。テンポ情報を持たない理由を示すコメントや履歴は無い。"
+  },
+  "keep_current": "現状のままなら、解析の CPU 時間と ffmpeg の実行が増えず、登録の Step2 は音量だけで終わる。テンポは分からないまま。",
+  "scenarios": {
+    "used": {
+      "current": "曲のテンポは保存されない。",
+      "proposed": "Step2 で音量を測った後に、同じ曲の先頭最大2分を ffmpeg で 11025 Hz モノラルに変換し、スペクトルの増加量の自己相関から BPM を推定して sound_link.bpm（decimal(5,1)）に保存する。拍の周期が見つからない曲（拍の無い曲・6秒未満の音源・無音）は 0 を保存し、NULL（未計測）と区別する。曲の API 応答に bpm が加わる。",
+      "tradeoff": "1曲ごとに ffmpeg の変換が1回増える。手元の CPU（Xeon 2.1 GHz）で、2分の曲の推定に約0.85秒、合成曲の WAV で ffmpeg 込み約0.4〜0.5秒かかり、メモリは1曲あたり約5MB 使う。推定は 120 BPM 付近を優先する重みで倍・半分を選ぶため、合成曲で 85〜150 BPM は正しく、それより遅い・速い曲は倍・半分（160 BPM 以上の半分の刻みでは 2/3）と読むことがある。"
+    },
+    "unused": {
+      "current": "BPM を使わない利用者にも影響は無い。",
+      "proposed": "BPM を画面で使わない利用者にも、登録時の計測は行われる（画面の変更はしない）。",
+      "tradeoff": "BPM を使わない場合も、登録のたびに上記の解析時間と CPU がかかる。解析は 256 フレームごとに処理を譲るため、計測中も HTTP・WebSocket の応答の待ちは最大約40ms（手元の計測）に抑えた。"
+    },
+    "first": {
+      "current": "列が無い。",
+      "proposed": "新しい DB は schema SQL で bpm 列を作る。既存の DB は起動時に bpm 列が無ければ ALTER で足し、既存の曲は NULL（未計測）で始まる。次の全体登録で、登録済みで bpm が NULL の曲に BPM だけを測るジョブ（bpm_only）を積み、音量は測り直さない。",
+      "tradeoff": "列の追加は既存の行を消さない。約1.2万曲の既存ライブラリでは、更新後の最初の全体登録で全曲の BPM 計測が背景で走り、手元の速度換算でおよそ2〜4時間 Step2 の解析中表示が続く。起動時に自動で始めず、利用者が登録を押した時に始まる。"
+    },
+    "reuse": {
+      "current": "再登録（個別の再読み込み）は音量を測り直す。",
+      "proposed": "個別の再登録は通常の解析ジョブを積むため、音量と同時に BPM も測り直す。全体登録では BPM が入っている曲（0 を含む）は測り直さない。",
+      "tradeoff": "BPM が保存済みの曲は全体登録で何も増えない。再登録の upsert は bpm 列を上書きしないため、解析が終わるまで前の値が残る。"
+    },
+    "failure": {
+      "current": "音量の解析に失敗すると Step2 の登録失敗として記録する。",
+      "proposed": "BPM の解析・保存の失敗はログに出すだけで、音量の結果・登録失敗の記録・ジョブの確認には影響させない。bpm は NULL のまま残り、次の全体登録で bpm_only のジョブを積み直す。起動時の列追加に失敗しても起動は止めず、その間は BPM の保存だけが失敗としてログに出る。",
+      "tradeoff": "ffmpeg が読めない曲は全体登録のたびに BPM 計測が積まれる（音量の解析も失敗している曲で、件数は登録失敗の一覧で分かる）。BPM の失敗は画面の登録失敗一覧には出ない。"
+    },
+    "concurrent": {
+      "current": "解析ワーカーは1つで、キューのジョブを1件ずつ処理する。",
+      "proposed": "変わらない。BPM はジョブの中で音量の後に続けて測る。新規登録の通常ジョブが残っているうちに全体登録をもう一度押すと、同じ曲に bpm_only のジョブが重なって積まれることがある。複数の backend が同時に起動した時の列追加は、重複エラー（1060）を成功として扱う。",
+      "tradeoff": "重なったジョブは同じ値を2回保存するだけで、結果は変わらない。重複を防ぐ仕組みは足さない（状態を増やす費用に見合わないため）。"
+    }
+  },
+  "costs": "bpm 列（schema SQL と起動時の ALTER）、BPM 推定（src/audio/bpm.js、外部ライブラリ無しの FFT と自己相関）、計測・キュー投入（src/services/bpmMeasurement.js）、解析ワーカーと全体登録への組み込み、OpenAPI と契約テストへの bpm の追加。テストは単体（推定・列追加・計測・ワーカー・登録・保存）、C0・C1 100% の確認（vitest.bpm-coverage.config.js）、実 MariaDB と backend コンテナでの結合試験（integration/bpm.test.mjs）、列が無い既存 DB の再現。すべて既存の Backend Contract CI で実行する。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者の依頼どおり列を足して登録時に測る。解析は既存の Step2（音量解析）と同じキューで行い、API の応答を待たせない。既存の曲はデータを消さずに列を足し、利用者が登録を押した時に BPM だけを測るので、起動時に重い処理を勝手に始めない。テンポ解析のライブラリは足さず、保守する依存を増やさない。",
+  "comparison_result": "現状（BPM 無し）と比べ、合成曲で 85〜150 BPM を ±0.5 BPM 以内（128・92・120・100・150・123.4 を確認）で推定し、ffmpeg 経由の WAV・MP3 でも 128・92 を返した。拍の無い音（無音・直流・白色雑音・短い音源）は null（保存は 0）になる。登録・音量解析は BPM の失敗で結果が変わらないことを単体テストで確認した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/services/audioWorker.js, backend-node/src/services/soundRegistrar.js",
+      "finding": "Step2 のジョブで ffmpeg を使って音を解析しており、BPM の計測を同じジョブに足せる。全体登録は登録済みの曲を読み直さないため、既存の曲には BPM だけのジョブが要る。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/soundLinkIndexes.js, backend-node/src/server.js",
+      "finding": "既存 DB に足りない索引を起動時に足す方式があり、列の追加も同じ方式で既存データを消さずに行える。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "手元の Xeon 2.1 GHz、Node 22、合成曲（test_scripts/fixtures/bpm_fixture_audio.mjs）",
+      "finding": "2分の曲の推定に約0.85秒、イベントループの最大の待ちは約42ms。ffmpeg 込みで 40 秒の WAV が約0.4〜0.5秒。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/bpm.test.js, sound-link-columns.test.js, bpm-measurement.test.js, worker-bpm.test.js, sound-bpm-repository.test.js, registrar.test.js",
+      "finding": "推定・列追加・計測・ワーカー・全体登録の追加分の単体テストが成功し、node の網羅計測で bpm.js・soundLinkColumns.js・bpmMeasurement.js は命令・分岐とも 100%。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/integration/bpm.test.mjs, .github/workflows/backend-contract.yml",
+      "finding": "実際の backend コンテナ（ffmpeg）・Redis・MariaDB で、テンポの分かっている曲を登録し、正しい BPM が DB に入ることを CI で確かめる。列の無い既存 DB に起動時に列が足されることも CI で確かめる。"
+    }
+  ]
+}

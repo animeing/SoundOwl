@@ -1,16 +1,22 @@
+import { measureBpm } from './bpmMeasurement.js';
+
 /** Process claimed audio jobs and keep unfinished work recoverable. */
 class AudioWorker {
   /**
    * @param {{redis:{popAudioProcessing:Function,acknowledgeAudioProcessing:Function,requeueAudioProcessing:Function},
-   * repository:{findSoundByHash:Function,updateLoudness:Function},
-   * analyzeLoudness:Function,failureStore?:{record:Function,resolve:Function}|null,
+   * repository:{findSoundByHash:Function,updateLoudness:Function,updateBpm?:Function},
+   * analyzeLoudness:Function,analyzeBpm?:((filePath:string)=>Promise<{bpm:number|null}>)|null,
+   * failureStore?:{record:Function,resolve:Function}|null,
    * lockService?:{beginStep2:()=>()=>void}|null,onDataChanged?:(()=>void)|null}} dependencies
    * onDataChanged は解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使います。
+   * analyzeBpm を渡すと、音量の解析に続けて曲のテンポ（BPM）も測って保存します。
+   * bpm_only の付いたジョブ（登録済みで BPM が未計測の曲）では、音量は測り直さず BPM だけを測ります。
    */
-  constructor({ redis, repository, analyzeLoudness, failureStore = null, lockService = null, onDataChanged = null }) {
+  constructor({ redis, repository, analyzeLoudness, analyzeBpm = null, failureStore = null, lockService = null, onDataChanged = null }) {
     this.redis = redis;
     this.repository = repository;
     this.analyzeLoudness = analyzeLoudness;
+    this.analyzeBpm = analyzeBpm;
     this.failureStore = failureStore;
     this.lockService = lockService;
     this.onDataChanged = onDataChanged;
@@ -39,6 +45,13 @@ class AudioWorker {
         return { status: 'not_found' };
       }
 
+      if (job.bpm_only) {
+        // 音量は登録時に測り終えているため、BPM だけを測る。測れなくても列は NULL のまま残り、次の登録で積み直す。
+        const result = await this.measureBpm(job);
+        await acknowledge();
+        return result.status === 'saved' ? { status: 'bpm_updated', bpm: result.bpm } : { status: 'bpm_failed' };
+      }
+
       let loudness;
       try {
         loudness = await this.analyzeLoudness(job.file_path);
@@ -55,6 +68,8 @@ class AudioWorker {
         await acknowledge();
         throw error;
       }
+      // BPM は付加情報のため、測れなくても音量の結果や登録失敗の記録には影響させない。
+      await this.measureBpm(job);
       if (loudness.mean_volume === null) {
         await this.failureStore?.record(2, job.file_path, 'Could not analyze audio loudness.');
         await acknowledge();
@@ -76,6 +91,18 @@ class AudioWorker {
     } finally {
       release();
     }
+  }
+
+  /**
+   * ジョブの曲の BPM を測って保存します。例外は投げません。
+   * @param {{hash:string,file_path:string}} job 解析ジョブ。
+   * @returns {Promise<{status:'saved',bpm:number}|{status:'failed'}>} 保存した値、または失敗（解析関数が無い場合も失敗）。
+   */
+  async measureBpm(job) {
+    if (!this.analyzeBpm) {
+      return { status: 'failed' };
+    }
+    return measureBpm({ analyzeBpm: this.analyzeBpm, repository: this.repository, filePath: job.file_path, soundHash: job.hash });
   }
 }
 
