@@ -12,7 +12,7 @@
   "scenarios": {
     "used": {
       "current": "許可元を変えるには docker-compose.yml を書き換えて再起動する。",
-      "proposed": ".env の CORS_ALLOW_ORIGINS で変えられ、再起動なしで足すには update_allowed_origins.php に一覧を POST する。追加分は allowed-origins.json に保存し、環境変数の一覧に足して使う。",
+      "proposed": ".env の CORS_ALLOW_ORIGINS で変えられ、再起動なしで足すには update_allowed_origins に一覧を POST する。追加分は allowed-origins.json に保存し、環境変数の一覧に足して使う。",
       "tradeoff": "運用で許可元を足せる。API 自体も送信元確認の対象なので、別サイトのページからは足せない。"
     },
     "unused": {
@@ -92,9 +92,9 @@
       }
     ],
     "review": {
-      "challenge": "許可を足す API 自体が外部サイトから呼べて対策を外せないか、設定画面の保存で一覧が消えないか、make.sh の再実行で .env の設定が消えないか、壊れた保存ファイルで起動できなくならないか、を反証した。 Codex のレビューで、同時の保存でファイルが壊れうる点の指摘を受けた。",
+      "challenge": "許可を足す API 自体が外部サイトから呼べて対策を外せないか、設定画面の保存で一覧が消えないか、make.sh の再実行で .env の設定が消えないか、壊れた保存ファイルで起動できなくならないか、を反証した。 Codex のレビューで、同時の保存でファイルが壊れうる点の指摘を受けた。 利用者のレビューで、変数名・引数名・型の書き方・コメントの不足と、新しいAPIに .php を付けない点の指摘を受けた。",
       "finding": "API は httpServer の送信元確認を通った要求だけに届く。一覧は settings.json と別のファイルに保存する。make.sh は既存行を残す。壊れたファイルはログに出して追加なしで起動する。",
-      "response": "別サイトのページからの変更が 403 になることを単体テストと E2E の両方で確認する。 同時の保存は順に一時ファイル経由で書くよう直し、同時保存と保存失敗後の回復を単体テストで確認する。",
+      "response": "別サイトのページからの変更が 403 になることを単体テストと E2E の両方で確認する。 同時の保存は順に一時ファイル経由で書くよう直し、同時保存と保存失敗後の回復を単体テストで確認する。 名前を中身が分かるものに改め、JSDoc の型を具体的にし、一時ファイルの生存期間と送信元の判定のコメントを足し、新しいAPIのパスから .php を外した。",
       "verified_against_source": "allowedOrigins.js、httpServer.js、server.js、make.sh、テストを照合した。"
     },
     "remaining": [],

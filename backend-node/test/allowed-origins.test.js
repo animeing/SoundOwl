@@ -114,17 +114,19 @@ test('a failed save is reported, keeps the previous list, and later saves still 
   await assert.rejects(failing.save(['http://a.lan']));
   assert.deepEqual(failing.describe().saved, []);
 
+  // 保存先と同じ名前のディレクトリがあると、一時ファイルを書いた後の置き換えが失敗する。
+  const directoryAtSavePath = path.join(path.dirname(filePath), 'occupied.json');
+  await fs.mkdir(directoryAtSavePath);
+  await fs.writeFile(path.join(directoryAtSavePath, 'keep'), 'x');
+  const replaceFailing = createAllowedOrigins({ envOrigins: ['*'], filePath: directoryAtSavePath });
+  await assert.rejects(replaceFailing.save(['http://lost.lan']));
+  assert.deepEqual(replaceFailing.describe().saved, []);
+  assert.deepEqual((await fs.readdir(path.dirname(filePath))).filter((name) => name.endsWith('.tmp')), []);
+  await fs.rm(directoryAtSavePath, { recursive: true });
+  assert.deepEqual(await replaceFailing.save(['http://after-failure.lan']), { ok: true, invalid: [] });
+  assert.deepEqual(replaceFailing.describe().saved, ['http://after-failure.lan']);
+
   const allowedOrigins = createAllowedOrigins({ envOrigins: ['*'], filePath });
-  await allowedOrigins.save(['http://kept.lan']);
-  await fs.chmod(path.dirname(filePath), 0o500);
-  try {
-    if (process.getuid?.() !== 0) {
-      await assert.rejects(allowedOrigins.save(['http://lost.lan']));
-      assert.deepEqual(allowedOrigins.describe().saved, ['http://kept.lan']);
-    }
-  } finally {
-    await fs.chmod(path.dirname(filePath), 0o700);
-  }
   assert.deepEqual(await allowedOrigins.save(['http://next.lan']), { ok: true, invalid: [] });
   assert.deepEqual(allowedOrigins.describe().saved, ['http://next.lan']);
 });
@@ -168,10 +170,10 @@ test('an origin saved through the API is accepted at once, and other sites canno
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const otherSite = 'http://soundowl.lan';
   try {
-    const before = await fetch(`${baseUrl}/api/allowed_origins.php`, { headers: { origin: otherSite } });
+    const before = await fetch(`${baseUrl}/api/allowed_origins`, { headers: { origin: otherSite } });
     assert.equal(before.status, 403);
 
-    const fromOtherSite = await fetch(`${baseUrl}/api/update_allowed_origins.php`, {
+    const fromOtherSite = await fetch(`${baseUrl}/api/update_allowed_origins`, {
       method: 'POST',
       headers: { origin: otherSite, 'content-type': 'application/x-www-form-urlencoded' },
       body: `origins%5B%5D=${encodeURIComponent(otherSite)}`,
@@ -179,7 +181,7 @@ test('an origin saved through the API is accepted at once, and other sites canno
     assert.equal(fromOtherSite.status, 403);
     assert.deepEqual(allowedOrigins.describe().saved, []);
 
-    const fromSameHost = await fetch(`${baseUrl}/api/update_allowed_origins.php`, {
+    const fromSameHost = await fetch(`${baseUrl}/api/update_allowed_origins`, {
       method: 'POST',
       headers: { origin: 'http://127.0.0.1:8081', 'content-type': 'application/x-www-form-urlencoded' },
       body: `origins%5B%5D=${encodeURIComponent(otherSite)}`,
@@ -187,7 +189,7 @@ test('an origin saved through the API is accepted at once, and other sites canno
     assert.equal(fromSameHost.status, 200);
     assert.deepEqual((await fromSameHost.json()).saved, [otherSite]);
 
-    const after = await fetch(`${baseUrl}/api/allowed_origins.php`, { headers: { origin: otherSite } });
+    const after = await fetch(`${baseUrl}/api/allowed_origins`, { headers: { origin: otherSite } });
     assert.equal(after.status, 200);
     assert.equal(after.headers.get('access-control-allow-origin'), otherSite);
   } finally {

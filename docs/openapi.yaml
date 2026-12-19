@@ -94,13 +94,13 @@ paths:
       responses:
         "200":
           description: The compatibility endpoint emits no JSON body.
-  /api/allowed_origins.php:
+  /api/allowed_origins:
     get:
       tags: [Settings]
       summary: Return the origins that browser pages may send API requests from.
       description: >-
         `environment` is CORS_ALLOW_ORIGINS (`*` allows pages on the same host name as the API).
-        `saved` is the list added through update_allowed_origins.php.
+        `saved` is the list added through update_allowed_origins.
       responses:
         "200":
           description: Allowed origins.
@@ -117,7 +117,7 @@ paths:
                     type: array
                     items:
                       type: string
-  /api/update_allowed_origins.php:
+  /api/update_allowed_origins:
     post:
       tags: [Settings]
       summary: Replace the saved list of extra allowed origins.

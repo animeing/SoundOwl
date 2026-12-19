@@ -129,12 +129,12 @@ function updateAllowedOriginsFromPage(page, origins, mode) {
     } catch (error) {
       return { error: String(error) };
     }
-  }, { url: `${backendUrl}/api/update_allowed_origins.php`, values: origins, fetchMode: mode });
+  }, { url: `${backendUrl}/api/update_allowed_origins`, values: origins, fetchMode: mode });
 }
 
 /** Read the saved allowed origins from the backend without an Origin header. */
 async function savedAllowedOrigins(request) {
-  const response = await request.get(`${backendUrl}/api/allowed_origins.php`);
+  const response = await request.get(`${backendUrl}/api/allowed_origins`);
   expect(response.status()).toBe(200);
   return (await response.json()).saved;
 }
@@ -142,7 +142,7 @@ async function savedAllowedOrigins(request) {
 test('a page on another host name cannot add itself to the allowed origins', async ({ page, request }) => {
   await page.goto(otherHostPage);
   const refusedUpdate = page.waitForResponse((response) =>
-    response.url() === `${backendUrl}/api/update_allowed_origins.php` && response.request().method() === 'POST');
+    response.url() === `${backendUrl}/api/update_allowed_origins` && response.request().method() === 'POST');
   const result = await updateAllowedOriginsFromPage(page, [`http://${otherHostName}:18080`], 'no-cors');
   expect(result).toEqual({ type: 'opaque', status: 0 });
   expect((await refusedUpdate).status()).toBe(403);
@@ -164,7 +164,7 @@ test('an origin added from the same host is accepted at once without restarting 
     expect(await createPlaylistFromPage(page, playlistName, soundHash, 'cors')).toEqual({ type: 'cors', status: 200 });
     expect(await playlistExists(request, playlistName)).toBe(true);
   } finally {
-    const cleared = await request.post(`${backendUrl}/api/update_allowed_origins.php`, { form: {} });
+    const cleared = await request.post(`${backendUrl}/api/update_allowed_origins`, { form: {} });
     expect(cleared.status()).toBe(200);
   }
   expect(await savedAllowedOrigins(request)).toEqual([]);
