@@ -126,7 +126,7 @@
       {
         "requested": "#551 の結合テストをやり直し、修正を PR にする（取り消しの PR は作らない）",
         "delivered": "結合試験を全18パターン（DB 2種 × 曲の状態3 × 音源3）に広げて CI で実行する形にし、見つかった持続音の偽 BPM を直した。履歴 API の説明から、実際には返らない bpm を外した。",
-        "evidence": "CI の Backend Contract で『Verify BPM registration on a newly created database』と『Verify BPM registration on the migrated database』の結果を確認する。手元では、合成した持続音3種が null、拍のある曲（-40 dB、強く潰した曲、大きな持続音に重ねたドラムを含む）が正解の ±0.5 以内、結合用の9音源を ffmpeg 経由で解析して拍あり 128・92・120、持続音 null、読めない音源は reject になることを確認した。",
+        "evidence": "CI の Backend Contract（8c3bff4、run 50515766676）で『Verify BPM registration on a newly created database』と『Verify BPM registration on the migrated database』がともに成功し、9音源すべてが期待どおりの値になった。同じ実行で bpm.js を含む4ファイルの C0・C1 が 100%。手元では、合成した持続音3種が null、拍のある曲（-40 dB、強く潰した曲、大きな持続音に重ねたドラムを含む）が正解の ±0.5 以内、結合用の9音源を ffmpeg 経由で解析して拍あり 128・92・120、持続音 null、読めない音源は reject になることを確認した。",
         "status": "met"
       }
     ],
