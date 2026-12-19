@@ -95,6 +95,14 @@ test('estimateBpm still finds the tempo of a quiet song and a heavily limited so
   assert.ok(Math.abs((await estimateBpm(limited, RATE)) - 120) <= 0.5);
 });
 
+test('estimateBpm still finds the tempo of drums under a louder sustained tone', SLOW, async () => {
+  // 全体の音量は持続音がほとんどを占めてほぼ揺れないが、キックやハイハットの帯域は揺れる。
+  const drone = synthesizeDrone({ sampleRate: RATE, seconds: 30, frequencies: [220] });
+  const song = synthesizeSong(128, { sampleRate: RATE, seconds: 30, pattern: 'four' });
+  const mixed = song.map((sample, index) => sample * 0.5 + drone[index]);
+  assert.ok(Math.abs((await estimateBpm(mixed, RATE)) - 128) <= 0.5);
+});
+
 test('refineLag keeps the whole-frame lag when the autocorrelation is flat around it', () => {
   // 包絡が一定なら頂点の左右に傾きが無く、補正しない。長い列では4拍分、短い列では2拍分の周期で測る。
   assert.equal(refineLag(new Float32Array(2000).fill(1), 40), 40);

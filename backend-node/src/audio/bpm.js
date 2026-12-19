@@ -20,11 +20,18 @@ const PRIOR_OCTAVE_WIDTH = 0.6;
 const MIN_PERIODICITY = 0.1;
 // ほぼ無音の音源はテンポ無しとする（-60 dBFS 相当）。
 const MIN_RMS = 0.001;
-// 約1秒より短い間の音量の揺れ（dB の二乗平均平方根）がこれより小さい音源は、拍の無い持続音としてテンポ無しとする。
+// 拍の無い持続音を見分けるための帯域（FFT のビン番号の境目）。約 21 Hz〜5.5 kHz を1オクターブずつ7つに分ける。
 // 鳴り続ける和音や単音でも、解析の窓と音の周期のずれでスペクトルにごく小さな揺れが規則正しく生じ、
-// 自己相関は揺れの大きさで割るため、その揺れを拍と取り違える。持続音の揺れは 0.4 dB 未満（合成した和音・正弦波・
-// のこぎり波・ビブラート）、拍のある曲はキックやスネアで数 dB 揺れ、強く潰した曲（tanh で 16 倍）でも約 1.8 dB ある。
-const MIN_LOUDNESS_FLUCTUATION_DB = 0.5;
+// 自己相関は揺れの大きさで割るため、その揺れを拍と取り違える。そこで帯域ごとに約1秒より短い間の音量の揺れを測り、
+// どの帯域も揺れていない音源は拍が無いとする。全体の音量ではなく帯域ごとに見るのは、大きな持続音（パッドなど）に
+// 小さなドラムが重なった曲でも、キックやハイハットの帯域は大きく揺れるため。
+const FLUCTUATION_BAND_EDGES = [2, 8, 16, 32, 64, 128, 256, 512];
+// 最も大きい帯域よりこれ以上小さい帯域は、窓の漏れだけでできた揺れやすい値のため数えない。
+const FLUCTUATION_BAND_RANGE_DB = 40;
+// 帯域ごとの音量の揺れ（dB の二乗平均平方根）の最大がこれより小さい音源は、拍の無い持続音としてテンポ無しとする。
+// 合成した和音・正弦波・のこぎり波は最大 0.9 dB 未満、拍のある曲はどれかの帯域が 4 dB 以上揺れる
+// （-40 dB に下げた曲、tanh で 16 倍に潰した曲、大きな持続音に半分の音量のドラムを重ねた曲を含む）。
+const MIN_BAND_FLUCTUATION_DB = 2;
 // 解析は同じプロセスで API と並んで動くため、この数のフレームごとに処理を譲り、
 // 1曲の解析で HTTP や WebSocket の応答を止めない。
 const FRAMES_PER_SLICE = 256;
@@ -83,16 +90,16 @@ function pcmFromBuffer(buffer) {
  * 最後に4拍分（短い音源では2拍分）の周期で精度を上げます。
  * @param {Float32Array|number[]} samples -1〜1 のモノラルサンプル列。
  * @param {number} sampleRate サンプリング周波数。
- * @returns {Promise<number|null>} 推定した BPM（小数第1位まで）。短すぎる・無音・音量が揺れない持続音・拍の周期が弱い音源は null。
+ * @returns {Promise<number|null>} 推定した BPM（小数第1位まで）。短すぎる・無音・どの帯域も音量が揺れない持続音・拍の周期が弱い音源は null。
  */
 async function estimateBpm(samples, sampleRate) {
   if (samples.length < sampleRate * MIN_ANALYSIS_SECONDS || rms(samples) < MIN_RMS) {
     return null;
   }
   const framesPerSecond = sampleRate / HOP_SIZE;
-  const envelope = await onsetEnvelope(samples, sampleRate);
+  const { envelope, bandFluctuation } = await onsetEnvelope(samples, sampleRate);
   const zeroLag = autocorrelation(envelope, 0);
-  if (zeroLag === 0 || loudnessFluctuation(samples, sampleRate) < MIN_LOUDNESS_FLUCTUATION_DB) {
+  if (zeroLag === 0 || bandFluctuation < MIN_BAND_FLUCTUATION_DB) {
     return null;
   }
 
@@ -146,12 +153,13 @@ function refineLag(envelope, lag) {
 }
 
 /**
- * 打撃音の強さの列（オンセット包絡）を求めます。
+ * 打撃音の強さの列（オンセット包絡）と、帯域ごとの音量の揺れを求めます。
  * 各フレームの対数振幅スペクトルが前のフレームより増えた分を周波数の重みを付けて合計し、
  * 約1秒の移動平均を引いて負の値を0にし、最後に全体の平均を引きます。
+ * 同じ FFT から FLUCTUATION_BAND_EDGES の帯域ごとの音量（dB）も求め、約1秒より短い間の揺れの最大を返します。
  * @param {Float32Array|number[]} samples モノラルのサンプル列。
  * @param {number} sampleRate サンプリング周波数。
- * @returns {Promise<Float32Array>} HOP_SIZE ごとの打撃音の強さ。
+ * @returns {Promise<{envelope:Float32Array,bandFluctuation:number}>} HOP_SIZE ごとの打撃音の強さと、帯域ごとの音量の揺れの最大（dB）。
  */
 async function onsetEnvelope(samples, sampleRate) {
   const frameCount = Math.floor((samples.length - FRAME_SIZE) / HOP_SIZE) + 1;
@@ -172,6 +180,13 @@ async function onsetEnvelope(samples, sampleRate) {
   let previous = new Float64Array(bins);
   let current = new Float64Array(bins);
   const flux = new Float32Array(frameCount);
+  const bandCount = FLUCTUATION_BAND_EDGES.length - 1;
+  const bandOfBin = new Int8Array(bins).fill(-1);
+  for (let band = 0; band < bandCount; band += 1) {
+    bandOfBin.fill(band, FLUCTUATION_BAND_EDGES[band], FLUCTUATION_BAND_EDGES[band + 1]);
+  }
+  const bandEnergy = new Float64Array(bandCount);
+  const bandLevels = Array.from({ length: bandCount }, () => new Float32Array(frameCount));
 
   for (let frame = 0; frame < frameCount; frame += 1) {
     if (frame % FRAMES_PER_SLICE === FRAMES_PER_SLICE - 1) {
@@ -184,17 +199,34 @@ async function onsetEnvelope(samples, sampleRate) {
     }
     fft(real, imaginary);
     let sum = 0;
+    bandEnergy.fill(0);
     for (let bin = 1; bin < bins; bin += 1) {
-      current[bin] = Math.log1p(100 * Math.hypot(real[bin], imaginary[bin]));
+      const magnitude = Math.hypot(real[bin], imaginary[bin]);
+      current[bin] = Math.log1p(100 * magnitude);
       if (frame > 0 && current[bin] > previous[bin]) {
         sum += (current[bin] - previous[bin]) * binWeights[bin];
       }
+      if (bandOfBin[bin] >= 0) {
+        bandEnergy[bandOfBin[bin]] += magnitude * magnitude;
+      }
     }
     flux[frame] = sum;
+    for (let band = 0; band < bandCount; band += 1) {
+      // 音の無い帯域でも対数が有限になるよう、ごく小さな値を足す。
+      bandLevels[band][frame] = 10 * Math.log10(bandEnergy[band] + 1e-12);
+    }
     [previous, current] = [current, previous];
   }
 
   const radius = Math.round(sampleRate / HOP_SIZE / 2);
+  const bandMeans = bandLevels.map((levels) => levels.reduce((total, level) => total + level, 0) / frameCount);
+  const loudestBand = Math.max(...bandMeans);
+  let bandFluctuation = 0;
+  for (let band = 0; band < bandCount; band += 1) {
+    if (bandMeans[band] >= loudestBand - FLUCTUATION_BAND_RANGE_DB) {
+      bandFluctuation = Math.max(bandFluctuation, shortTermFluctuation(bandLevels[band], radius));
+    }
+  }
   const envelope = new Float32Array(frameCount);
   let windowSum = 0;
   let windowStart = 0;
@@ -219,56 +251,33 @@ async function onsetEnvelope(samples, sampleRate) {
   for (let frame = 0; frame < frameCount; frame += 1) {
     envelope[frame] -= mean;
   }
-  return envelope;
+  return { envelope, bandFluctuation };
 }
 
 /**
- * 約1秒より短い間の音量の揺れの大きさを求めます。
- * 解析と同じ窓（FRAME_SIZE）・間隔（HOP_SIZE）でフレームの音量を dB で求め、前後約0.5秒の平均との差の二乗平均平方根を返します。
- * 曲の盛り上がりのようなゆっくりした変化は平均に含まれるため、拍のような短い揺れだけが残ります。
- * @param {Float32Array|number[]} samples モノラルのサンプル列（FRAME_SIZE 以上）。
- * @param {number} sampleRate サンプリング周波数。
- * @returns {number} 音量の揺れ（dB）。
+ * 列の、前後 radius フレームの平均との差の二乗平均平方根を求めます。ゆっくりした変化は平均に含まれ、短い揺れだけが残ります。
+ * @param {Float32Array} values 対象の列（音量の dB など）。
+ * @param {number} radius 平均を取る前後のフレーム数。
+ * @returns {number} 短い揺れの大きさ。
  */
-function loudnessFluctuation(samples, sampleRate) {
-  const frameCount = Math.floor((samples.length - FRAME_SIZE) / HOP_SIZE) + 1;
-  const levels = new Float64Array(frameCount);
-  // 窓の二乗和を、前のフレームから出る分を引き、入る分を足して求める。
-  let energy = 0;
-  for (let index = 0; index < FRAME_SIZE; index += 1) {
-    energy += samples[index] * samples[index];
-  }
-  for (let frame = 0; frame < frameCount; frame += 1) {
-    if (frame > 0) {
-      const start = frame * HOP_SIZE;
-      for (let index = 0; index < HOP_SIZE; index += 1) {
-        const leaving = samples[start - HOP_SIZE + index];
-        const entering = samples[start + FRAME_SIZE - HOP_SIZE + index];
-        energy += entering * entering - leaving * leaving;
-      }
-    }
-    // 無音のフレームでも対数が有限になるよう、-120 dB 相当を下限にする。
-    levels[frame] = 10 * Math.log10(Math.max(energy, 0) / FRAME_SIZE + 1e-12);
-  }
-
-  const radius = Math.round(sampleRate / HOP_SIZE / 2);
+function shortTermFluctuation(values, radius) {
   let windowSum = 0;
   let windowStart = 0;
   let windowEnd = 0;
   let squareSum = 0;
-  for (let frame = 0; frame < frameCount; frame += 1) {
-    while (windowEnd < frameCount && windowEnd <= frame + radius) {
-      windowSum += levels[windowEnd];
+  for (let index = 0; index < values.length; index += 1) {
+    while (windowEnd < values.length && windowEnd <= index + radius) {
+      windowSum += values[windowEnd];
       windowEnd += 1;
     }
-    while (windowStart < frame - radius) {
-      windowSum -= levels[windowStart];
+    while (windowStart < index - radius) {
+      windowSum -= values[windowStart];
       windowStart += 1;
     }
-    const difference = levels[frame] - windowSum / (windowEnd - windowStart);
+    const difference = values[index] - windowSum / (windowEnd - windowStart);
     squareSum += difference * difference;
   }
-  return Math.sqrt(squareSum / frameCount);
+  return Math.sqrt(squareSum / values.length);
 }
 
 /**
