@@ -93,6 +93,8 @@ function normalizeOrigins(requestedOrigins) {
   const origins = [];
   const invalid = [];
   for (const originCandidate of originCandidates) {
+    // 設定画面の入力欄や .env からコピーした値には前後の空白・改行が付きやすい。
+    // 空白だけの行を空として読み飛ばし、不正な値を返すときも空白を除いた形で示すために前後を除く。
     const trimmedCandidate = String(originCandidate ?? '').trim();
     if (!trimmedCandidate) {
       continue;
