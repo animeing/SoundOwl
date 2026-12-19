@@ -189,7 +189,7 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      - name: Run playlist browser-to-database tests
+      - name: Run browser-to-database tests (playlist, origin check)
         working-directory: frontend
         run: npx playwright test --config playwright.real-db.config.mjs
 

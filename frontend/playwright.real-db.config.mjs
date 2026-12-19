@@ -8,7 +8,7 @@ const backendUrl = 'http://127.0.0.1:3000/';
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: '**/playlist-real-db.e2e.mjs',
+  testMatch: ['**/playlist-real-db.e2e.mjs', '**/origin-check-real-db.e2e.mjs'],
   outputDir: './test-results/playlist-real-db',
   timeout: 60000,
   workers: 1,
