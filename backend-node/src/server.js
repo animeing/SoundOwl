@@ -130,6 +130,8 @@ async function buildRuntime(env = process.env) {
     defaultSoundDirectory: config.defaultSoundDirectory,
     database,
     onDatabaseChanged: async () => {
+      // 登録失敗履歴の表は DB ごとに用意するため、切替先で作り直せるようにする。
+      failureStore.reset();
       await maintainDatabase();
       databaseReady = true;
     },

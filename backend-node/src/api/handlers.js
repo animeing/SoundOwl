@@ -83,7 +83,8 @@ function createApiHandlers(deps) {
       const requested = databaseConfigFromForm(form, database.config);
       if (!requested || sameDatabaseTarget(requested, database.config)) {
         if (current.db_source === SETTINGS_SOURCE) {
-          values.db_source = SETTINGS_SOURCE;
+          // 再起動後も同じ接続先を使うよう、一部の項目だけ送られた場合も接続中の DB 欄をすべて残す。
+          Object.assign(values, databaseFields(database.config), { db_source: SETTINGS_SOURCE });
         }
         await settingsStore.write(values);
         return text('');
@@ -92,32 +93,38 @@ function createApiHandlers(deps) {
       if (invalid) {
         return json({ status: 'error', detail: invalid }, 400);
       }
-      const lock = deps.lockService ? await deps.lockService.status() : null;
-      if (lock?.regist_status) {
-        return json({ status: 'error', detail: 'Sound registration is running. Change the DB settings after it finishes.' }, 409);
+      const lockService = deps.lockService;
+      // 切替中は新しい登録・解析を始めさせない。確認の後に始まった処理が2つの DB にまたがらないよう、先に切替を宣言する。
+      const endSwitch = lockService?.beginDatabaseSwitch ? lockService.beginDatabaseSwitch() : () => {};
+      if (!endSwitch) {
+        return json({ status: 'error', detail: 'The DB settings are already being changed. Try again in a moment.' }, 409);
       }
       try {
-        await database.verify(requested);
-      } catch (error) {
-        return json({
-          status: 'error',
-          detail: `Could not connect to the DB with the new settings, so nothing was saved. (${error?.code || error?.message || 'unknown error'})`,
-        }, 400);
+        const lock = lockService ? await lockService.status() : null;
+        if (lock?.regist_status) {
+          return json({ status: 'error', detail: 'Sound registration is running. Change the DB settings after it finishes.' }, 409);
+        }
+        if (lockService?.waitForDatabaseWork && !(await lockService.waitForDatabaseWork())) {
+          return json({ status: 'error', detail: 'Sound registration or analysis is still using the DB. Try again in a moment.' }, 409);
+        }
+        try {
+          await database.verify(requested);
+        } catch (error) {
+          return json({
+            status: 'error',
+            detail: `Could not connect to the DB with the new settings, so nothing was saved. (${error?.code || error?.message || 'unknown error'})`,
+          }, 400);
+        }
+        await settingsStore.write({ ...values, ...databaseFields(requested), db_source: SETTINGS_SOURCE });
+        database.switchTo(requested, SETTINGS_SOURCE);
+        if (onDatabaseChanged) {
+          // 切替後の保守（履歴パーティションなど）の失敗では、保存と切替を取り消さない。
+          await Promise.resolve().then(onDatabaseChanged).catch((error) => console.error('DB maintenance after the DB change failed:', error));
+        }
+        return text('');
+      } finally {
+        endSwitch();
       }
-      await settingsStore.write({
-        ...values,
-        db_ip_address: requested.host,
-        db_name: requested.database,
-        db_user: requested.user,
-        db_pass: requested.password,
-        db_source: SETTINGS_SOURCE,
-      });
-      database.switchTo(requested, SETTINGS_SOURCE);
-      if (onDatabaseChanged) {
-        // 切替後の保守（履歴パーティションなど）の失敗では、保存と切替を取り消さない。
-        await Promise.resolve().then(onDatabaseChanged).catch((error) => console.error('DB maintenance after the DB change failed:', error));
-      }
-      return text('');
     },
 
     /**
@@ -233,6 +240,10 @@ function createApiHandlers(deps) {
      * @returns {Promise<ApiResponse>} 登録数、または走査先不正時の400応答。
      */
     async soundRegist({ query }) {
+      const leaveDatabase = deps.lockService?.enterDatabaseWork ? deps.lockService.enterDatabaseWork() : () => {};
+      if (!leaveDatabase) {
+        return json({ status: 'error', detail: 'The DB settings are being changed. Try again in a moment.' }, 409);
+      }
       const release = deps.lockService?.beginStep1 ? deps.lockService.beginStep1() : () => {};
       try {
         if (query.soundhash) {
@@ -262,6 +273,7 @@ function createApiHandlers(deps) {
         return json(await registrar.registerDirectory(resolvedSoundDirectory.path, exclusions));
       } finally {
         release();
+        leaveDatabase();
       }
     },
 
@@ -535,6 +547,20 @@ function normalizeExclusionPaths(value) {
  * @param {number} [status=200] HTTP status。
  * @returns {ApiResponse} response DTO。
  */
+/**
+ * 接続設定を settings.json の DB 欄の形にします。
+ * @param {{host:string,database:string,user:string,password:string}} config 接続設定。
+ * @returns {{db_ip_address:string,db_name:string,db_user:string,db_pass:string}} DB 欄の値。
+ */
+function databaseFields(config) {
+  return {
+    db_ip_address: String(config.host ?? ''),
+    db_name: String(config.database ?? ''),
+    db_user: String(config.user ?? ''),
+    db_pass: String(config.password ?? ''),
+  };
+}
+
 function json(body, status = 200) {
   return { status, headers: { 'content-type': 'application/json' }, body };
 }

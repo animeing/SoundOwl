@@ -7,6 +7,9 @@ import {
   sameDatabaseTarget,
 } from '../src/db/databaseConnection.js';
 import { createApiHandlers } from '../src/api/handlers.js';
+import { LockService } from '../src/api/lockService.js';
+import { AudioWorker } from '../src/services/audioWorker.js';
+import { RegistrationFailureStore } from '../src/db/registrationFailureStore.js';
 
 const ENVIRONMENT = Object.freeze({
   host: 'soundowl-db',
@@ -83,13 +86,13 @@ function memorySettingsStore(initial = {}) {
   };
 }
 
-function handlersFor({ database, settingsStore, running = false, onDatabaseChanged }) {
+function handlersFor({ database, settingsStore, running = false, onDatabaseChanged, lockService = null }) {
   return createApiHandlers({
     repository: {},
     settingsStore,
     database,
     onDatabaseChanged,
-    lockService: { status: async () => ({ regist_status: running }) },
+    lockService: lockService || { status: async () => ({ regist_status: running }) },
     soundDirectoryOverride: null,
     defaultSoundDirectory: null,
   });
@@ -247,4 +250,116 @@ test('close ends the current pool and pools waiting to be closed', async () => {
   database.switchTo({ ...ENVIRONMENT, host: 'db.lan' }, 'settings');
   await database.close();
   assert.deepEqual(driver.pools.map((pool) => pool.ended), [true, true]);
+});
+
+test('saving one unrelated field keeps all saved DB fields for the next restart', async () => {
+  const database = new DatabaseConnection({
+    config: { ...ENVIRONMENT, host: 'db.lan', database: 'music', user: 'sound', password: 'secret' },
+    source: 'settings',
+    driver: fakeDriver(),
+  });
+  const settingsStore = memorySettingsStore();
+  await handlersFor({ database, settingsStore }).updateSetting({ form: { sound_directory: '/other' } });
+  assert.deepEqual(settingsStore.writes[0], {
+    sound_directory: '/other',
+    db_ip_address: 'db.lan',
+    db_name: 'music',
+    db_user: 'sound',
+    db_pass: 'secret',
+    db_source: 'settings',
+  });
+  assert.deepEqual(resolveDatabaseConfig(ENVIRONMENT, settingsStore.writes[0]).config, database.config);
+});
+
+test('a DB switch waits for running DB work and keeps new registration and analysis out until it ends', async () => {
+  const lockService = new LockService();
+  const driver = fakeDriver();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver, retiredPoolCloseDelayMs: 0 });
+  const settingsStore = memorySettingsStore();
+  const handlers = createApiHandlers({ repository: {}, settingsStore, database, lockService });
+  let pops = 0;
+  const worker = new AudioWorker({
+    redis: { popAudioProcessing: async () => { pops += 1; return null; } },
+    repository: {},
+    analyzeLoudness: async () => ({}),
+    lockService,
+  });
+
+  // An analysis job claimed before the switch keeps the switch waiting.
+  const leaveRunningJob = lockService.enterDatabaseWork();
+  const saving = handlers.updateSetting({ form: FORM });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(lockService.databaseSwitching, true);
+  assert.equal(driver.connections.length, 0, 'the new DB is not even checked while the job still uses the old DB');
+
+  // Nothing new starts during the switch.
+  assert.equal((await handlers.soundRegist({ query: {} })).status, 409);
+  assert.deepEqual(await worker.processOne(), { status: 'idle' });
+  assert.equal(pops, 0);
+  assert.equal((await handlers.updateSetting({ form: { ...FORM, db_name: 'other' } })).status, 409);
+
+  leaveRunningJob();
+  assert.equal((await saving).status, 200);
+  assert.equal(lockService.databaseSwitching, false);
+  assert.equal(database.settings().db_ip_address, 'db.lan');
+  assert.deepEqual(await worker.processOne(), { status: 'idle' });
+  assert.equal(pops, 1);
+  assert.equal(lockService.databaseWorkCount, 0);
+});
+
+test('a DB switch gives up when DB work does not finish in time', async () => {
+  const lockService = new LockService();
+  lockService.waitForDatabaseWork = async () => false;
+  const driver = fakeDriver();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver });
+  const settingsStore = memorySettingsStore();
+  const response = await createApiHandlers({ repository: {}, settingsStore, database, lockService }).updateSetting({ form: FORM });
+  assert.equal(response.status, 409);
+  assert.equal(driver.connections.length, 0);
+  assert.equal(settingsStore.writes.length, 0);
+  assert.equal(lockService.databaseSwitching, false);
+});
+
+test('a DB switch is refused while registration is running and ends the switch', async () => {
+  const lockService = new LockService();
+  const release = lockService.beginStep1();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver: fakeDriver() });
+  const response = await createApiHandlers({ repository: {}, settingsStore: memorySettingsStore(), database, lockService }).updateSetting({ form: FORM });
+  release();
+  assert.equal(response.status, 409);
+  assert.equal(lockService.databaseSwitching, false);
+});
+
+test('lock service waits for DB work with a time limit', async () => {
+  const lockService = new LockService();
+  const leave = lockService.enterDatabaseWork();
+  leave();
+  leave();
+  assert.equal(lockService.databaseWorkCount, 0);
+  lockService.enterDatabaseWork();
+  assert.equal(await lockService.waitForDatabaseWork({ timeoutMs: 20, intervalMs: 5 }), false);
+  const endSwitch = lockService.beginDatabaseSwitch();
+  assert.equal(lockService.beginDatabaseSwitch(), null);
+  assert.equal(lockService.enterDatabaseWork(), null);
+  endSwitch();
+  assert.notEqual(lockService.enterDatabaseWork(), null);
+});
+
+test('failure history prepares its table again after a DB switch', async () => {
+  const queries = [];
+  const store = new RegistrationFailureStore({
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes('information_schema') || sql.includes('INFORMATION_SCHEMA')) {
+        return [[{ charsetName: 'utf8mb4' }, { charsetName: 'utf8mb4' }]];
+      }
+      return [[]];
+    },
+  });
+  await store.ensureTable();
+  await store.ensureTable();
+  const prepared = queries.filter((sql) => sql.includes('CREATE TABLE')).length;
+  store.reset();
+  await store.ensureTable();
+  assert.equal(queries.filter((sql) => sql.includes('CREATE TABLE')).length, prepared + 1);
 });
