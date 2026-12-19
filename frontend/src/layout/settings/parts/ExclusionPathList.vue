@@ -3,21 +3,19 @@
     <div class="exclusion-path-heading">
       <span class="exclusion-path-title">Exclusion Paths</span>
       <v-chip size="small" label>RegExp</v-chip>
-      <v-text-field
-        v-model="query"
-        class="exclusion-path-search"
-        placeholder="Search..."
-        aria-label="Search exclusion paths"
-        prepend-inner-icon="mdi-magnify"
-        variant="outlined"
-        density="compact"
-        rounded
-        hide-details
-        clearable
-        base-color="rgba(var(--v-theme-on-surface), 0.7)"
-      />
     </div>
     <p class="text-caption">Each entry is a regular expression. Folders whose path matches an entry are not scanned.</p>
+    <v-text-field
+      v-model="query"
+      class="exclusion-path-search"
+      placeholder="Search..."
+      aria-label="Search exclusion paths"
+      prepend-inner-icon="mdi-magnify"
+      variant="filled"
+      density="compact"
+      hide-details
+      clearable
+    />
     <!-- 件数が増えてもカードを伸ばさず、この中だけをスクロールする。 -->
     <div ref="scroller" class="exclusion-path-scroll">
       <ExclusionPathField
@@ -96,7 +94,6 @@ export default {
 
 .exclusion-path-heading {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -106,10 +103,10 @@ export default {
   line-height: 1.5;
 }
 
+/* 一覧のすぐ上に、他の設定欄と同じ filled の見た目で置く。 */
 .exclusion-path-search {
-  flex: 0 1 240px;
-  min-width: 160px;
-  margin-left: auto;
+  flex: 0 0 auto;
+  margin-bottom: 8px;
 }
 
 .exclusion-path-list > .text-caption {
