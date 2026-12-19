@@ -147,6 +147,11 @@ paths:
                   type: string
                   enum: ["1"]
                   description: Rebuild even when the database already contains rows.
+                confirm_database:
+                  type: string
+                  description: >-
+                    The database_id from the confirm_required response the user confirmed.
+                    When the DB connection changed since then, confirmation is asked again.
       responses:
         "200":
           description: Setup result.
@@ -671,6 +676,9 @@ components:
           const: confirm_required
         detail:
           type: string
+        database_id:
+          type: string
+          description: Identifies the database this confirmation is for. Send it back as confirm_database.
     ErrorNoStatus:
       type: object
       required: [status, errorNo]

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { decompressHash } from '../utils/hash.js';
 import {
   SETTINGS_SOURCE,
+  databaseCacheNamespace,
   databaseConfigFromForm,
   invalidDatabaseConfig,
   sameDatabaseTarget,
@@ -170,11 +171,16 @@ function createApiHandlers(deps) {
         return json({ status: 'error', detail: 'The DB settings are being changed. Try again in a moment.' }, 409);
       }
       try {
-        const confirmed = String(form.confirm_rebuild ?? '') === '1';
+        // 確認は、確認を求めた DB に対するものだけ受け付ける。確認の間に別の画面から DB を切り替えた場合は、
+        // 切替先の DB について改めて確認を求める（確認していない DB を作り直さない）。
+        const databaseId = database ? databaseCacheNamespace(database.config) : null;
+        const confirmed = String(form.confirm_rebuild ?? '') === '1'
+          && (databaseId === null || String(form.confirm_database ?? '') === databaseId);
         if (!confirmed && await schemaService.hasData()) {
           return json({
             status: 'confirm_required',
             detail: 'The database already contains data. Rebuilding deletes all registered sounds, playlists, play history and registration failure history.',
+            ...(databaseId === null ? {} : { database_id: databaseId }),
           });
         }
         await schemaService.create();

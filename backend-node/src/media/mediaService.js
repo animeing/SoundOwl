@@ -31,11 +31,13 @@ class MediaService {
    * @param {string} dependencies.blankImagePath アートが存在しない場合に返す代替画像ファイルパス。
    * @param {{refresh:(playlistName:string)=>Promise<Buffer>}} [dependencies.playlistArtService] 代表画像が未作成の既存プレイリストに画像を作って保存するサービス。
    */
-  constructor({ repository, redis, blankImagePath, playlistArtService = null }) {
+  constructor({ repository, redis, blankImagePath, playlistArtService = null, lockService = null }) {
     this.repository = repository;
     this.redis = redis;
     this.blankImagePath = blankImagePath;
     this.playlistArtService = playlistArtService;
+    /** 渡すと、アルバム画像の cache 読み書きと DB 読込を設定画面からの DB の切替と重ならないようにする。 */
+    this.lockService = lockService;
   }
 
   /**
@@ -47,18 +49,37 @@ class MediaService {
     if (!albumHash) {
       return this.blankImage();
     }
-    await this.redis.configureImageCache();
-    // 設定画面で DB を切り替えても前の DB の画像を新しい DB のキーへ書かないよう、cache の接続先を最初に固定する。
-    const albumCache = this.redis.albumCacheScope ? this.redis.albumCacheScope() : this.redis;
-    const cached = await albumCache.getCachedAlbum(albumHash);
-    const album = cached || await this.repository.findAlbumByHash(albumHash);
-    if (!cached) {
-      await albumCache.cacheAlbum(albumHash, album || {});
+    // cache の確認から DB の読込・cache への保存までを1つの DB で行う。DB の切替中は cache を使わずに DB から読む。
+    const leaveDatabase = this.lockService?.enterDatabaseWork ? this.lockService.enterDatabaseWork() : () => {};
+    if (!leaveDatabase) {
+      return this.albumArtResponse(await this.repository.findAlbumByHash(albumHash), false);
     }
+    try {
+      await this.redis.configureImageCache();
+      // 念のため cache の接続先も最初に固定し、前の DB の画像を別の DB のキーへ書かないようにする。
+      const albumCache = this.redis.albumCacheScope ? this.redis.albumCacheScope() : this.redis;
+      const cached = await albumCache.getCachedAlbum(albumHash);
+      const album = cached || await this.repository.findAlbumByHash(albumHash);
+      if (!cached) {
+        await albumCache.cacheAlbum(albumHash, album || {});
+      }
+      return this.albumArtResponse(album, Boolean(cached));
+    } finally {
+      leaveDatabase();
+    }
+  }
+
+  /**
+   * アルバム行を画像の応答にします。画像が無ければ代替画像を返します。
+   * @param {{album_art?:Buffer,art_mime?:string}|null} album アルバム行または cache の値。
+   * @param {boolean} cacheLoad cache から読んだなら true。
+   * @returns {Promise<{status:number,mime:string,body:Buffer,cacheLoad?:boolean}>} 配信する画像。
+   */
+  albumArtResponse(album, cacheLoad) {
     if (!album?.album_art) {
       return this.blankImage();
     }
-    return { status: 200, mime: album.art_mime || 'image/png', body: album.album_art, cacheLoad: Boolean(cached) };
+    return { status: 200, mime: album.art_mime || 'image/png', body: album.album_art, cacheLoad };
   }
 
   /**

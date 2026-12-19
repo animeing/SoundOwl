@@ -120,13 +120,15 @@ export default {
      * DBのテーブルを作成する。登録済みのデータがあるDBは、作り直す前に確認する。
      * 作り直さないを選んだ場合も、既存のDBのまま後続の登録処理へ進む。
      * @param {boolean} confirmRebuild 作り直しの確認を受けた要求なら true。
+     * @param {string} databaseId 確認したときにバックエンドが示した DB の識別子。確認の後に DB が切り替わっていれば、改めて確認を求められる。
      * @returns {Promise<void>} 作成・確認・失敗表示のいずれかが済んだら解決する。
      */
-    createDatabase(confirmRebuild = false) {
+    createDatabase(confirmRebuild = false, databaseId = '') {
       return new Promise(resolve=>{
         let createTableAction = new SetupDataBase;
         if (confirmRebuild) {
           createTableAction.formDataMap.append('confirm_rebuild', '1');
+          createTableAction.formDataMap.append('confirm_database', databaseId);
         }
         createTableAction.httpRequestor.addEventListener('success', event=>{
           let data = event.detail.response;
@@ -137,7 +139,7 @@ export default {
                         Do you want to rebuild the database?`;
             confirmWindow.addItem('OK', ()=>{
               confirmWindow.close();
-              this.createDatabase(true).then(resolve);
+              this.createDatabase(true, data.database_id || '').then(resolve);
             });
             confirmWindow.addItem('CANCEL', ()=>{
               confirmWindow.close();

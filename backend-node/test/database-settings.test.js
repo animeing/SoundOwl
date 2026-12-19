@@ -530,3 +530,66 @@ test('album art read during a DB switch is cached under the DB it was read from'
   assert.equal(art.status, 200);
   assert.deepEqual(keys, [['get', 'db-old:album-1'], ['set', 'db-old:album-1']]);
 });
+
+test('a rebuild confirmation only applies to the database it was asked for', async () => {
+  const lockService = new LockService();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver: fakeDriver(), retiredPoolCloseDelayMs: 0 });
+  const created = [];
+  const handlers = createApiHandlers({
+    repository: {},
+    settingsStore: memorySettingsStore(),
+    database,
+    lockService,
+    schemaService: {
+      hasData: async () => true,
+      create: async () => { created.push(database.settings().db_ip_address); },
+    },
+  });
+  const asked = (await handlers.setupDatabaseTable({ method: 'POST', form: {} })).body;
+  assert.equal(asked.status, 'confirm_required');
+  assert.equal(asked.database_id, databaseCacheNamespace(ENVIRONMENT));
+
+  // Another tab switches the DB while the confirmation dialog is open.
+  assert.equal((await handlers.updateSetting({ form: FORM })).status, 200);
+  const stale = (await handlers.setupDatabaseTable({ method: 'POST', form: { confirm_rebuild: '1', confirm_database: asked.database_id } })).body;
+  assert.equal(stale.status, 'confirm_required');
+  assert.equal(stale.database_id, databaseCacheNamespace(database.config));
+  assert.equal((await handlers.setupDatabaseTable({ method: 'POST', form: { confirm_rebuild: '1' } })).body.status, 'confirm_required');
+  assert.deepEqual(created, []);
+
+  const rebuilt = (await handlers.setupDatabaseTable({ method: 'POST', form: { confirm_rebuild: '1', confirm_database: stale.database_id } })).body;
+  assert.deepEqual(rebuilt, { status: 'success' });
+  assert.deepEqual(created, ['db.lan']);
+});
+
+test('album art lookups hold off a DB switch and skip the cache during one', async () => {
+  const lockService = new LockService();
+  const cacheCalls = [];
+  let finishLookup;
+  const media = new MediaService({
+    repository: {
+      findAlbumByHash: () => new Promise((resolve) => { finishLookup = () => resolve({ album_art: Buffer.from('art'), art_mime: 'image/png' }); }),
+    },
+    redis: {
+      configureImageCache: async () => {},
+      getCachedAlbum: async (key) => { cacheCalls.push(['get', key]); return null; },
+      cacheAlbum: async (key) => { cacheCalls.push(['set', key]); },
+    },
+    blankImagePath: '/dev/null',
+    lockService,
+  });
+  const lookup = media.getAlbumArt('album-1');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(lockService.databaseWorkCount, 1);
+  finishLookup();
+  assert.equal((await lookup).status, 200);
+  assert.equal(lockService.databaseWorkCount, 0);
+
+  const endSwitch = lockService.beginDatabaseSwitch();
+  const during = media.getAlbumArt('album-1');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  finishLookup();
+  assert.equal((await during).cacheLoad, false);
+  endSwitch();
+  assert.deepEqual(cacheCalls, [['get', 'album-1'], ['set', 'album-1']]);
+});

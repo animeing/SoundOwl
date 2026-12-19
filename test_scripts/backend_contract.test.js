@@ -1009,7 +1009,14 @@ test('setup_database_table recreates schema successfully after confirmation in f
     return;
   }
 
-  const { response, json } = await fetchJson('/api/setup_database_table.php', formRequest({ confirm_rebuild: '1' }));
+  // The confirmation names the DB it was shown for; a bare confirmation is asked again.
+  const { json: asked } = await fetchJson('/api/setup_database_table.php', formRequest({ confirm_rebuild: '1' }));
+  assert.equal(asked.status, 'confirm_required');
+  assert.equal(typeof asked.database_id, 'string');
+  const { response, json } = await fetchJson('/api/setup_database_table.php', formRequest({
+    confirm_rebuild: '1',
+    confirm_database: asked.database_id,
+  }));
   assertJsonContentType(response);
   assert.deepEqual(json, { status: 'success' });
 });
