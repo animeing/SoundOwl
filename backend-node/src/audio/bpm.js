@@ -377,24 +377,24 @@ function largestBandFluctuation(bandLevels, averageRadius) {
 }
 
 /**
- * 列の各位置について、前後 radius 個（列の端では収まる分だけ）の平均を求めます。
+ * フレームごとの値の各位置について、前後 radius 個（列の端では収まる分だけ）の平均を求めます。
  * 平均を取る範囲を1つずつずらしながら、入る値を足し、出る値を引いて合計を保ちます。
- * @param {Float32Array} values 対象の列。
+ * @param {Float32Array} frameSeries フレームごとに並んだ値の列（打撃音の強さ、1つの帯域の音量 dB）。
  * @param {number} radius 平均を取る前後の個数。
  * @returns {Float64Array} 各位置の移動平均。
  */
-function movingAverages(values, radius) {
-  const averages = new Float64Array(values.length);
+function movingAverages(frameSeries, radius) {
+  const averages = new Float64Array(frameSeries.length);
   let rangeSum = 0;
   let rangeStart = 0;
   let rangeEnd = 0;
-  for (let center = 0; center < values.length; center++) {
-    while (rangeEnd < values.length && rangeEnd <= center + radius) {
-      rangeSum += values[rangeEnd];
+  for (let center = 0; center < frameSeries.length; center++) {
+    while (rangeEnd < frameSeries.length && rangeEnd <= center + radius) {
+      rangeSum += frameSeries[rangeEnd];
       rangeEnd++;
     }
     while (rangeStart < center - radius) {
-      rangeSum -= values[rangeStart];
+      rangeSum -= frameSeries[rangeStart];
       rangeStart++;
     }
     averages[center] = rangeSum / (rangeEnd - rangeStart);
@@ -403,47 +403,47 @@ function movingAverages(values, radius) {
 }
 
 /**
- * 列の、前後 radius 個の平均との差の二乗平均平方根を求めます。ゆっくりした変化は平均に含まれ、短い揺れだけが残ります。
- * @param {Float32Array} values 対象の列（音量の dB など）。
+ * 1つの帯域の音量について、前後 radius 個の平均との差の二乗平均平方根を求めます。ゆっくりした変化は平均に含まれ、短い揺れだけが残ります。
+ * @param {Float32Array} bandLevelsDb 1つの帯域のフレームごとの音量（dB）。
  * @param {number} radius 平均を取る前後の個数。
  * @returns {number} 短い揺れの大きさ。
  */
-function shortTermFluctuation(values, radius) {
-  const averages = movingAverages(values, radius);
+function shortTermFluctuation(bandLevelsDb, radius) {
+  const averages = movingAverages(bandLevelsDb, radius);
   let squaredDifferenceSum = 0;
-  for (let position = 0; position < values.length; position++) {
-    const difference = values[position] - averages[position];
+  for (let position = 0; position < bandLevelsDb.length; position++) {
+    const difference = bandLevelsDb[position] - averages[position];
     squaredDifferenceSum += difference * difference;
   }
-  return Math.sqrt(squaredDifferenceSum / values.length);
+  return Math.sqrt(squaredDifferenceSum / bandLevelsDb.length);
 }
 
 /**
- * 列から全体の平均をその場で引きます。
- * @param {Float32Array} values 対象の列。
+ * 打撃音の強さの列から、全体の平均をその場で引きます。
+ * @param {Float32Array} envelope 打撃音の強さの列（オンセット包絡）。
  */
-function subtractMean(values) {
-  let valueSum = 0;
-  for (let position = 0; position < values.length; position++) {
-    valueSum += values[position];
+function subtractMean(envelope) {
+  let strengthSum = 0;
+  for (let position = 0; position < envelope.length; position++) {
+    strengthSum += envelope[position];
   }
-  const mean = valueSum / values.length;
-  for (let position = 0; position < values.length; position++) {
-    values[position] -= mean;
+  const mean = strengthSum / envelope.length;
+  for (let position = 0; position < envelope.length; position++) {
+    envelope[position] -= mean;
   }
 }
 
 /**
- * 列の自己相関（lag だけずらした列との積の平均）を求めます。呼び出し側は lag を列の長さ未満にします。
- * @param {Float32Array} values 対象の列。
+ * 打撃音の強さの列の自己相関（lag だけずらした列との積の平均）を求めます。呼び出し側は lag を列の長さ未満にします。
+ * @param {Float32Array} envelope 打撃音の強さの列（オンセット包絡）。
  * @param {number} lag ずらすフレーム数。
  * @returns {number} 自己相関の値。
  */
-function autocorrelation(values, lag) {
+function autocorrelation(envelope, lag) {
   let productSum = 0;
-  const overlapLength = values.length - lag;
+  const overlapLength = envelope.length - lag;
   for (let position = 0; position < overlapLength; position++) {
-    productSum += values[position] * values[position + lag];
+    productSum += envelope[position] * envelope[position + lag];
   }
   return productSum / overlapLength;
 }
