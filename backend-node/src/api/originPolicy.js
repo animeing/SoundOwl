@@ -23,7 +23,7 @@ function isAllowedOrigin(req, allowOrigins = ['*']) {
     return false;
   }
   const originHost = originHostname(origin);
-  const requestHost = hostHeaderHostname(headerValue(req?.headers?.host));
+  const requestHost = hostHeaderHostname(headerValue(req.headers.host));
   return Boolean(originHost && requestHost && originHost === requestHost);
 }
 

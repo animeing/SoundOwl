@@ -7,6 +7,7 @@ const request = (headers) => ({ headers });
 test('isAllowedOrigin allows requests without Origin and same-host origins on any port by default', () => {
   assert.equal(isAllowedOrigin(request({})), true);
   assert.equal(isAllowedOrigin(undefined), true);
+  assert.equal(isAllowedOrigin({}), true);
   assert.equal(isAllowedOrigin(request({ origin: '', host: '192.168.0.10:3000' })), true);
   assert.equal(isAllowedOrigin(request({ origin: 'http://192.168.0.10', host: '192.168.0.10:3000' })), true);
   assert.equal(isAllowedOrigin(request({ origin: 'http://SoundOwl.LAN:8081', host: 'soundowl.lan:3000' }), ['*']), true);

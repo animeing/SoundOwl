@@ -41,7 +41,7 @@
       "tradeoff": "並行要求・中断・再試行の振る舞いは変わらないため、追加の確認は不要。"
     }
   },
-  "costs": "originPolicy.js（判定関数と403応答）を追加し、httpServer.js の先頭ミドルウェアと corsHeaders から使う。単体テスト1ファイルを追加し、既存の corsHeaders のテストに Host を足す。フロントエンドとレイアウト基準画像は変えない。",
+  "costs": "originPolicy.js（判定関数と403応答）を追加し、httpServer.js の先頭ミドルウェアと corsHeaders から使う。単体テスト1ファイルを追加し、既存の corsHeaders のテストに Host を足す。Backend Contract ワークフローに、originPolicy.js と httpServer.js の命令・分岐網羅 100% を確かめるステップ（npm run test:coverage:origin）を足す。フロントエンドとレイアウト基準画像は変えない。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "比較した案のうち、CORS の許可先を絞るだけでは事前確認なしの書き込みを止められず、Sec-Fetch-Site は HTTPS でない家庭内 LAN ではブラウザが送らず、JSON 必須化やトークン・ログインはフロントエンドの全面的な変更や画面追加（基準画像の更新）を伴う。Origin 確認はバックエンドだけの変更で書き込みと読み取りの両方を処理前に断て、README の構成では設定も要らない。利用者がこの案を選んだ。",
@@ -67,7 +67,7 @@
     {
       "kind": "test",
       "reference": "backend-node/test/origin-policy.test.js, backend-node/test/api-http-settings.test.js",
-      "finding": "判定関数の許可・拒否の各条件と、HTTP サーバーが別サイトの要求をハンドラ前に 403 で断ることを CI の npm test で確認する。"
+      "finding": "判定関数の許可・拒否の各条件と、HTTP サーバーが別サイトの要求をハンドラ前に 403 で断ることを CI の npm test で確認し、test:coverage:origin で originPolicy.js と httpServer.js の命令・分岐網羅 100% を確認する。"
     }
   ],
   "completion": {

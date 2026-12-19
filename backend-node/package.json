@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:coverage:origin": "vitest run --coverage --coverage.include=src/api/originPolicy.js --coverage.include=src/api/httpServer.js"
   },
   "engines": {
     "node": ">=26 <27"

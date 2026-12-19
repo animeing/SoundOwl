@@ -48,6 +48,9 @@ jobs:
       - name: Run Node backend base unit tests
         run: npm test --prefix backend-node
 
+      - name: Check origin check coverage (statements and branches 100%)
+        run: npm run test:coverage:origin --prefix backend-node
+
       - name: Create fixture files and settings
         run: |
           mkdir -p test_scripts/fixtures/music/contract-fixture api/lock parts backend-node/config
