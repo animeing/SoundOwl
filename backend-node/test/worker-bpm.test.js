@@ -28,7 +28,7 @@ function soundRepository(sound) {
 const sound = { sound_hash: 'h', data_link: '/music/a.flac', bpm: null };
 const job = { hash: 'h', file_path: '/music/a.flac' };
 
-test('AudioWorker measures BPM after loudness for a newly registered sound', async () => {
+test('AudioWorker 通常ジョブ: 音量 -14.2・BPM 128 → 両方を保存してジョブを確認する', async () => {
   const repository = soundRepository(sound);
   const redis = oneJobRedis(job);
   const analyzed = [];
@@ -45,7 +45,7 @@ test('AudioWorker measures BPM after loudness for a newly registered sound', asy
   assert.deepEqual(redis.acknowledged, [job]);
 });
 
-test('AudioWorker still measures BPM when loudness cannot be extracted', async () => {
+test('AudioWorker 通常ジョブ: 音量が取れない・BPM が null → BPM に 0 を保存し、音量の失敗として failed を返す', async () => {
   const repository = soundRepository(sound);
   const failures = [];
   const worker = new AudioWorker({
@@ -60,7 +60,7 @@ test('AudioWorker still measures BPM when loudness cannot be extracted', async (
   assert.equal(failures.length, 1);
 });
 
-test('AudioWorker keeps the loudness result when BPM analysis fails', async () => {
+test('AudioWorker 通常ジョブ: BPM の解析だけ失敗 → 音量の結果は updated のまま、登録失敗は記録しない', async () => {
   const repository = soundRepository(sound);
   const original = console.error;
   console.error = () => {};
@@ -80,7 +80,7 @@ test('AudioWorker keeps the loudness result when BPM analysis fails', async () =
   assert.deepEqual(repository.bpm, []);
 });
 
-test('AudioWorker without a BPM analyzer behaves as before', async () => {
+test('AudioWorker 通常ジョブ: BPM の解析関数なし → BPM を保存せず従来どおり音量だけ扱う', async () => {
   const repository = soundRepository(sound);
   const worker = new AudioWorker({
     redis: oneJobRedis(job),
@@ -91,7 +91,7 @@ test('AudioWorker without a BPM analyzer behaves as before', async () => {
   assert.deepEqual(repository.bpm, []);
 });
 
-test('a BPM-only job measures BPM without analysing loudness again', async () => {
+test('AudioWorker BPM だけのジョブ: BPM 92 → 92 を保存し、音量は測り直さず件数も通知しない', async () => {
   const repository = soundRepository({ ...sound, loudness_target: '-12.00' });
   const bpmJob = { ...job, bpm_only: true };
   const redis = oneJobRedis(bpmJob);
@@ -112,7 +112,7 @@ test('a BPM-only job measures BPM without analysing loudness again', async () =>
   assert.equal(notified, 0);
 });
 
-test('a BPM-only job that cannot be measured is acknowledged and left for the next registration', async () => {
+test('AudioWorker BPM だけのジョブ: 解析失敗 → bpm_failed を返してジョブを確認し、次の登録に任せる', async () => {
   const repository = soundRepository(sound);
   const bpmJob = { ...job, bpm_only: true };
   const redis = oneJobRedis(bpmJob);
@@ -133,7 +133,7 @@ test('a BPM-only job that cannot be measured is acknowledged and left for the ne
   assert.equal(redis.requeued, 0);
 });
 
-test('a BPM-only job is acknowledged as done when no BPM analyzer is configured', async () => {
+test('AudioWorker BPM だけのジョブ: BPM の解析関数なし → bpm_failed を返してジョブを確認する', async () => {
   const redis = oneJobRedis({ ...job, bpm_only: true });
   const worker = new AudioWorker({
     redis,
@@ -144,7 +144,7 @@ test('a BPM-only job is acknowledged as done when no BPM analyzer is configured'
   assert.equal(redis.acknowledged.length, 1);
 });
 
-test('AudioWorker measures BPM even when the analysed-count notification throws', async () => {
+test('AudioWorker 通常ジョブ: 解析済み件数の通知が例外 → それでも BPM を測って保存する', async () => {
   const repository = soundRepository(sound);
   const original = console.error;
   const errors = [];
@@ -165,7 +165,7 @@ test('AudioWorker measures BPM even when the analysed-count notification throws'
   assert.equal(errors[0][0], 'Analysis count notification failed:');
 });
 
-test('AudioWorker leaves the claim for startup recovery when it can be neither saved nor requeued', async () => {
+test('AudioWorker 通常ジョブ: 音量の保存・失敗の記録・戻しがすべて失敗 → 例外を投げ、ジョブを確認せず起動時の回復に残す', async () => {
   const redis = oneJobRedis(job);
   redis.requeueAudioProcessing = async () => { throw new Error('redis down'); };
   const original = console.error;
@@ -186,7 +186,7 @@ test('AudioWorker leaves the claim for startup recovery when it can be neither s
   assert.deepEqual(redis.acknowledged, []);
 });
 
-test('AudioWorker records a loudness failure and does not measure BPM for that job', async () => {
+test('AudioWorker 通常ジョブ: 音量の解析が例外 → 登録失敗を記録し、BPM は測らない', async () => {
   const redis = oneJobRedis(job);
   const repository = soundRepository(sound);
   const failures = [];
