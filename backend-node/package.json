@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:coverage:bpm": "vitest run --coverage --config vitest.bpm-coverage.config.js"
   },
   "engines": {
     "node": ">=26 <27"
