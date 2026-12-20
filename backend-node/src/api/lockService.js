@@ -17,6 +17,58 @@ class LockService {
     this.step1Count = 0;
     this.step2Count = 0;
     this.onChange = onChange;
+    /** DB を使う登録・解析の処理数。DB の切替は、これが 0 になるまで待つ。 */
+    this.databaseWorkCount = 0;
+    /** 設定画面から DB の接続先を切り替えている間は true。新しい登録・解析を始めない。 */
+    this.databaseSwitching = false;
+  }
+
+  /**
+   * 登録・解析が DB を使い始めることを記録します。DB の切替中は始めさせません。
+   * 確認と記録を同期的に行うため、切替の開始と同時に始まった処理も切替に数えられます。
+   * @returns {(()=>void)|null} 処理の終わりに呼ぶ関数。切替中なら null。
+   */
+  enterDatabaseWork() {
+    if (this.databaseSwitching) {
+      return null;
+    }
+    this.databaseWorkCount += 1;
+    let left = false;
+    return () => {
+      if (left) return;
+      left = true;
+      this.databaseWorkCount = Math.max(0, this.databaseWorkCount - 1);
+    };
+  }
+
+  /**
+   * DB の切替を始めます。切替が終わるまで、新しい登録・解析は enterDatabaseWork で断られます。
+   * @returns {(()=>void)|null} 切替の終わりに呼ぶ関数。すでに切替中なら null。
+   */
+  beginDatabaseSwitch() {
+    if (this.databaseSwitching) {
+      return null;
+    }
+    this.databaseSwitching = true;
+    return () => {
+      this.databaseSwitching = false;
+    };
+  }
+
+  /**
+   * 実行中の登録・解析が DB を使い終わるまで待ちます。
+   * @param {{timeoutMs?:number,intervalMs?:number}} [options] 待つ上限と確認の間隔。
+   * @returns {Promise<boolean>} 使い終わったら true、上限を過ぎたら false。
+   */
+  async waitForDatabaseWork({ timeoutMs = 30000, intervalMs = 50 } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    while (this.databaseWorkCount > 0) {
+      if (Date.now() >= deadline) {
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+    return true;
   }
 
   /**
