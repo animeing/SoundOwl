@@ -55,7 +55,8 @@ services:
 
   db:
     image: mariadb:11
-    command: ["mariadbd", "--event-scheduler=OFF"]
+    # 再生履歴の保持期間（1年より古い履歴の削除）は DB のイベントで行うため、イベントスケジューラを ON にする。
+    command: ["mariadbd", "--event-scheduler=ON"]
     container_name: soundowl-db
     environment:
       MYSQL_ROOT_PASSWORD: sound
@@ -73,6 +74,8 @@ services:
     volumes:
       - db_data:/var/lib/mysql
       - ./parts/setup/db/soundowl_table_mysql.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # init.sql の後に実行されるよう、名前の順で後ろになる名前にする。
+      - ./parts/setup/db/play_history_retention.sql:/docker-entrypoint-initdb.d/zz-play-history-retention.sql:ro
 
   redis:
     image: redis:7

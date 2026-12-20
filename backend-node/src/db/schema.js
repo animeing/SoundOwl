@@ -40,15 +40,18 @@ function splitMariaDbSql(sql) {
 /**
  * DB を作成して schema SQL を順番に実行します。
  * @param {{query:(sql:string)=>Promise<any>}} db mysql2 互換の query 関数を持つ DB クライアント。
- * @param {{schemaPath:string,databaseName?:string}} options schema ファイルパスと作成対象 DB 名。
+ * @param {{schemaPath:string|string[],databaseName?:string}} options schema ファイルパス（複数なら並べた順に実行）と作成対象 DB 名。
  * @returns {Promise<void>} schema 作成完了後に解決します。
  */
 async function createSchema(db, { schemaPath, databaseName = 'sound' }) {
-  const sql = await fs.readFile(schemaPath, 'utf8');
+  const schemaPaths = Array.isArray(schemaPath) ? schemaPath : [schemaPath];
+  const sqlFiles = await Promise.all(schemaPaths.map((filePath) => fs.readFile(filePath, 'utf8')));
   await db.query(`CREATE DATABASE IF NOT EXISTS \`${databaseName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
   await db.query(`USE \`${databaseName}\``);
-  for (const statement of splitMariaDbSql(sql)) {
-    await db.query(statement);
+  for (const sql of sqlFiles) {
+    for (const statement of splitMariaDbSql(sql)) {
+      await db.query(statement);
+    }
   }
 }
 

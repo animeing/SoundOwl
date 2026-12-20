@@ -84,7 +84,11 @@ async function buildRuntime(env = process.env) {
       hasData: () => databaseHasData(db),
       create: async () => {
         await createSchema(db, {
-          schemaPath: path.resolve(__dirname, '../../parts/setup/db/soundowl_table_mysql.sql'),
+          // 再生履歴の保持期間（1年）は DB のイベントで管理するため、セットアップではその定義も作る。
+          schemaPath: [
+            path.resolve(__dirname, '../../parts/setup/db/soundowl_table_mysql.sql'),
+            path.resolve(__dirname, '../../parts/setup/db/play_history_retention.sql'),
+          ],
           databaseName: config.db.database,
         });
         await ensurePlayHistoryPartitions(db);
