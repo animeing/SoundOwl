@@ -47,7 +47,7 @@
   "rationale": "利用者が、1年より古い履歴の削除は必要で、DB の保守はバックエンドではなく DB の役割と指示した。旧イベントを廃止した理由（TRUNCATEと再採番）とは独立に、パーティションの DROP と範囲 DELETE だけのプロシージャで戻せる。パーティションの追加はインシデントの対策としてバックエンドに残す。",
   "comparison_result": "変更前は再生履歴が消えず、1年より古い行も残る。変更後は DB のイベントが毎日、上限が1年前以前のパーティションを外し、残る古い行を消す。1年以内の履歴、再生回数、バックエンドのパーティション追加は変わらない。CI で、初期化 SQL への2回適用、唯一のパーティションを残すこと、実DBで古い行の削除と1年以内の行の保持、バックエンドが履歴を消さないことを確認する。",
   "unresolved": [],
-  "next_check": "PRのCI（MariaDB 初期化、Backend Contract の実DB確認、単体テスト）とCodexレビューの結果を completion に記録する。",
+  "next_check": "マージ後、既存のDBで README のコマンドを1回流し、イベントが有効になったことを確かめる。",
   "evidence": [
     {
       "kind": "history",
@@ -69,5 +69,41 @@
       "reference": "backend-node/test/schema.test.js（node --test で実行）",
       "finding": "複数の schema ファイルを順に実行すること、配布する retention SQL が想定どおりの文に分かれ TRUNCATE を含まないことの2件が通過した。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "1年より古い再生履歴を消す処理を戻す（利用者の指示: 再現なく履歴が増えるのを防ぐ）",
+        "delivered": "parts/setup/db/play_history_retention.sql にプロシージャ delete_expired_play_history とイベント delete_expired_play_history_event（毎日3時）を追加した。上限が1年前以前のパーティションを外し、期限をまたぐパーティションに残る1年より古い行を DELETE する。新しいDBではセットアップと Docker の初期化 SQL で作り、既存のDBには README のコマンドで1回流す。",
+        "evidence": "PR #553 の Backend Contract run 50527365628 の『Verify the DB event removes play history older than one year』で、実MariaDBのイベントスケジューラが ON、イベントが有効、CALL 後に p_initial が外れ、2022年と400日前の行が消え、40日前の行が残ることを確認した。Docker run 50527365621 の sql-setup で、初期化 SQL への2回適用と、唯一のパーティションを残して2022年の行を消すことを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "バックエンドで履歴を消さない（PR #553 のレビュー: BackendはBackendのことだけ気にすべき）",
+        "delivered": "playHistoryPartitions.js とそのテストを main と同じに戻し、バックエンドは不足パーティションの追加だけを行う。schema.js は複数の SQL ファイルを順に流せるようにしただけで、削除の処理は持たない。",
+        "evidence": "main との差分で playHistoryPartitions.js に変更が無いことを照合した。同 run 50527365628 で、バックエンド起動後も削除対象の3行が残っていることを確認してから CALL した。",
+        "status": "met"
+      },
+      {
+        "requested": "旧イベントを廃止した理由（TRUNCATEと全件再挿入）を持ち込まない",
+        "delivered": "TRUNCATE・一時表・再採番は使わず、パーティションの DROP と範囲 DELETE だけで消す。同じ SQL で旧イベントと旧プロシージャを消す。",
+        "evidence": "test/schema.test.js で retention SQL が想定どおりの文に分かれ TRUNCATE を含まないことを確認した（node --test、CI の build-and-test run 50527361262 も成功）。",
+        "status": "met"
+      },
+      {
+        "requested": "履歴の書込み・再生回数・既存の保守を壊さない",
+        "delivered": "最後のパーティションと MAXVALUE は外さない。プロシージャはエラー時にロックを解放して再送出する。再生回数は sound_link.play_count にあり変えない。契約テストのシードの履歴は保持期間に入る相対日付にした。",
+        "evidence": "同 run 50527365628 の契約テスト（履歴一覧の順序を含む）と再生回数・履歴のトランザクション確認が成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "利用者のレビュー（バックエンドで消さない）に反していないか、既存のDBで旧イベントが動き出さないか、唯一のパーティションを外して履歴を書けなくしないか、SQLを2回流して壊れないか、1年以内の履歴まで消さないかを反証した。",
+      "finding": "バックエンドの削除処理を残すとレビューに反する。スケジューラを ON にすると旧イベントが残るDBでは旧イベントが動き得る。",
+      "response": "バックエンドの削除処理を外し、DB のプロシージャとイベントに移した。retention SQL で旧イベントと旧プロシージャを消し、DROP IF EXISTS で何度流しても同じ結果になるようにした。最後のパーティションを除外し、CI で2回適用・唯一のパーティションの保持・1年以内の行の保持を確かめた。",
+      "verified_against_source": "parts/setup/db/play_history_retention.sql、backend-node/src/db/schema.js、src/server.js、docker-compose.yml、.github/workflows/mariadb.yml と backend-contract.yml、README を照合し、PR #553 の head 5ff6dca で全16件のチェック（Backend Contract run 50527365628、Docker run 50527365621、判断記録 run 50527365666 など）の成功を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
