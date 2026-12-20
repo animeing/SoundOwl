@@ -3,7 +3,7 @@
 // 流れ: ffmpeg で先頭最大2分を 11025 Hz モノラルにする → 短い区間ごとの周波数成分から打撃音の強さの列を作る
 // → その列の周期（自己相関の山）を拍の間隔として BPM にする。拍の無い音源は null を返す。
 import { execFile } from 'node:child_process';
-import { createFft } from './fft.js';
+import FFT from 'fft.js';
 
 const SECONDS_PER_MINUTE = 60;
 // 解析は 11025 Hz モノラルで行う。テンポを決める打撃音の立ち上がりはこの帯域で十分に捉えられ、
@@ -27,7 +27,7 @@ const MAX_BPM = 220;
 // 最も遅い MIN_BPM でも、2拍分（2.4 秒）の周期が解析範囲の半分（3 秒）に収まる長さにしている。
 const MIN_ANALYSIS_SECONDS = 6;
 
-// 周波数成分を求める区間（窓）の長さ。基数2の FFT は2のべき乗の長さでしか計算できないため、べきで指定する。
+// 周波数成分を求める区間（窓）の長さ。FFT（fft.js）は2のべき乗の長さでしか計算できないため、べきで指定する。
 // 2^10 = 1024 サンプル（約 93 ms）で、低い音（約 11 Hz 刻み）まで分けつつ、打撃音の立ち上がりもぼかしすぎない。
 const FRAME_SIZE_BITS = 10;
 const FRAME_SIZE = 1 << FRAME_SIZE_BITS;
@@ -268,8 +268,10 @@ async function spectralFrames(samples, sampleRate) {
   const binWeights = melBinWeights(sampleRate);
   const bandOfBin = bandIndexOfBins();
   const bandCount = FLUCTUATION_BAND_EDGES.length - 1;
-  const fft = createFft(FRAME_SIZE);
-  const spectrum = { real: new Float64Array(FRAME_SIZE), imaginary: new Float64Array(FRAME_SIZE) };
+  // 周波数成分は npm の fft.js（基数4の FFT）で求める。入力が実数だけなので、左半分だけを計算する realTransform を使う。
+  const fft = new FFT(FRAME_SIZE);
+  const frame = new Float64Array(FRAME_SIZE);
+  const spectrum = fft.createComplexArray();
   let previousLogMagnitudes = new Float64Array(BIN_COUNT);
   let currentLogMagnitudes = new Float64Array(BIN_COUNT);
   const bandEnergy = new Float64Array(bandCount);
@@ -280,12 +282,13 @@ async function spectralFrames(samples, sampleRate) {
     if (frameIndex % FRAMES_PER_SLICE === FRAMES_PER_SLICE - 1) {
       await new Promise((resolve) => setImmediate(resolve));
     }
-    loadWindowedFrame(samples, frameIndex * HOP_SIZE, window, spectrum);
-    fft(spectrum.real, spectrum.imaginary);
+    loadWindowedFrame(samples, frameIndex * HOP_SIZE, window, frame);
+    fft.realTransform(spectrum, frame);
     bandEnergy.fill(0);
     let weightedIncreaseSum = 0;
     for (let bin = 1; bin < BIN_COUNT; bin++) {
-      const magnitude = Math.hypot(spectrum.real[bin], spectrum.imaginary[bin]);
+      // fft.js の出力は実部と虚部を交互に並べた列（bin 番目の実部が 2*bin、虚部が 2*bin+1）。
+      const magnitude = Math.hypot(spectrum[2 * bin], spectrum[2 * bin + 1]);
       currentLogMagnitudes[bin] = Math.log1p(LOG_COMPRESSION_GAIN * magnitude);
       const increase = currentLogMagnitudes[bin] - previousLogMagnitudes[bin];
       if (frameIndex > 0 && increase > 0) {
@@ -305,16 +308,15 @@ async function spectralFrames(samples, sampleRate) {
 }
 
 /**
- * サンプル列の offset から FRAME_SIZE 分に窓関数を掛け、FFT の入力（実部）に入れます。虚部は0にします。
+ * サンプル列の offset から FRAME_SIZE 分に窓関数を掛け、FFT の入力に入れます。
  * @param {Float32Array|number[]} samples モノラルのサンプル列。
  * @param {number} offset 窓の先頭のサンプル位置。
  * @param {Float64Array} window 窓関数。
- * @param {{real:Float64Array,imaginary:Float64Array}} spectrum FFT の入出力。
+ * @param {Float64Array} frame FFT に渡す長さ FRAME_SIZE の実数の列（書き換える）。
  */
-function loadWindowedFrame(samples, offset, window, spectrum) {
+function loadWindowedFrame(samples, offset, window, frame) {
   for (let positionInFrame = 0; positionInFrame < FRAME_SIZE; positionInFrame++) {
-    spectrum.real[positionInFrame] = samples[offset + positionInFrame] * window[positionInFrame];
-    spectrum.imaginary[positionInFrame] = 0;
+    frame[positionInFrame] = samples[offset + positionInFrame] * window[positionInFrame];
   }
 }
 
