@@ -45,7 +45,14 @@ chmod 755 make.sh
 - Backend API: `http://<server-ip>:3000/`
 - WebSocket: `ws://<server-ip>:8080/`
 
-Backend API は、ブラウザから届いた要求のうち、フロントエンドと同じホスト名（ポート違いは可）のページからの要求だけを処理します。フロントエンドとバックエンドを別のホスト名で開く場合（例: フロントエンドをホスト名、バックエンドを IP アドレスで開く）は、`docker-compose.yml` の `CORS_ALLOW_ORIGINS` にフロントエンドの URL をカンマ区切りで足してください（例: `"*,http://soundowl.lan"`。`*` は同じホスト名のページからの要求を許可する指定です）。
+Backend API は、ブラウザから届いた要求のうち、API と同じホスト名（ポート違いは可）のページからの要求だけを処理します。フロントエンドとバックエンドを別のホスト名や別のサーバーで動かす場合は、次のどちらかでフロントエンドの URL を許可してください。
+
+- `.env` に `CORS_ALLOW_ORIGINS=*,http://soundowl.lan` のように書き、バックエンドを起動し直す（`*` は同じホスト名のページを許可する指定です。`make.sh` を再実行しても残ります）
+- バックエンドを再起動せずに足す場合は、許可済みのページか、Origin を付けない要求（`curl` など）から `/api/update_allowed_origins` へ `origins[]=http://soundowl.lan` を POST する（送った一覧で置き換わり、`backend-node/config/allowed-origins.json` に保存されます。今の一覧は `/api/allowed_origins` で確認できます）
+
+```bash
+curl -X POST http://<server-ip>:3000/api/update_allowed_origins --data-urlencode 'origins[]=http://soundowl.lan'
+```
 
 MariaDB（3306）と Redis（6379）は、サーバー自身からの管理・診断用に `127.0.0.1` だけへ公開します。家庭内の別の端末から直接接続する必要がある場合は、`docker-compose.override.yml` などで公開先を明示的に変更してください。
 

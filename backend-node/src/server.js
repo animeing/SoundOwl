@@ -17,6 +17,7 @@ import { AudioWorker } from './services/audioWorker.js';
 import { MediaService } from './media/mediaService.js';
 import { PlaylistArtService } from './media/playlistArt.js';
 import { createSettingsStore } from './api/settingsStore.js';
+import { createAllowedOrigins } from './api/allowedOrigins.js';
 import { PulseStore } from './api/pulseStore.js';
 import { LockService } from './api/lockService.js';
 import { createApiHandlers } from './api/handlers.js';
@@ -91,6 +92,9 @@ async function buildRuntime(env = process.env) {
   // アルバム画像の cache は DB ごとに分け、接続先を切り替えた後に前の DB の画像を返さないようにする。
   redis.setCacheNamespace(databaseCacheNamespace(database.config));
   await redis.recoverAudioProcessing();
+  // CORS_ALLOW_ORIGINS に、API から追加した送信元を足して使う（#541）。
+  const allowedOrigins = createAllowedOrigins({ envOrigins: config.cors.allowOrigins, filePath: config.allowedOriginsPath });
+  await allowedOrigins.load();
   const statusChanges = new StatusChangeNotifier({ minIntervalMs: config.websocket.changeThrottleMs });
   // 登録の開始・終了は画面の登録中表示を待たせないよう即時に送る。
   // Step2 の曲ごとの終了と再開始は間引きにまとめる（createLockChangeHandler を参照）。
@@ -107,6 +111,7 @@ async function buildRuntime(env = process.env) {
   const handlers = createApiHandlers({
     repository,
     settingsStore,
+    allowedOrigins,
     schemaService: {
       hasData: () => databaseHasData(db),
       create: async () => {
@@ -144,7 +149,7 @@ async function buildRuntime(env = process.env) {
       databaseReady = true;
     },
   });
-  const httpServer = createHttpServer(handlers, { cors: config.cors });
+  const httpServer = createHttpServer(handlers, { cors: allowedOrigins });
   const websocket = config.websocket.enabled ? createStatusWebSocket({
     port: config.websocket.port,
     host: config.websocket.host,

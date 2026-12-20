@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { decompressHash } from '../utils/hash.js';
+import { createAllowedOriginHandlers } from './allowedOrigins.js';
 import {
   SETTINGS_SOURCE,
   databaseCacheNamespace,
@@ -120,6 +121,9 @@ function createApiHandlers(deps) {
 
 
   return {
+    // 送信元の許可一覧の確認・変更（#541）。許可一覧を渡されたときだけ使える。
+    ...(deps.allowedOrigins ? createAllowedOriginHandlers(deps.allowedOrigins) : {}),
+
     async siteStatus() {
       return json(await statusPayload(repository, deps.lockService, true, settingsStore));
     },
