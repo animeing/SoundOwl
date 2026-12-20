@@ -88,7 +88,10 @@ function createApiHandlers(deps) {
         return json({ status: 'error', detail: 'Sound registration, analysis or setup is still using the DB. Try again in a moment.' }, 409);
       }
       // 解析待ちのジョブは今の DB の曲を指す。切替先で探すと見つからずに捨てられるので、残っている間は切り替えない。
-      const pendingAnalysis = countPendingAnalysis ? await countPendingAnalysis() : 0;
+      // 同じ DB のユーザーやパスワードだけを変えるときは、ジョブが指す曲は変わらない。認証に失敗してジョブが戻され続けている
+      // 場合もあるので、解析待ちが残っていても正しい資格情報への変更は受け付ける。
+      const sameDatabase = requested.host === database.config.host && requested.database === database.config.database;
+      const pendingAnalysis = countPendingAnalysis && !sameDatabase ? await countPendingAnalysis() : 0;
       if (pendingAnalysis > 0) {
         return json({
           status: 'error',

@@ -418,6 +418,32 @@ test('analysis jobs still queued for the current DB keep the DB from being switc
   assert.equal(lockService.databaseSwitching, false);
 });
 
+test('a new user or password for the same DB is saved even while analysis jobs are queued', async () => {
+  // A wrong password makes the worker requeue its jobs, so the queue cannot drain until the password is fixed.
+  const lockService = new LockService();
+  const driver = fakeDriver();
+  const database = new DatabaseConnection({ config: ENVIRONMENT, source: 'environment', driver });
+  const settingsStore = memorySettingsStore();
+  let counted = 0;
+  const response = await createApiHandlers({
+    repository: {},
+    settingsStore,
+    database,
+    lockService,
+    countPendingAnalysis: async () => {
+      counted += 1;
+      return 3;
+    },
+  }).updateSetting({ form: { db_ip_address: 'soundowl-db', db_name: 'sound', db_user: 'sound', db_pass: 'fixed' } });
+  assert.equal(response.status, 200);
+  assert.equal(counted, 0);
+  assert.equal(driver.connections.length, 1);
+  assert.equal(database.config.user, 'sound');
+  assert.equal(database.config.password, 'fixed');
+  assert.equal(settingsStore.writes.at(-1).db_source, 'settings');
+  assert.equal(lockService.databaseSwitching, false);
+});
+
 test('SoundRedis counts queued and claimed analysis jobs', async () => {
   const commands = [];
   const redis = new SoundRedis({

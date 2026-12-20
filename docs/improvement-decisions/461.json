@@ -99,8 +99,8 @@
     ],
     "review": {
       "challenge": "既存の Docker 環境の settings.json に残る localhost などで接続先が変わらないか、接続できない値で動かなくならないか、切替が実行中の登録・解析・セットアップ・プレイリスト画像・アルバム画像の cache と重なって2つの DB にまたがらないか、別の保存との競合で settings.json と接続先が食い違わないか、セットアップの作り直しの確認が別の DB に効かないかを反証した。",
-      "finding": "Codexレビューで計10件の競合・状態の指摘を受けた（登録中の切替、登録失敗履歴の表の準備状態、一部の項目だけの保存で DB 欄が消える、解析待ちジョブの消失、セットアップとの競合、保存の競合、アルバム画像 cache の混在2件、プレイリスト画像、作り直しの確認の対象）。",
-      "response": "切替を LockService で宣言し、登録・解析・セットアップ・プレイリスト画像・アルバム画像の読込を DB 作業として数えて切替と重ならないようにした。解析待ちが残る間は切り替えない。保存を直列にし、接続中の DB 欄を常に残す。登録失敗履歴の表の準備状態を切替後に消す。アルバム画像の cache を DB ごとに分ける。作り直しの確認に database_id を付け、DB が変わったら改めて確認する。それぞれに単体テストを追加し、9aa5816 で Codex の再レビューは指摘なし（👍）。",
+      "finding": "Codexレビューで計11件の競合・状態の指摘を受けた（登録中の切替、登録失敗履歴の表の準備状態、一部の項目だけの保存で DB 欄が消える、解析待ちジョブの消失、セットアップとの競合、保存の競合、アルバム画像 cache の混在2件、プレイリスト画像、作り直しの確認の対象、解析待ちがあると同じ DB のパスワードを直せない）。",
+      "response": "切替を LockService で宣言し、登録・解析・セットアップ・プレイリスト画像・アルバム画像の読込を DB 作業として数えて切替と重ならないようにした。解析待ちが残る間は切り替えない。保存を直列にし、接続中の DB 欄を常に残す。登録失敗履歴の表の準備状態を切替後に消す。アルバム画像の cache を DB ごとに分ける。作り直しの確認に database_id を付け、DB が変わったら改めて確認する。それぞれに単体テストを追加し、9aa5816 で Codex の再レビューは指摘なし（👍）。 同じ DB（ホストと DB 名が同じ）のユーザー・パスワードだけの変更は、解析待ちが残っていても接続を確かめて受け付けるようにし、単体テストを追加した（認証失敗でジョブが戻され続け、解析待ちが減らないため）。",
       "verified_against_source": "backend-node/src/db/databaseConnection.js、api/handlers.js、api/lockService.js、server.js、services/audioWorker.js、media/mediaService.js、media/playlistArt.js、redis/soundRedis.js、db/registrationFailureStore.js、frontend の SetupVue.vue・SettingServerComponent.vue を照合し、9aa5816 の Backend Contract run 50511219442、Docker run 50511219455、Frontend Layout Regression run 50511219506、Webpack run 50511219553、判断記録 run 50511219501 の成功を確認した。"
     },
     "remaining": [],

@@ -124,7 +124,9 @@ paths:
         "409":
           description: >-
             Sound registration, analysis or setup is running, sounds are still waiting for
-            analysis on the current DB, or another DB change is in progress. Nothing was saved.
+            analysis on the current DB while the DB host or name changes, or another DB change
+            is in progress. Changing only the user or password of the same DB is not refused
+            because of queued analysis. Nothing was saved.
           content:
             application/json:
               schema:
