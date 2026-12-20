@@ -35,6 +35,11 @@ class RegistrationFailureStore {
     this.tableReady = null;
   }
 
+  /** Forget that the table was prepared, so the next use prepares it on a newly connected DB. */
+  reset() {
+    this.tableReady = null;
+  }
+
   /** Create only the new table; never run the destructive setup schema during an upgrade. */
   async ensureTable() {
     if (!this.tableReady) {

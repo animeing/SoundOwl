@@ -46,6 +46,13 @@ import { measureBpm } from './bpmMeasurement.js';
  */
 
 /**
+ * 解析中の状態を知らせ、設定画面からの DB の切り替えとぶつからないようにする仕組み（lockService）。
+ * @typedef {object} AudioAnalysisLock
+ * @property {()=>()=>void} beginStep2 解析の開始を知らせ、終了を知らせる関数を返す。
+ * @property {()=>((()=>void)|null)} [enterDatabaseWork] ジョブを取り出す前に DB を使う作業の開始を記録し、終了を知らせる関数を返す。DB の切り替え中は null を返し、その間はジョブを取り出さない。
+ */
+
+/**
  * 解析ワーカーに渡す部品。
  * @typedef {object} AudioWorkerDependencies
  * @property {AudioAnalysisQueue} redis 解析キュー。
@@ -54,7 +61,7 @@ import { measureBpm } from './bpmMeasurement.js';
  * @property {AnalyzeBpm|null} [analyzeBpm=null] 渡すと、音量の解析に続けて曲のテンポ（BPM）も測って保存する。
  * bpm_only の付いたジョブ（AudioAnalysisJob）では、音量は測り直さず BPM だけを測る。null の時は BPM を測らない。
  * @property {AudioAnalysisFailureStore|null} [failureStore=null] 登録失敗の記録先。
- * @property {{beginStep2:()=>()=>void}|null} [lockService=null] 解析中の状態を知らせる仕組み。beginStep2 は解析の開始を知らせ、終了を知らせる関数を返す。
+ * @property {AudioAnalysisLock|null} [lockService=null] 解析中の状態を知らせ、設定画面からの DB の切り替えとぶつからないようにする仕組み。
  * @property {(()=>void)|null} [onDataChanged=null] 解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使う。
  */
 
@@ -73,8 +80,23 @@ class AudioWorker {
     this.onDataChanged = onDataChanged;
   }
 
-  /** Claim one job. A crash leaves it in the processing list for startup recovery. */
+  /**
+   * Claim one job unless the DB connection is being switched from the settings page.
+   * The DB work is recorded before the claim, so a switch waits for this job instead of
+   * letting it read the old DB and write the new one.
+   */
   async processOne(timeoutSeconds = 5) {
+    const leaveDatabase = this.lockService?.enterDatabaseWork ? this.lockService.enterDatabaseWork() : () => {};
+    if (!leaveDatabase) return { status: 'idle' };
+    try {
+      return await this.processClaimedJob(timeoutSeconds);
+    } finally {
+      leaveDatabase();
+    }
+  }
+
+  /** Claim one job. A crash leaves it in the processing list for startup recovery. */
+  async processClaimedJob(timeoutSeconds) {
     /** @type {AudioAnalysisJob|null} */
     const job = await this.redis.popAudioProcessing(timeoutSeconds);
     if (!job) return { status: 'idle' };

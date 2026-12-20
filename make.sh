@@ -43,9 +43,16 @@ if [[ "$music_dir" == //* ]]; then
   fi
 fi
 
+# 利用者が .env に足した送信元の許可一覧は、作り直しても残す。
+existing_cors_allow_origins="$(grep -E '^CORS_ALLOW_ORIGINS=' .env 2>/dev/null || true)"
+
 cat > .env <<ENV
 MUSIC_DIR=${resolved_music_dir}
 ENV
+
+if [[ -n "$existing_cors_allow_origins" ]]; then
+  printf '%s\n' "$existing_cors_allow_origins" >> .env
+fi
 
 mkdir -p backend-node/config frontend/config audio_pulse music
 

@@ -94,6 +94,13 @@ export default {
         message.open();
         message.close(500);
       });
+      updateSetting.httpRequestor.addEventListener('error', (event) => {
+        // DB に接続できない値などはバックエンドが保存しないので、理由を出して入力を直してもらう。
+        const failure = new MessageButtonWindow();
+        failure.value = event.detail?.response?.detail || 'Could not update the settings.';
+        failure.addItem('Close', () => failure.close());
+        failure.open();
+      });
       updateSetting.execute();
     },
     updateWebConnection() {

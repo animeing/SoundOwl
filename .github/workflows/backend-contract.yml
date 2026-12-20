@@ -78,6 +78,12 @@ jobs:
         run: |
           docker compose config | grep -F 'SOUND_PATH: /music/contract-fixture'
 
+      - name: Check CORS_ALLOW_ORIGINS defaults to * and can be set from .env
+        run: |
+          test "$(docker compose config --format json | jq -r '.services.backend.environment.CORS_ALLOW_ORIGINS')" = '*'
+          printf 'CORS_ALLOW_ORIGINS=*,http://soundowl.lan\n' > "$RUNNER_TEMP/cors.env"
+          test "$(docker compose --env-file "$RUNNER_TEMP/cors.env" config --format json | jq -r '.services.backend.environment.CORS_ALLOW_ORIGINS')" = '*,http://soundowl.lan'
+
       - name: Start database and Redis
         env:
           MUSIC_DIR: ${{ github.workspace }}/test_scripts/fixtures/music
@@ -227,7 +233,7 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      - name: Run playlist browser-to-database tests
+      - name: Run browser-to-database tests (playlist, origin check)
         working-directory: frontend
         run: npx playwright test --config playwright.real-db.config.mjs
 
