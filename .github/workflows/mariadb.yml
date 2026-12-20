@@ -42,6 +42,12 @@ jobs:
     - name: Apply initial SQL
       run: $MYSQL test_db < parts/setup/db/soundowl_table_mysql.sql
 
+    - name: Apply play history retention SQL
+      run: |
+        # Run it twice: existing databases may receive it more than once.
+        $MYSQL test_db < parts/setup/db/play_history_retention.sql
+        $MYSQL test_db < parts/setup/db/play_history_retention.sql
+
     - name: Verify tables, triggers and views
       run: |
         extract() { grep -oP "$1" parts/setup/db/soundowl_table_mysql.sql; }
@@ -64,3 +70,11 @@ jobs:
         test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA='test_db' AND TABLE_NAME='sound_play_history' AND PARTITION_NAME='p_initial'")" = 1
         test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA='test_db' AND EVENT_NAME='manage_partitions_event'")" = 0
         test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='test_db' AND ROUTINE_NAME='manage_partitions_and_compact_ids'")" = 0
+
+    - name: Verify the retention event keeps the only partition and deletes old rows
+      run: |
+        test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA='test_db' AND EVENT_NAME='delete_expired_play_history_event' AND STATUS='ENABLED' AND INTERVAL_VALUE='1' AND INTERVAL_FIELD='DAY'")" = 1
+        $MYSQL -D test_db -e "INSERT INTO sound_play_history (sound_hash, play_date) VALUES ('retention-initial', '2022-06-01 10:00:00')"
+        $MYSQL -D test_db -e "CALL delete_expired_play_history()"
+        test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA='test_db' AND TABLE_NAME='sound_play_history' AND PARTITION_NAME='p_initial'")" = 1
+        test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash='retention-initial'")" = 0
