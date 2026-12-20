@@ -57,6 +57,18 @@ MariaDB（3306）と Redis（6379）は、サーバー自身からの管理・�
 4. Sound Regist を実行して、音楽ファイルを DB に登録します。
 5. Loudness normalization を使う場合は、解析処理が完了するまで待ちます。
 
+### 再生履歴の保持期間
+
+再生履歴は1年分だけ残します。1年より古い履歴は、MariaDB のイベント `delete_expired_play_history_event` が毎日 3 時に消します（再生回数は消えません）。
+
+- Docker Compose では DB のイベントスケジューラを ON にしています。Docker を使わない場合は、MariaDB の設定で `event_scheduler=ON` にしてください。
+- 新しく作る DB には、セットアップ（Docker の初期化またはセットアップ画面）でイベントが作られます。
+- 既に使っている DB には、次のコマンドで1回だけイベントを作ります（何度流しても同じ結果です）。
+
+```bash
+docker compose exec -T db mariadb -uroot -psound sound < parts/setup/db/play_history_retention.sql
+```
+
 ## 開発
 
 バックエンドのテストとフロントエンドのビルドは次のコマンドで確認できます。
