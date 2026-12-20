@@ -7,7 +7,7 @@ class AudioWorker {
    * repository:{findSoundByHash:Function,updateLoudness:Function,updateBpm?:Function},
    * analyzeLoudness:Function,analyzeBpm?:((filePath:string)=>Promise<{bpm:number|null}>)|null,
    * failureStore?:{record:Function,resolve:Function}|null,
-   * lockService?:{beginStep2:()=>()=>void}|null,onDataChanged?:(()=>void)|null}} dependencies
+   * lockService?:{beginStep2:()=>()=>void,enterDatabaseWork?:()=>((()=>void)|null)}|null,onDataChanged?:(()=>void)|null}} dependencies
    * onDataChanged は解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使います。
    * analyzeBpm を渡すと、音量の解析に続けて曲のテンポ（BPM）も測って保存します。
    * bpm_only の付いたジョブ（登録済みで BPM が未計測の曲）では、音量は測り直さず BPM だけを測ります。
@@ -22,8 +22,23 @@ class AudioWorker {
     this.onDataChanged = onDataChanged;
   }
 
-  /** Claim one job. A crash leaves it in the processing list for startup recovery. */
+  /**
+   * Claim one job unless the DB connection is being switched from the settings page.
+   * The DB work is recorded before the claim, so a switch waits for this job instead of
+   * letting it read the old DB and write the new one.
+   */
   async processOne(timeoutSeconds = 5) {
+    const leaveDatabase = this.lockService?.enterDatabaseWork ? this.lockService.enterDatabaseWork() : () => {};
+    if (!leaveDatabase) return { status: 'idle' };
+    try {
+      return await this.processClaimedJob(timeoutSeconds);
+    } finally {
+      leaveDatabase();
+    }
+  }
+
+  /** Claim one job. A crash leaves it in the processing list for startup recovery. */
+  async processClaimedJob(timeoutSeconds) {
     const job = await this.redis.popAudioProcessing(timeoutSeconds);
     if (!job) return { status: 'idle' };
 

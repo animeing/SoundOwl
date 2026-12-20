@@ -18,6 +18,40 @@ class SoundRedis {
    */
   constructor(client) {
     this.client = client;
+    /** アルバム cache のキーに付ける接続先 DB ごとの接頭辞。空なら従来どおりアルバムの hash だけ。 */
+    this.cacheNamespace = '';
+  }
+
+  /**
+   * アルバム cache を接続先 DB ごとに分けます。アルバムの hash は DB が違っても同じになり得るため、
+   * DB を切り替えた後に前の DB の画像を返さないようにします。
+   * @param {string} namespace 接続先 DB を表す接頭辞。
+   * @returns {void}
+   */
+  setCacheNamespace(namespace) {
+    this.cacheNamespace = String(namespace || '');
+  }
+
+  /**
+   * @param {string} key アルバムの hash。
+   * @param {string} [namespace=this.cacheNamespace] キーに付ける接頭辞。
+   * @returns {string} 接続先 DB の接頭辞を付けた cache のキー。
+   */
+  albumCacheKey(key, namespace = this.cacheNamespace) {
+    return namespace ? `${namespace}:${key}` : key;
+  }
+
+  /**
+   * 呼んだ時点の接続先 DB の接頭辞に固定したアルバム cache を返します。
+   * 読込の途中で DB が切り替わっても、前の DB から読んだ値を切替後の DB のキーへ書かないようにします。
+   * @returns {{getCachedAlbum:(key:string)=>Promise<Record<string, unknown>|null>,cacheAlbum:(key:string,value:Record<string, unknown>,ttlSeconds?:number)=>Promise<any>}} 接頭辞を固定した cache 操作。
+   */
+  albumCacheScope() {
+    const namespace = this.cacheNamespace;
+    return {
+      getCachedAlbum: (key) => this.getCachedAlbum(key, namespace),
+      cacheAlbum: (key, value, ttlSeconds) => this.cacheAlbum(key, value, ttlSeconds, namespace),
+    };
   }
 
   /** @returns {Promise<void>} 未接続の場合だけ Redis へ接続します。 */
@@ -50,6 +84,18 @@ class SoundRedis {
       'BLMOVE', AUDIO_QUEUE, AUDIO_PROCESSING, 'RIGHT', 'LEFT', String(timeoutSeconds),
     ]);
     return payload ? JSON.parse(payload) : null;
+  }
+
+  /**
+   * 解析待ちと解析中のジョブ数を返します。ジョブは接続中の DB の曲を指すため、DB の切替前に確かめます。
+   * @returns {Promise<number>} 待ち行列と処理中リストの合計件数。
+   */
+  async countAudioProcessing() {
+    const [waiting, processing] = await Promise.all([
+      this.client.sendCommand(['LLEN', AUDIO_QUEUE]),
+      this.client.sendCommand(['LLEN', AUDIO_PROCESSING]),
+    ]);
+    return Number(waiting || 0) + Number(processing || 0);
   }
 
   /** Remove a job only after its DB update or durable failure record is complete. */
@@ -91,17 +137,17 @@ class SoundRedis {
    * @param {number} [ttlSeconds=3600] cache の TTL 秒数。
    * @returns {Promise<any>} Redis の set コマンド結果。
    */
-  async cacheAlbum(key, value, ttlSeconds = 3600) {
+  async cacheAlbum(key, value, ttlSeconds = 3600, namespace = this.cacheNamespace) {
     const payload = JSON.stringify(serializeAlbumCache(value));
     if (this.client.setEx) {
-      return this.client.setEx(key, ttlSeconds, payload);
+      return this.client.setEx(this.albumCacheKey(key, namespace), ttlSeconds, payload);
     }
-    return this.client.setex(key, ttlSeconds, payload);
+    return this.client.setex(this.albumCacheKey(key, namespace), ttlSeconds, payload);
   }
 
   /** @param {string} key Redis cache key。 @returns {Promise<Record<string, any>|null>} 復元済み album cache。未登録の場合は null。 */
-  async getCachedAlbum(key) {
-    const payload = await this.client.get(key);
+  async getCachedAlbum(key, namespace = this.cacheNamespace) {
+    const payload = await this.client.get(this.albumCacheKey(key, namespace));
     return payload ? deserializeAlbumCache(JSON.parse(payload)) : null;
   }
 
