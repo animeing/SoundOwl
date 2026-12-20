@@ -15,18 +15,53 @@ import { measureBpm } from './bpmMeasurement.js';
  * @returns {Promise<{bpm:number|null}>} 推定した BPM。拍が見つからない曲は null。
  */
 
+/**
+ * 音量を解析する関数（audio/ffmpeg.js の analyzeLoudness）。ffmpeg が音声を読めない時は reject する。
+ * @callback AnalyzeLoudness
+ * @param {string} filePath 解析する音声ファイルのパス。
+ * @returns {Promise<{mean_volume:number|null,max_volume:number|null,raw:string}>} 平均音量・最大音量（dB、取れない時は null）と ffmpeg の出力。
+ */
+
+/**
+ * 解析キュー（redis/soundRedis.js の SoundRedis）のうち、ワーカーが使う操作。
+ * @typedef {object} AudioAnalysisQueue
+ * @property {(timeoutSeconds:number)=>Promise<AudioAnalysisJob|null>} popAudioProcessing ジョブを1件取り出して処理中にする。待っても無ければ null。
+ * @property {(job:AudioAnalysisJob)=>Promise<void>} acknowledgeAudioProcessing 処理を終えたジョブを処理中から消す。
+ * @property {(job:AudioAnalysisJob)=>Promise<void>} requeueAudioProcessing 処理中のジョブを待ちへ戻す。
+ */
+
+/**
+ * 曲の保存先（db/soundOwlRepository.js の SoundOwlRepository）のうち、ワーカーが使う操作。
+ * @typedef {object} AudioAnalysisSoundStore
+ * @property {(soundHash:string)=>Promise<{sound_hash:string,data_link:string}|null>} findSoundByHash sound_hash の曲を取得する。無ければ null。
+ * @property {(soundHash:string,meanVolume:number)=>Promise<void>} updateLoudness 平均音量（loudness_target）を保存する。
+ * @property {(soundHash:string,bpm:number)=>Promise<void>} [updateBpm] BPM を保存する。analyzeBpm を渡す時に必要。
+ */
+
+/**
+ * 登録失敗の記録先（db/registrationFailureStore.js の RegistrationFailureStore）のうち、ワーカーが使う操作。
+ * @typedef {object} AudioAnalysisFailureStore
+ * @property {(step:number,target:string,reason:string)=>Promise<void>} record 段階 step で target の処理に失敗したことを記録する。
+ * @property {(step:number,target:string)=>Promise<void>} resolve 段階 step の target の失敗の記録を消す。
+ */
+
+/**
+ * 解析ワーカーに渡す部品。
+ * @typedef {object} AudioWorkerDependencies
+ * @property {AudioAnalysisQueue} redis 解析キュー。
+ * @property {AudioAnalysisSoundStore} repository 曲の保存先。
+ * @property {AnalyzeLoudness} analyzeLoudness 音量を解析する関数。
+ * @property {AnalyzeBpm|null} [analyzeBpm=null] 渡すと、音量の解析に続けて曲のテンポ（BPM）も測って保存する。
+ * bpm_only の付いたジョブ（AudioAnalysisJob）では、音量は測り直さず BPM だけを測る。null の時は BPM を測らない。
+ * @property {AudioAnalysisFailureStore|null} [failureStore=null] 登録失敗の記録先。
+ * @property {{beginStep2:()=>()=>void}|null} [lockService=null] 解析中の状態を知らせる仕組み。beginStep2 は解析の開始を知らせ、終了を知らせる関数を返す。
+ * @property {(()=>void)|null} [onDataChanged=null] 解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使う。
+ */
+
 /** Process claimed audio jobs and keep unfinished work recoverable. */
 class AudioWorker {
   /**
-   * @param {object} dependencies 解析ワーカーが使う部品。
-   * @param {{popAudioProcessing:Function,acknowledgeAudioProcessing:Function,requeueAudioProcessing:Function}} dependencies.redis 解析キュー。
-   * @param {{findSoundByHash:Function,updateLoudness:Function,updateBpm?:(soundHash:string,bpm:number)=>Promise<void>}} dependencies.repository 曲の保存先。
-   * @param {Function} dependencies.analyzeLoudness 音量を解析する関数。
-   * @param {AnalyzeBpm|null} [dependencies.analyzeBpm=null] 渡すと、音量の解析に続けて曲のテンポ（BPM）も測って保存する。
-   * bpm_only の付いたジョブ（AudioAnalysisJob）では、音量は測り直さず BPM だけを測る。null の時は BPM を測らない。
-   * @param {{record:Function,resolve:Function}|null} [dependencies.failureStore=null] 登録失敗の記録先。
-   * @param {{beginStep2:()=>()=>void}|null} [dependencies.lockService=null] 解析中の状態を知らせる仕組み。
-   * @param {(()=>void)|null} [dependencies.onDataChanged=null] 解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使う。
+   * @param {AudioWorkerDependencies} dependencies 解析ワーカーが使う部品。各部品の型は AudioWorkerDependencies を参照。
    */
   constructor({ redis, repository, analyzeLoudness, analyzeBpm = null, failureStore = null, lockService = null, onDataChanged = null }) {
     this.redis = redis;
