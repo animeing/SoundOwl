@@ -13,7 +13,7 @@ function recordingLogger() {
   return { errors, error: (...args) => errors.push(args) };
 }
 
-test('measureBpm saves the measured BPM for the sound', async () => {
+test('measureBpm: 解析が 128 BPM を返す → その曲の bpm に 128 を保存し saved を返す', async () => {
   const saved = [];
   const result = await measureBpm({
     analyzeBpm: async (filePath) => (filePath === '/music/a.flac' ? { bpm: 128 } : assert.fail(filePath)),
@@ -25,7 +25,7 @@ test('measureBpm saves the measured BPM for the sound', async () => {
   assert.deepEqual(saved, [['h', 128]]);
 });
 
-test('measureBpm saves 0 when the song has no measurable beat, so it is not measured again', async () => {
+test('measureBpm: 解析が null（拍が無い）を返す → 未計測と区別する 0 を保存し、次の登録で測り直さない', async () => {
   const saved = [];
   const result = await measureBpm({
     analyzeBpm: async () => ({ bpm: null }),
@@ -38,7 +38,7 @@ test('measureBpm saves 0 when the song has no measurable beat, so it is not meas
   assert.deepEqual(saved, [['h', 0]]);
 });
 
-test('measureBpm leaves the column empty and reports failure when analysis or saving fails', async () => {
+test('measureBpm: 解析の失敗・保存の失敗 → 例外を投げず failed を返し、ログに出す（bpm は空のまま）', async () => {
   const logger = recordingLogger();
   const analysisFailed = await measureBpm({
     analyzeBpm: async () => { throw new Error('ffmpeg failed'); },
@@ -61,7 +61,7 @@ test('measureBpm leaves the column empty and reports failure when analysis or sa
   assert.equal(logger.errors[0][1], '/music/broken.mp3');
 });
 
-test('measureBpm uses console.error by default', async () => {
+test('measureBpm: ロガーを渡さずに失敗 → console.error にログを出す', async () => {
   const original = console.error;
   const errors = [];
   console.error = (...args) => errors.push(args);
@@ -78,7 +78,7 @@ test('measureBpm uses console.error by default', async () => {
   assert.equal(errors.length, 1);
 });
 
-test('needsBpmMeasurement is true only for a sound whose bpm column is empty', () => {
+test('needsBpmMeasurement: bpm が null の曲だけ true（計測済み・列の無い DB の行・行なしは false）', () => {
   assert.equal(needsBpmMeasurement({ bpm: null }), true);
   assert.equal(needsBpmMeasurement({ bpm: '128.0' }), false);
   assert.equal(needsBpmMeasurement({ bpm: '0.0' }), false);
@@ -87,13 +87,13 @@ test('needsBpmMeasurement is true only for a sound whose bpm column is empty', (
   assert.equal(needsBpmMeasurement(null), false);
 });
 
-test('bpmOnlyJob asks the analysis worker for BPM only', () => {
+test('bpmOnlyJob: 登録済みの曲 → BPM だけを測る（bpm_only）解析ジョブを作る', () => {
   assert.deepEqual(bpmOnlyJob({ sound_hash: 'h', data_link: '/music/a.mp3', bpm: null }), {
     file_path: '/music/a.mp3', hash: 'h', bpm_only: true,
   });
 });
 
-test('queueBpmMeasurement queues a BPM-only job and reports a queue failure without throwing', async () => {
+test('queueBpmMeasurement: キューに積めれば true、積めなければ例外を投げず false を返す', async () => {
   const jobs = [];
   const sound = { sound_hash: 'h', data_link: '/music/a.mp3', bpm: null };
   assert.equal(await queueBpmMeasurement({ enqueueAudioProcessing: async (job) => jobs.push(job) }, sound), true);

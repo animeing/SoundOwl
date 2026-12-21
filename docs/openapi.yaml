@@ -889,12 +889,6 @@ components:
             - number
             - string
             - "null"
-        bpm:
-          description: 曲のテンポ。null は未計測、0 は測ったがテンポを決められなかった曲。MariaDB の decimal のため文字列で返ることがある。
-          type:
-            - number
-            - string
-            - "null"
     PlaylistCreateRequest:
       type: object
       required: [method, playlist_name, sounds]

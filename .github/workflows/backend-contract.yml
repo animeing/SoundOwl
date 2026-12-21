@@ -182,16 +182,42 @@ jobs:
           SOUNDOWL_CONTRACT_MODE: fixture
         run: node --test backend-node/integration/play-history.test.mjs
 
-      - name: Restore fixture data for BPM registration tests
+      - name: Write BPM fixture songs
+        run: node test_scripts/fixtures/bpm_fixture_audio.mjs test_scripts/fixtures/music/contract-fixture
+
+      # The contract suite recreated the schema with setup_database_table, so sound_link.bpm comes from CREATE TABLE here.
+      - name: Restore fixture data for BPM registration tests on a newly created database
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
 
-      - name: Verify registration measures BPM and stores it in MariaDB
+      - name: Verify BPM registration on a newly created database
         env:
           SOUNDOWL_CONTRACT_MODE: fixture
           SOUNDOWL_BASE_URL: http://127.0.0.1:3000
+          SOUNDOWL_BPM_DB: new
+        run: node --test backend-node/integration/bpm.test.mjs
+
+      - name: Reproduce an existing database whose bpm column the backend adds on startup
         run: |
-          node test_scripts/fixtures/bpm_fixture_audio.mjs test_scripts/fixtures/music/contract-fixture
-          node --test backend-node/integration/bpm.test.mjs
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
+          docker compose restart backend
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
+
+      - name: Restore fixture data for BPM registration tests on the migrated database
+        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+
+      - name: Verify BPM registration on the migrated database
+        env:
+          SOUNDOWL_CONTRACT_MODE: fixture
+          SOUNDOWL_BASE_URL: http://127.0.0.1:3000
+          SOUNDOWL_BPM_DB: migrated
+        run: node --test backend-node/integration/bpm.test.mjs
 
       - name: Remove BPM fixture songs
         if: always()
