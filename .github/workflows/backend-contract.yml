@@ -54,6 +54,9 @@ jobs:
       - name: Check origin check unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:origin --prefix backend-node
 
+      - name: Check exclusion path check unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:exclusion --prefix backend-node
+
       - name: Create fixture files and settings
         run: |
           mkdir -p test_scripts/fixtures/music/contract-fixture api/lock parts backend-node/config

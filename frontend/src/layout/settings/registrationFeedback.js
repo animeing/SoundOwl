@@ -88,12 +88,36 @@ function showSoundRegistrationFailures(failures, failedCount) {
  * @returns {void} 確認ボタン付きの通知を表示する。
  */
 export function showSoundRegistrationError(response) {
+  showErrorNotice(response, 'Could not register sounds. Check the Sound Directory and try again.');
+}
+
+/**
+ * 設定保存 API の失敗（正規表現として使えない除外パスなど）を表示する。
+ * @param {{detail?:string}|null|undefined} response API のエラー応答。
+ * @returns {void} 確認ボタン付きの通知を表示する。
+ */
+export function showSettingUpdateError(response) {
+  showErrorNotice(response, 'Could not save the settings. Try again.');
+}
+
+/**
+ * 正規表現として使えない除外パスがあるため、保存・セットアップを始めなかったことを知らせる。
+ * @returns {void} 確認ボタン付きの通知を表示する。
+ */
+export function showInvalidExclusionPaths() {
+  showErrorNotice(null, 'Some exclusion paths are not valid regular expressions. Fix the marked entries and try again.');
+}
+
+/**
+ * API が返した公開用 detail を優先し、無ければ既定の文言で通知する。
+ * @param {{detail?:string}|null|undefined} response API のエラー応答。
+ * @param {string} fallback detail が無いときの文言。
+ * @returns {void} 確認ボタン付きの通知を表示する。
+ */
+function showErrorNotice(response, fallback) {
   const detail = response?.detail;
-  const message = typeof detail === 'string' && detail.trim()
-    ? detail
-    : 'Could not register sounds. Check the Sound Directory and try again.';
   const notification = new MessageButtonWindow();
-  notification.value = message;
+  notification.value = typeof detail === 'string' && detail.trim() ? detail : fallback;
   notification.addItem('Close', () => notification.close());
   notification.open();
 }

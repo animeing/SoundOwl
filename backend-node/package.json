@@ -8,7 +8,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:coverage:bpm": "vitest run --coverage --config vitest.bpm-coverage.config.js",
-    "test:coverage:origin": "vitest run --coverage --config vitest.origin-coverage.config.js"
+    "test:coverage:origin": "vitest run --coverage --config vitest.origin-coverage.config.js",
+    "test:coverage:exclusion": "vitest run --coverage --config vitest.exclusion-coverage.config.js"
   },
   "engines": {
     "node": ">=26 <27"
