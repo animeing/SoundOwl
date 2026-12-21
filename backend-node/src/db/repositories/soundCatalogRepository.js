@@ -227,6 +227,17 @@ class SoundCatalogRepository {
   async updateLoudness(soundHash, loudnessTarget) {
     await queryRows(this.db, 'UPDATE sound_link SET loudness_target = ? WHERE sound_hash = ?', [loudnessTarget, soundHash]);
   }
+
+  /**
+   * 音源のbpmを更新する。
+   *
+   * @param {string} soundHash 音源hash。
+   * @param {number} bpm 測ったテンポ。テンポを決められなかった曲は0。
+   * @returns {Promise<void>} 更新完了時にresolve。
+   */
+  async updateBpm(soundHash, bpm) {
+    await queryRows(this.db, 'UPDATE sound_link SET bpm = ? WHERE sound_hash = ?', [bpm, soundHash]);
+  }
 }
 
 /**

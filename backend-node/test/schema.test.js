@@ -39,6 +39,37 @@ test('createSchema creates database, uses it, and executes parsed statements in 
 });
 
 
+test('createSchema runs several schema files in the given order, including the retention event file', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-schema-'));
+  const tables = path.join(dir, 'tables.sql');
+  const retention = path.join(dir, 'retention.sql');
+  await fs.writeFile(tables, 'CREATE TABLE t (id int);');
+  await fs.writeFile(retention, 'DROP PROCEDURE IF EXISTS p;\nDELIMITER //\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND //\nDELIMITER ;\nCREATE EVENT e ON SCHEDULE EVERY 1 DAY DO CALL p();\n');
+  const calls = [];
+  await createSchema({ query: async (sql) => calls.push(sql) }, { schemaPath: [tables, retention], databaseName: 'sound' });
+  assert.deepEqual(calls.slice(2), [
+    'CREATE TABLE t (id int)',
+    'DROP PROCEDURE IF EXISTS p',
+    'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND',
+    'CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO CALL p()',
+  ]);
+});
+
+test('the shipped retention SQL splits into the expected statements', async () => {
+  const sql = await fs.readFile(new URL('../../parts/setup/db/play_history_retention.sql', import.meta.url), 'utf8');
+  const statements = splitMariaDbSql(sql);
+  assert.deepEqual(statements.map((statement) => statement.split('\n')[0]), [
+    'DROP EVENT IF EXISTS manage_partitions_event',
+    'DROP PROCEDURE IF EXISTS manage_partitions_and_compact_ids',
+    'DROP PROCEDURE IF EXISTS delete_expired_play_history',
+    'CREATE PROCEDURE delete_expired_play_history()',
+    'DROP EVENT IF EXISTS delete_expired_play_history_event',
+    'CREATE EVENT delete_expired_play_history_event',
+  ]);
+  assert.match(statements[3], /DELETE FROM sound_play_history WHERE play_date < v_cutoff;/);
+  assert.ok(statements.every((statement) => !/TRUNCATE/i.test(statement)));
+});
+
 test('databaseHasData ignores empty and missing tables and reports the first table with rows', async () => {
   const missing = Object.assign(new Error('missing'), { errno: 1146 });
   const queried = [];
