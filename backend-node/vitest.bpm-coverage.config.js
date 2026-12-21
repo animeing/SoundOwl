@@ -15,7 +15,7 @@ export default {
         'src/services/bpmMeasurement.js',
         'src/services/audioWorker.js',
       ],
-      reportsDirectory: './coverage-bpm',
+      reportsDirectory: './coverage/bpm',
       thresholds: {
         branches: 100,
         functions: 100,

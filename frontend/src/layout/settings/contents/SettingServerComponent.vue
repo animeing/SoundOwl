@@ -98,6 +98,7 @@ export default {
         message.open();
         message.close(500);
       });
+      // DB に接続できない値や正規表現として使えない除外パスはバックエンドが保存しないので、理由を出して入力を直してもらう。
       updateSetting.httpRequestor.addEventListener('error', event => showSettingUpdateError(event.detail?.response));
       updateSetting.execute();
     },

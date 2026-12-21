@@ -15,7 +15,6 @@
 # Test and coverage outputs
 /coverage/
 /backend-node/coverage/
-/backend-node/coverage-bpm/
 /backend-node/coverage-origin/
 /backend-node/coverage-exclusion/
 /test-results/

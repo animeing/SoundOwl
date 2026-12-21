@@ -7,7 +7,7 @@ import {
   pcmFromBuffer,
   refineLag,
 } from '../src/audio/bpm.js';
-import { createRandom, synthesizeSong } from '../../test_scripts/fixtures/bpm_fixture_audio.mjs';
+import { createRandom, synthesizeDrone, synthesizeSong } from '../../test_scripts/fixtures/bpm_fixture_audio.mjs';
 
 const RATE = ANALYSIS_SAMPLE_RATE;
 // 合成曲の推定は1曲あたり約1秒かかり、網羅計測中はさらに遅くなるため、既定の5秒より長く待つ。
@@ -27,7 +27,7 @@ function f32leBuffer(samples) {
   return buffer;
 }
 
-test('estimateBpm finds the tempo of songs with different drum patterns', SLOW, async () => {
+test('estimateBpm: 合成曲 128（毎拍キック）・92/120/150（ロック）・100（ハーフタイム）→ 正解の ±0.5 以内', SLOW, async () => {
   await assertTempo(128, { pattern: 'four' });
   await assertTempo(92, { pattern: 'rock' });
   await assertTempo(120, { pattern: 'rock' });
@@ -36,19 +36,19 @@ test('estimateBpm finds the tempo of songs with different drum patterns', SLOW, 
   await assertTempo(150, { pattern: 'rock' });
 });
 
-test('estimateBpm resolves a tempo between whole numbers to one decimal place', SLOW, async () => {
+test('estimateBpm: 合成曲 123.4 BPM → ±0.5 以内で、小数第1位までの値', SLOW, async () => {
   const estimated = await assertTempo(123.4, { pattern: 'rock' });
   assert.equal(Math.round(estimated * 10), estimated * 10);
 });
 
-test('estimateBpm still answers for a short song that fits two-beat refinement only', SLOW, async () => {
+test('estimateBpm: 7 秒・55 BPM（4拍分の補正が入らない短い曲）→ 2拍分で補正した数値を返す', SLOW, async () => {
   // 7秒・55 BPM では4拍分の周期が解析範囲の半分を超えるため、2拍分の周期で精度を上げる。
   const estimated = await estimateBpm(synthesizeSong(55, { sampleRate: RATE, seconds: 7, pattern: 'four' }), RATE);
   assert.equal(typeof estimated, 'number');
   assert.ok(estimated > 0);
 });
 
-test('estimateBpm returns null when there is no beat to measure', SLOW, async () => {
+test('estimateBpm: 5 秒の曲・無音・直流・白色雑音・不規則な雑音の塊 → null（拍が無い）', SLOW, async () => {
   const random = createRandom(7);
   // 6秒に満たない音源。
   assert.equal(await estimateBpm(synthesizeSong(120, { sampleRate: RATE, seconds: 5 }), RATE), null);
@@ -58,20 +58,63 @@ test('estimateBpm returns null when there is no beat to measure', SLOW, async ()
   assert.equal(await estimateBpm(new Float32Array(RATE * 20).fill(0.5), RATE), null);
   // 白色雑音には拍の周期が無い。
   assert.equal(await estimateBpm(Float32Array.from({ length: RATE * 30 }, () => (random() * 2 - 1) * 0.3), RATE), null);
+  // 不規則な間隔で鳴る雑音の塊は、音量は大きく揺れるが周期が無い。
+  const burstRandom = createRandom(3);
+  const bursts = new Float32Array(RATE * 30);
+  for (let position = 0; position < bursts.length;) {
+    const gap = Math.floor((0.05 + burstRandom() * 0.6) * RATE);
+    const length = Math.floor((0.02 + burstRandom() * 0.3) * RATE);
+    const level = 0.1 + burstRandom() * 0.5;
+    for (let index = 0; index < length && position + gap + index < bursts.length; index += 1) {
+      bursts[position + gap + index] = (burstRandom() * 2 - 1) * level;
+    }
+    position += gap + length;
+  }
+  assert.equal(await estimateBpm(bursts, RATE), null);
 });
 
-test('refineLag keeps the whole-frame lag when the autocorrelation is flat around it', () => {
+test('estimateBpm: 鳴り続ける和音・正弦波・のこぎり波 → null（持続音を拍と取り違えない）', SLOW, async () => {
+  // 鳴り続ける音（和音・正弦波・倍音の多いのこぎり波）。解析の窓と音の周期のずれで生じるごく小さな揺れを、拍と取り違えない。
+  assert.equal(await estimateBpm(synthesizeDrone({ sampleRate: RATE }), RATE), null);
+  assert.equal(await estimateBpm(synthesizeDrone({ sampleRate: RATE, frequencies: [440] }), RATE), null);
+  const sawtooth = Float32Array.from({ length: RATE * 20 }, (_, index) => {
+    let value = 0;
+    for (let harmonic = 1; harmonic * 110 < 5000; harmonic += 1) {
+      value += Math.sin((2 * Math.PI * harmonic * 110 * index) / RATE) / harmonic;
+    }
+    return value * 0.4;
+  });
+  assert.equal(await estimateBpm(sawtooth, RATE), null);
+});
+
+test('estimateBpm: -40 dB に下げた曲・強く潰した曲 → 正解の ±0.5 以内', SLOW, async () => {
+  // 音量の小さい曲（-40 dB）と、音圧を上げるために強く潰した曲でも、拍は持続音と区別できる。
+  const quiet = synthesizeSong(128, { sampleRate: RATE, seconds: 60, pattern: 'four' }).map((sample) => sample * 0.01);
+  assert.ok(Math.abs((await estimateBpm(quiet, RATE)) - 128) <= 0.5);
+  const limited = synthesizeSong(120, { sampleRate: RATE, seconds: 60, pattern: 'rock' }).map((sample) => Math.tanh(sample * 16) / Math.tanh(16));
+  assert.ok(Math.abs((await estimateBpm(limited, RATE)) - 120) <= 0.5);
+});
+
+test('estimateBpm: 大きな持続音に半分の音量のドラムを重ねた曲 → 128 ±0.5', SLOW, async () => {
+  // 全体の音量は持続音がほとんどを占めてほぼ揺れないが、キックやハイハットの帯域は揺れる。
+  const drone = synthesizeDrone({ sampleRate: RATE, seconds: 30, frequencies: [220] });
+  const song = synthesizeSong(128, { sampleRate: RATE, seconds: 30, pattern: 'four' });
+  const mixed = song.map((sample, index) => sample * 0.5 + drone[index]);
+  assert.ok(Math.abs((await estimateBpm(mixed, RATE)) - 128) <= 0.5);
+});
+
+test('refineLag: 一定の包絡（長い列・短い列）、拍間隔 40 → 40 のまま', () => {
   // 包絡が一定なら頂点の左右に傾きが無く、補正しない。長い列では4拍分、短い列では2拍分の周期で測る。
   assert.equal(refineLag(new Float32Array(2000).fill(1), 40), 40);
   assert.equal(refineLag(new Float32Array(300).fill(1), 40), 40);
 });
 
-test('pcmFromBuffer reads little-endian floats and ignores a trailing partial sample', () => {
+test('pcmFromBuffer: f32le の 0.5, -0.25 と端数2バイト → [0.5, -0.25]', () => {
   const buffer = Buffer.concat([f32leBuffer([0.5, -0.25]), Buffer.from([1, 2])]);
   assert.deepEqual(Array.from(pcmFromBuffer(buffer)), [0.5, -0.25]);
 });
 
-test('analyzeBpm decodes the first minutes as 11025 Hz mono float PCM with ffmpeg', SLOW, async () => {
+test('analyzeBpm: 128 BPM の曲 → ffmpeg に 11025 Hz モノラル f32le・先頭 120 秒を頼み、128 ±0.5 を返す', SLOW, async () => {
   const song = synthesizeSong(128, { sampleRate: RATE, seconds: 30, pattern: 'four' });
   let call;
   const result = await analyzeBpm('/music/song.flac', {
@@ -90,14 +133,14 @@ test('analyzeBpm decodes the first minutes as 11025 Hz mono float PCM with ffmpe
   assert.ok(Math.abs(result.bpm - 128) <= 0.5);
 });
 
-test('analyzeBpm returns null BPM for audio without a beat', async () => {
+test('analyzeBpm: 無音 → { bpm: null }', async () => {
   const result = await analyzeBpm('/music/silence.wav', {
     execFileImpl: (command, args, options, callback) => callback(null, f32leBuffer(new Float32Array(RATE * 10)), Buffer.alloc(0)),
   });
   assert.deepEqual(result, { bpm: null });
 });
 
-test('analyzeBpm rejects with the ffmpeg message, or the process error when ffmpeg printed nothing', async () => {
+test('analyzeBpm: ffmpeg の失敗 → stderr の内容、stderr が空ならプロセスのエラーで reject する', async () => {
   await assert.rejects(
     analyzeBpm('/music/broken.mp3', {
       execFileImpl: (command, args, options, callback) => callback(new Error('exit 1'), Buffer.alloc(0), Buffer.from('Invalid data found\n')),
@@ -112,7 +155,7 @@ test('analyzeBpm rejects with the ffmpeg message, or the process error when ffmp
   );
 });
 
-test('analyzeBpm rejects when the decoded output cannot be read as PCM', async () => {
+test('analyzeBpm: Buffer でない出力 → TypeError で reject する', async () => {
   await assert.rejects(
     analyzeBpm('/music/song.mp3', {
       execFileImpl: (command, args, options, callback) => callback(null, 'not a buffer', ''),

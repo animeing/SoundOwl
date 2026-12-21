@@ -12,7 +12,7 @@
   "scenarios": {
     "used": {
       "current": "曲のテンポは保存されない。",
-      "proposed": "Step2 で音量を測った後に、同じ曲の先頭最大2分を ffmpeg で 11025 Hz モノラルに変換し、スペクトルの増加量の自己相関から BPM を推定して sound_link.bpm（decimal(5,1)）に保存する。拍の周期が見つからない曲（拍の無い曲・6秒未満の音源・無音）は 0 を保存し、NULL（未計測）と区別する。曲の API 応答に bpm が加わる。",
+      "proposed": "Step2 で音量を測った後に、同じ曲の先頭最大2分を ffmpeg で 11025 Hz モノラルに変換し、スペクトルの増加量の自己相関から BPM を推定して sound_link.bpm（decimal(5,1)）に保存する。拍の周期が見つからない曲（拍の無い曲・鳴り続ける持続音・6秒未満の音源・無音）は 0 を保存し、NULL（未計測）と区別する。曲の API 応答に bpm が加わる。",
       "tradeoff": "1曲ごとに ffmpeg の変換が1回増える。手元の CPU（Xeon 2.1 GHz）で、2分の曲の推定に約0.85秒、合成曲の WAV で ffmpeg 込み約0.4〜0.5秒かかり、メモリは1曲あたり約5MB 使う。推定は 120 BPM 付近を優先する重みで倍・半分を選ぶため、合成曲で 85〜150 BPM は正しく、それより遅い・速い曲は倍・半分（160 BPM 以上の半分の刻みでは 2/3）と読むことがある。"
     },
     "unused": {
@@ -41,11 +41,11 @@
       "tradeoff": "重なったジョブは同じ値を2回保存するだけで、結果は変わらない。重複を防ぐ仕組みは足さない（状態を増やす費用に見合わないため）。"
     }
   },
-  "costs": "bpm 列（schema SQL と起動時の ALTER）、BPM 推定（src/audio/bpm.js、外部ライブラリ無しの FFT と自己相関）、計測・キュー投入（src/services/bpmMeasurement.js）、解析ワーカーと全体登録への組み込み、OpenAPI と契約テストへの bpm の追加。テストは単体（推定・列追加・計測・ワーカー・登録・保存）、C0・C1 100% の確認（vitest.bpm-coverage.config.js）、実 MariaDB と backend コンテナでの結合試験（integration/bpm.test.mjs）、列が無い既存 DB の再現。すべて既存の Backend Contract CI で実行する。",
+  "costs": "bpm 列（schema SQL と起動時の ALTER）、BPM 推定（src/audio/bpm.js、npm の fft.js による FFT と自己相関）、計測・キュー投入（src/services/bpmMeasurement.js）、解析ワーカーと全体登録への組み込み、OpenAPI と契約テストへの bpm の追加。テストは単体（推定・列追加・計測・ワーカー・登録・保存）、C0・C1 100% の確認（vitest.bpm-coverage.config.js）、実 MariaDB と backend コンテナでの結合試験（integration/bpm.test.mjs）、列が無い既存 DB の再現。すべて既存の Backend Contract CI で実行する。",
   "decision": "adopt",
   "performance_claim": false,
-  "rationale": "利用者の依頼どおり列を足して登録時に測る。解析は既存の Step2（音量解析）と同じキューで行い、API の応答を待たせない。既存の曲はデータを消さずに列を足し、利用者が登録を押した時に BPM だけを測るので、起動時に重い処理を勝手に始めない。テンポ解析のライブラリは足さず、保守する依存を増やさない。",
-  "comparison_result": "現状（BPM 無し）と比べ、合成曲で 85〜150 BPM を ±0.5 BPM 以内（128・92・120・100・150・123.4 を確認）で推定し、ffmpeg 経由の WAV・MP3 でも 128・92 を返した。拍の無い音（無音・直流・白色雑音・短い音源）は null（保存は 0）になる。登録・音量解析は BPM の失敗で結果が変わらないことを単体テストで確認した。",
+  "rationale": "利用者の依頼どおり列を足して登録時に測る。解析は既存の Step2（音量解析）と同じキューで行い、API の応答を待たせない。既存の曲はデータを消さずに列を足し、利用者が登録を押した時に BPM だけを測るので、起動時に重い処理を勝手に始めない。テンポ解析のライブラリは足さない。FFT は利用者の指示（信頼のおける実装に寄せる）で、自作をやめて広く使われている npm の fft.js（MIT、依存なし）にした。",
+  "comparison_result": "現状（BPM 無し）と比べ、合成曲で 85〜150 BPM を ±0.5 BPM 以内（128・92・120・100・150・123.4 を確認）で推定し、ffmpeg 経由の WAV・MP3 でも 128・92 を返した。拍の無い音（無音・直流・白色雑音・短い音源、鳴り続ける和音・正弦波・のこぎり波）は null（保存は 0）になる。#551 のマージ後に結合試験を全パターンでやり直し、鳴り続ける和音に 142.5 などの偽の BPM が付く不具合を見つけて直した。登録・音量解析は BPM の失敗で結果が変わらないことを単体テストで確認した。",
   "unresolved": [],
   "next_check": "完了の照合は completion に記録した。",
   "evidence": [
@@ -73,6 +73,16 @@
       "kind": "test",
       "reference": "backend-node/integration/bpm.test.mjs, .github/workflows/backend-contract.yml",
       "finding": "実際の backend コンテナ（ffmpeg）・Redis・MariaDB で、テンポの分かっている曲を登録し、正しい BPM が DB に入ることを CI で確かめる。列の無い既存 DB に起動時に列が足されることも CI で確かめる。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/bpm.test.js、手元の Node 22 と ffmpeg（test_scripts/fixtures/bpm_fixture_audio.mjs の持続音）",
+      "finding": "#551 時点の推定では、20 秒の和音（110・164.8・220 Hz）が 139.7〜142.5、440 Hz の正弦波が 114.9、110 Hz ののこぎり波が 112.3 BPM と出た。解析窓と音の周期のずれでスペクトルに規則正しいごく小さな揺れが生じ、自己相関を揺れの大きさで割るため拍と取り違える。約21 Hz〜5.5 kHz を1オクターブずつ7帯域に分け、最大の帯域から 40 dB 以内の帯域について約1秒より短い間の音量の揺れ（dB の二乗平均平方根）を測ると、持続音は最大 0.81 dB、拍のある曲はどれかの帯域が 4 dB 以上（-40 dB に下げた曲、tanh で 16 倍に潰した曲、大きな持続音に半分の音量のドラムを重ねた曲を含む）だった。全体の音量だけで見る最初の案は、大きな持続音にドラムを重ねた曲（全体の揺れ約 0.19 dB）のテンポも捨ててしまう（Codex の指摘、手元で再現）ため採らなかった。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/integration/bpm.test.mjs、.github/workflows/backend-contract.yml",
+      "finding": "結合試験を、曲の状態（未登録・登録済みで未計測・登録済みで計測済み）× 音源（拍あり・拍の無い持続音・ffmpeg が読めない音源）の9通りに広げ、スキーマで作った DB と、backend が起動時に列を足した DB の両方で実行する。"
     }
   ],
   "completion": {
@@ -112,13 +122,31 @@
         "delivered": "新しい CI は作らず、既存の Backend Contract（docker-image.yml の build-and-test の前提）に網羅確認・列追加の確認・結合試験の手順を足した。",
         "evidence": "PR #551 の build-and-test と backend-contract-test / contract が成功し、追加した手順もその中で実行された。",
         "status": "met"
+      },
+      {
+        "requested": "#551 の結合テストをやり直し、修正を PR にする（取り消しの PR は作らない）",
+        "delivered": "結合試験を全18パターン（DB 2種 × 曲の状態3 × 音源3）に広げて CI で実行する形にし、見つかった持続音の偽 BPM を直した。履歴 API の説明から、実際には返らない bpm を外した。",
+        "evidence": "CI の Backend Contract（8c3bff4、run 50515766676）で『Verify BPM registration on a newly created database』と『Verify BPM registration on the migrated database』がともに成功し、9音源すべてが期待どおりの値になった。同じ実行で bpm.js を含む4ファイルの C0・C1 が 100%。手元では、合成した持続音3種が null、拍のある曲（-40 dB、強く潰した曲、大きな持続音に重ねたドラムを含む）が正解の ±0.5 以内、結合用の9音源を ffmpeg 経由で解析して拍あり 128・92・120、持続音 null、読めない音源は reject になることを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "#551 へのレビュー指摘（2026-12-19、30件）を直す: 変数名・コメント・定数の根拠・マジックナンバー・関数の長さとネスト・型の明示・テスト名・カバレッジの出力先",
+        "delivered": "bpm.js を役割ごとの関数（スペクトルの計算、窓、重み、帯域、移動平均、拍の間隔の選択、重み、補正）に分け、FFT を fft.js に分けて長さを2のべき乗に限る検査を付けた。窓の長さ・ずらし幅はビットシフトで2のべき乗と連動にし、MIN_BPM・MAX_BPM・テンポの重み・その他の数値に根拠のコメントと名前を付け、index・sum・value などの変数名を中身の分かる名前にし、ループは ++ にした。AudioWorker の依存とジョブに型（typedef）を付け、BPM のテスト名を「対象: 条件 → 確認すること」にした。網羅の出力先を coverage/bpm にして .gitignore の行を消した。",
+        "evidence": "手元で bpm.test.js・fft.test.js（FFT を定義どおりの DFT と照合、2のべき乗でない長さは RangeError）・bpm-measurement・worker-bpm・sound-link-columns・sound-bpm-repository の単体テストが成功し、結合用9音源と合成の持続音・ドラムの推定結果が整理前と同じだった。CI の網羅確認に fft.js を加えた。",
+        "status": "met"
+      },
+      {
+        "requested": "#557 へのレビュー指摘（2026-12-20）: 自作の FFT ではなく信頼のおける実装に寄せる",
+        "delivered": "自作の src/audio/fft.js と test/fft.test.js を消し、npm の fft.js 4.0.4（indutny 作、MIT、依存なし）の realTransform で各窓の周波数成分を求めるようにした。網羅確認の対象から fft.js を外した。",
+        "evidence": "手元で bpm.test.js の13件が成功し、bpm.js の C0・C1 が 100%。置き換え前後で、結合用9音源（拍あり 128・92・120、持続音 null、読めない音源は reject）と合成のクリック音6種（70〜175 BPM）の推定値がすべて同じだった。",
+        "status": "met"
       }
     ],
     "review": {
-      "challenge": "既存の約1.2万曲で更新時に重い処理が勝手に始まらないか、BPM の失敗で登録や音量解析が失敗扱いにならないか、解析で API が止まらないか、列が無い既存 DB で落ちないか、倍・半分の取り違え、網羅計測の時間切れを反証した。",
-      "finding": "起動時は列を足すだけで計測は始めない。BPM の失敗はログのみ。解析は 256 フレームごとに処理を譲り待ちは最大約42ms。列が無い行では bpm が undefined になり計測を積まない。合成曲で 85〜150 BPM の外は倍・半分になる。網羅計測は既定の5秒を超えた（Codex の指摘と CI で確認）。",
-      "response": "既存曲の計測は利用者が全体登録を押した時に始める。重い単体テストには 60 秒の時間制限を付けた（b84c8cc）。倍・半分の限界は PR と報告に書いた。",
-      "verified_against_source": "audioWorker.js、soundRegistrar.js、bpmMeasurement.js、soundLinkColumns.js、server.js、backend-contract.yml と、b84c8cc の CI ログ（網羅表・結合試験・列追加の確認）を照合した。"
+      "challenge": "既存の約1.2万曲で更新時に重い処理が勝手に始まらないか、BPM の失敗で登録や音量解析が失敗扱いにならないか、解析で API が止まらないか、列が無い既存 DB で落ちないか、倍・半分の取り違え、網羅計測の時間切れを反証した。 結合のやり直しでは、拍の無い長い音（持続音）、解析できない音源、列を後から足した DB での登録、計測済みの曲が測り直されないことを反証した。",
+      "finding": "起動時は列を足すだけで計測は始めない。BPM の失敗はログのみ。解析は 256 フレームごとに処理を譲り待ちは最大約42ms。列が無い行では bpm が undefined になり計測を積まない。合成曲で 85〜150 BPM の外は倍・半分になる。網羅計測は既定の5秒を超えた（Codex の指摘と CI で確認）。 持続音に偽の BPM が付いていた（和音 142.5 など）。帯域ごとの音量の揺れによる判定を足した後も、拍のある合成曲・音量の小さい曲・強く潰した曲・大きな持続音に重ねたドラムのテンポは変わらない。ビブラート（5.5 Hz の周期的な音高の揺れ）は #551 と同じく周期として読まれる。履歴 API は v_history ビューから読み、bpm を返さない。",
+      "response": "既存曲の計測は利用者が全体登録を押した時に始める。重い単体テストには 60 秒の時間制限を付けた（b84c8cc）。倍・半分の限界は PR と報告に書いた。 どの帯域も音量の揺れが 2 dB 未満の音源はテンポ無しにした（全体の音量で見る案は Codex の指摘で取りやめた）。OpenAPI の履歴項目から bpm を外した（曲一覧・曲の詳細は sound_link から読むため bpm を返す）。",
+      "verified_against_source": "audioWorker.js、soundRegistrar.js、bpmMeasurement.js、soundLinkColumns.js、server.js、backend-contract.yml と、b84c8cc の CI ログ（網羅表・結合試験・列追加の確認）を照合した。 bpm.js の推定処理、historyRepository.js・playlistRepository.js と schema SQL のビュー定義、registrationFailureStore.js、ffmpeg.js（音量解析の失敗）を照合した。 レビュー指摘への対応では、整理前後で合成音（持続音6種、拍のある曲6種）と結合用9音源の推定値が同じことを照合した。"
     },
     "remaining": [],
     "application": "applied"

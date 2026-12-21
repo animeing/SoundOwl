@@ -344,7 +344,7 @@ test('individual refresh reports file failures rather than a successful count', 
   }
 });
 
-test('a full scan queues BPM-only measurement for registered sounds whose BPM is still empty', async () => {
+test('SoundRegistrar 全体登録: 登録済み3曲（BPM 未計測・計測済み・列なし）→ 未計測の1曲だけ BPM だけのジョブを積む', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-bpm-'));
   const unmeasured = path.join(root, 'unmeasured.wav').replaceAll('\\', '/');
   const measured = path.join(root, 'measured.wav').replaceAll('\\', '/');
@@ -369,7 +369,7 @@ test('a full scan queues BPM-only measurement for registered sounds whose BPM is
   }
 });
 
-test('a full scan continues when a BPM-only job cannot be queued', async () => {
+test('SoundRegistrar 全体登録: BPM だけのジョブを積めない → 登録の失敗に数えず走査を続ける', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-bpm-queue-'));
   const unmeasured = path.join(root, 'unmeasured.wav').replaceAll('\\', '/');
   await fs.writeFile(unmeasured, '');

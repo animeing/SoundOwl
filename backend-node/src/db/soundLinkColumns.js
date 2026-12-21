@@ -8,7 +8,7 @@ const ER_DUP_FIELDNAME = 1060;
  * 新規の DB は schema SQL で同じ列を作るため、ここでは列が無い時だけ追加します。
  * 追加した列は全曲 NULL（未計測）で始まり、次の曲登録で測ります。既存の行は消しません。
  * sound_link がまだ無い（初期設定前の）DB では何もしません。
- * @param {{query:function(string, Array<unknown>=):Promise<unknown>}} db mysql2 互換の query 関数を持つ DB client。
+ * @param {{query:(sql:string,params?:Array<string|number>)=>Promise<[Array<{count:number|string}>,unknown]>}} db mysql2 互換の query 関数を持つ DB client。query は [行の配列, 列の情報] を返す。
  * @returns {Promise<boolean>} 列を追加した時は true。
  */
 async function ensureSoundLinkBpmColumn(db) {
