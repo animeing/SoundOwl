@@ -95,11 +95,13 @@ async function composePlaylistArt(layers, { execFileImpl = execFile, tmpRoot = o
  */
 class PlaylistArtService {
   /**
-   * @param {{repository:{listPlaylistArtAlbumHashes:(name:string, limit:number)=>Promise<string[]>,findAlbumByHash:(albumHash:string)=>Promise<{album_art?:Buffer|null,art_mime?:string|null}|null>,updatePlaylistArt:(name:string, art:Buffer)=>Promise<void>},compose?:typeof composePlaylistArt}} dependencies 依存関係。
+   * @param {{repository:{listPlaylistArtAlbumHashes:(name:string, limit:number)=>Promise<string[]>,findAlbumByHash:(albumHash:string)=>Promise<{album_art?:Buffer|null,art_mime?:string|null}|null>,updatePlaylistArt:(name:string, art:Buffer)=>Promise<void>},compose?:typeof composePlaylistArt,lockService?:{enterDatabaseWork?:()=>((()=>void)|null)}|null}} dependencies 依存関係。
+   * lockService を渡すと、読込から保存までを DB の作業として数え、設定画面からの DB の切替と重ならないようにする。
    */
-  constructor({ repository, compose = composePlaylistArt }) {
+  constructor({ repository, compose = composePlaylistArt, lockService = null }) {
     this.repository = repository;
     this.compose = compose;
+    this.lockService = lockService;
   }
 
   /**
@@ -108,14 +110,24 @@ class PlaylistArtService {
    * @returns {Promise<Buffer>} 保存した PNG 画像。
    */
   async refresh(playlistName) {
-    const albumHashes = await this.repository.listPlaylistArtAlbumHashes(playlistName, MAX_ALBUMS);
-    const albums = [];
-    for (const albumHash of albumHashes) {
-      albums.push(await this.repository.findAlbumByHash(albumHash));
+    // 前の DB から読んで作った画像を、切替後の DB の同名プレイリストへ書かないよう、切替中は作らない。
+    // 呼出元は失敗を記録して空の画像で応答し、次の表示で作り直す。
+    const leaveDatabase = this.lockService?.enterDatabaseWork ? this.lockService.enterDatabaseWork() : () => {};
+    if (!leaveDatabase) {
+      throw Object.assign(new Error('The DB settings are being changed.'), { code: 'DB_SWITCHING' });
     }
-    const art = await this.compose(planPlaylistArtLayers(albums));
-    await this.repository.updatePlaylistArt(playlistName, art);
-    return art;
+    try {
+      const albumHashes = await this.repository.listPlaylistArtAlbumHashes(playlistName, MAX_ALBUMS);
+      const albums = [];
+      for (const albumHash of albumHashes) {
+        albums.push(await this.repository.findAlbumByHash(albumHash));
+      }
+      const art = await this.compose(planPlaylistArtLayers(albums));
+      await this.repository.updatePlaylistArt(playlistName, art);
+      return art;
+    } finally {
+      leaveDatabase();
+    }
   }
 }
 

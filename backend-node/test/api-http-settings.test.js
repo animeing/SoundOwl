@@ -128,9 +128,12 @@ test('http helpers parse forms, multipart bodies, route requests, and write resp
     fontisto: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.from('font') })),
     placeholderImage: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.from('webp') })),
   };
-  assert.equal(corsHeaders({ headers: { origin: 'http://127.0.0.1:8081' } })['access-control-allow-origin'], 'http://127.0.0.1:8081');
+  assert.equal(corsHeaders({ headers: { origin: 'http://127.0.0.1:8081', host: '127.0.0.1:3000' } })['access-control-allow-origin'], 'http://127.0.0.1:8081');
+  assert.deepEqual(corsHeaders({ headers: { origin: 'http://evil.local', host: '127.0.0.1:3000' } }), {});
+  assert.equal(corsHeaders({ headers: {} })['access-control-allow-origin'], '*');
+  assert.deepEqual(corsHeaders({ headers: {} }, { allowOrigins: ['http://127.0.0.1:8081'] }), {});
   assert.deepEqual(corsHeaders({ headers: { origin: 'http://evil.local' } }, { allowOrigins: ['http://127.0.0.1:8081'] }), {});
-  assert.equal(withCors({ status: 200, headers: {}, body: '' }, { headers: { origin: 'http://127.0.0.1:8081' } }).headers.vary, 'Origin');
+  assert.equal(withCors({ status: 200, headers: {}, body: '' }, { headers: { origin: 'http://127.0.0.1:8081', host: '127.0.0.1:3000' } }).headers.vary, 'Origin');
   assert.equal(errorResponse(new Error('plain'), { headers: {} }, {}).status, 500);
   const tooLarge = new Error('too large');
   tooLarge.status = 413;

@@ -1,0 +1,103 @@
+{
+  "title": "送信元の許可一覧を、compose を書き換えずに変更できるようにする（#541 の続き）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#550 の送信元確認の後、フロントエンドとバックエンドを別々に運用する利用者が許可一覧を変えられるようにした内容を残す。実行時には読み込まない。",
+  "baseline": "main / 147a01eb757c3c4e3d49efb9e35658be5cfd8f24",
+  "concern": "#550 で、ブラウザからの要求は CORS_ALLOW_ORIGINS（既定 * は API と同じホスト名）に合う送信元だけを処理するようにした。docker-compose.yml は CORS_ALLOW_ORIGINS を直書きしているため、フロントエンドとバックエンドを別のホスト名・別のサーバーで運用する利用者は compose ファイルを書き換えないと許可元を変えられず、変更のたびに再起動も必要だった。利用者はフロントとバックを別々に運用できる作りにしている。",
+  "existing": {
+    "behavior": "config.js は環境変数 CORS_ALLOW_ORIGINS を起動時に一度読み、httpServer はその配列で送信元を判定する。compose は値を直書きし、make.sh は .env を MUSIC_DIR だけで毎回作り直す。",
+    "reason_checked": "docker-compose.yml、make.sh、config.js、server.js、httpServer.js、originPolicy.js、settingsStore.js（update_setting は設定ファイル全体を送られた値で置き換える）、README を確認した。",
+    "intent": "直書きは #550 以前の全許可の名残で、変更できない理由を示す記述は無い。利用者から、変更できないなら変更できるようにしてほしい、まずバックエンドだけでよく、フロント側は Issue にする、と依頼された。"
+  },
+  "keep_current": "現状のままでは、フロントとバックを別ホスト名で運用すると compose を書き換えて再起動するまで API が 403 になり、フロントからは直せない。",
+  "scenarios": {
+    "used": {
+      "current": "許可元を変えるには docker-compose.yml を書き換えて再起動する。",
+      "proposed": ".env の CORS_ALLOW_ORIGINS で変えられ、再起動なしで足すには update_allowed_origins に一覧を POST する。追加分は allowed-origins.json に保存し、環境変数の一覧に足して使う。",
+      "tradeoff": "運用で許可元を足せる。API 自体も送信元確認の対象なので、別サイトのページからは足せない。"
+    },
+    "unused": {
+      "current": "同じホスト名で使う構成は設定不要。",
+      "proposed": "変わらない。allowed-origins.json が無ければ追加なしとして動く。",
+      "tradeoff": "同じホスト名で使う利用者の手間や挙動は変わらない。"
+    },
+    "first": {
+      "current": "初回は compose の直書き値で起動する。",
+      "proposed": ".env に値が無ければ従来どおり * で起動する。別ホスト名の構成では、初回に .env に書くか、同じホストのページか curl から API で足す。",
+      "tradeoff": "別ホスト名のフロントからは最初の1回を足せないため、.env か curl の手順を README に書いた。"
+    },
+    "reuse": {
+      "current": "make.sh を再実行すると .env は MUSIC_DIR だけで作り直される。",
+      "proposed": "make.sh は既存の CORS_ALLOW_ORIGINS 行を残す。API で足した分は再起動後も allowed-origins.json から読み込む。",
+      "tradeoff": "一度設定した許可元が再セットアップや再起動で消えない。"
+    },
+    "failure": {
+      "current": "設定の失敗はない（compose の書き換え誤りは起動後の 403 で分かる）。",
+      "proposed": "パス・クエリ・ユーザー情報付き・* ・http(s) 以外の値が1件でもあれば 400 で何も保存しない。保存ファイルが壊れていればログに出して追加なしで起動する。",
+      "tradeoff": "誤った値で全体が使えなくなることは避けられる。壊れたファイルでは追加分が使えないが、環境変数の許可は残るため同じホスト名からは操作できる。"
+    },
+    "concurrent": {
+      "current": "許可一覧は起動時の固定値。",
+      "proposed": "保存は1件ずつ順に行い、一時ファイルを書いてから置き換える。メモリ上の一覧は保存成功後に差し替える。",
+      "tradeoff": "同時に更新が来ても保存ファイルが壊れず、最後に受け付けた一覧が残る。保存に失敗した場合は前の一覧のまま失敗を返し、次の保存は続けられる。"
+    }
+  },
+  "costs": "allowedOrigins.js（読み込み・保存・検証・API handler）を追加し、server.js で httpServer の cors として渡す。ルート2件、config の保存先1件、compose と make.sh の .env 対応、README と openapi.yaml、単体テストと実ブラウザの E2E を足し、網羅率チェックの対象に allowedOrigins.js を加える。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が依頼した『変更できるようにする』をバックエンドだけで満たし、フロントの画面は後の Issue に分ける。update_setting に混ぜると設定画面の保存で一覧が消えるため、専用の API と保存ファイルにした。API 自体を送信元確認の対象に置き、別サイトから許可を足せないようにした。",
+  "comparison_result": "単体テストで、保存・再読み込み・不正値の拒否・POST 以外の拒否・保存直後に許可されること・別サイトからは変更できないことを確認する。実ブラウザの E2E で、別ホスト名のページからの追加が 403 になり、同じホストのページから足した送信元が再起動なしで書き込み・読み取りに使えることを確認する。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。フロントの設定画面から変更する部分は別Issueで扱う。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "docker-compose.yml, make.sh, backend-node/src/config.js",
+      "finding": "CORS_ALLOW_ORIGINS は compose に直書きされ、.env からは変えられなかった。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/api/settingsStore.js",
+      "finding": "update_setting は設定ファイル全体を送られた値で置き換えるため、許可一覧を同じファイルに入れると設定画面の保存で消える。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/allowed-origins.test.js",
+      "finding": "保存・再読み込み・検証・API の可否と、別サイトから一覧を変更できないことを CI の npm test と網羅率 100% チェックで確認する。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/origin-check-real-db.e2e.mjs",
+      "finding": "実ブラウザと実 DB で、別ホスト名のページからの追加が断られ、同じホストから足した送信元が再起動なしで使えることを CI で確認する。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "許可元を変更できないなら、変更できるようにする（フロントとバックを別々に運用できるため）",
+        "delivered": ".env の CORS_ALLOW_ORIGINS で変えられるようにし、再起動なしで足す API と保存ファイルを追加した。",
+        "evidence": "allowed-origins.test.js と origin-check-real-db.e2e.mjs の追加分。",
+        "status": "met"
+      },
+      {
+        "requested": "このPRではバックエンドだけを対応する",
+        "delivered": "変更はバックエンド、compose、make.sh、文書、テストに限り、フロントの画面は変えていない。",
+        "evidence": "差分に frontend/src の変更が無い。",
+        "status": "met"
+      },
+      {
+        "requested": "フロント側の対応は Issue を追加する",
+        "delivered": "フロントの設定画面から許可元を確認・変更する Issue #558 を登録した。",
+        "evidence": "Issue #558 と PR 本文。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "許可を足す API 自体が外部サイトから呼べて対策を外せないか、設定画面の保存で一覧が消えないか、make.sh の再実行で .env の設定が消えないか、壊れた保存ファイルで起動できなくならないか、を反証した。 Codex のレビューで、同時の保存でファイルが壊れうる点の指摘を受けた。 利用者のレビューで、変数名・引数名・型の書き方・コメントの不足と、新しいAPIに .php を付けない点の指摘を受けた。",
+      "finding": "API は httpServer の送信元確認を通った要求だけに届く。一覧は settings.json と別のファイルに保存する。make.sh は既存行を残す。壊れたファイルはログに出して追加なしで起動する。",
+      "response": "別サイトのページからの変更が 403 になることを単体テストと E2E の両方で確認する。 同時の保存は順に一時ファイル経由で書くよう直し、同時保存と保存失敗後の回復を単体テストで確認する。 名前を中身が分かるものに改め、JSDoc の型を具体的にし、一時ファイルの生存期間と送信元の判定のコメントを足し、新しいAPIのパスから .php を外した。",
+      "verified_against_source": "allowedOrigins.js、httpServer.js、server.js、make.sh、テストを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

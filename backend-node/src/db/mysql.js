@@ -10,12 +10,12 @@ import mysql from 'mysql2/promise';
  */
 
 /**
- * mysql2 の connection pool を作成し、接続確認に成功するまでリトライします。
- * @param {MysqlConfig} config DB 接続情報とリトライ設定。
- * @returns {Promise<import('mysql2/promise').Pool>} 接続確認済みの mysql2 connection pool。
+ * SoundOwl が使う mysql2 の pool 設定を作ります。
+ * @param {MysqlConfig} config DB 接続情報。
+ * @returns {Record<string, unknown>} mysql2 の createPool に渡す設定。
  */
-async function createMysqlPool(config) {
-  const pool = mysql.createPool({
+function mysqlPoolOptions(config) {
+  return {
     host: config.host,
     user: config.user,
     password: config.password,
@@ -24,7 +24,16 @@ async function createMysqlPool(config) {
     connectionLimit: 10,
     namedPlaceholders: false,
     charset: 'utf8mb4',
-  });
+  };
+}
+
+/**
+ * mysql2 の connection pool を作成し、接続確認に成功するまでリトライします。
+ * @param {MysqlConfig} config DB 接続情報とリトライ設定。
+ * @returns {Promise<import('mysql2/promise').Pool>} 接続確認済みの mysql2 connection pool。
+ */
+async function createMysqlPool(config) {
+  const pool = mysql.createPool(mysqlPoolOptions(config));
   await waitForMysql(pool, config.retry);
   return pool;
 }
@@ -64,4 +73,4 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export { createMysqlPool, sleep, waitForMysql };
+export { createMysqlPool, mysqlPoolOptions, sleep, waitForMysql };

@@ -344,6 +344,53 @@ test('individual refresh reports file failures rather than a successful count', 
   }
 });
 
+test('SoundRegistrar 全体登録: 登録済み3曲（BPM 未計測・計測済み・列なし）→ 未計測の1曲だけ BPM だけのジョブを積む', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-bpm-'));
+  const unmeasured = path.join(root, 'unmeasured.wav').replaceAll('\\', '/');
+  const measured = path.join(root, 'measured.wav').replaceAll('\\', '/');
+  const noColumn = path.join(root, 'no-column.wav').replaceAll('\\', '/');
+  await Promise.all([unmeasured, measured, noColumn].map((file) => fs.writeFile(file, '')));
+  const repo = fakeRepository();
+  repo.sounds.set('u', { sound_hash: 'u', data_link: unmeasured, bpm: null });
+  repo.sounds.set('m', { sound_hash: 'm', data_link: measured, bpm: '128.0' });
+  // bpm 列を足す前の DB の行には bpm が無い。
+  repo.sounds.set('n', { sound_hash: 'n', data_link: noColumn });
+  const jobs = [];
+  const registrar = new SoundRegistrar({
+    repository: repo,
+    redis: { enqueueAudioProcessing: async (job) => jobs.push(job) },
+    metadataReader: async () => assert.fail('registered sounds are not read again'),
+  });
+  try {
+    assert.deepEqual(await registrar.registerDirectory(root), { count: 3, failedCount: 0, failures: [] });
+    assert.deepEqual(jobs, [{ file_path: unmeasured, hash: 'u', bpm_only: true }]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('SoundRegistrar 全体登録: BPM だけのジョブを積めない → 登録の失敗に数えず走査を続ける', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-bpm-queue-'));
+  const unmeasured = path.join(root, 'unmeasured.wav').replaceAll('\\', '/');
+  await fs.writeFile(unmeasured, '');
+  const repo = fakeRepository();
+  repo.sounds.set('u', { sound_hash: 'u', data_link: unmeasured, bpm: null });
+  const registrar = new SoundRegistrar({
+    repository: repo,
+    redis: { enqueueAudioProcessing: async () => { throw new Error('redis down'); } },
+    metadataReader: async () => assert.fail('registered sounds are not read again'),
+  });
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    // BPM は付加情報のため、測れなかった曲は登録失敗に数えず、次の登録で測り直す。
+    assert.deepEqual(await registrar.registerDirectory(root), { count: 1, failedCount: 0, failures: [] });
+    assert.equal(errorLog.mock.calls.length, 1);
+  } finally {
+    errorLog.mockRestore();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('album matching follows artist, artwork, and year compatibility rules', () => {
   const art = Buffer.from('same-art');
   assert.equal(isSameAlbum({ artist_id: 'artist-a' }, { artistId: 'artist-a', metadata: {} }), true);

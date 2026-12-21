@@ -61,6 +61,9 @@ class SoundOwlRepository {
   /** @param {string} soundHash 音量解析結果を更新する sound_hash。 @param {number|string|null} loudnessTarget ffmpeg 解析で得た loudness_target。 @returns {Promise<void>} DB を更新し、値は返しません。 */
   updateLoudness(soundHash, loudnessTarget) { return this.soundCatalog.updateLoudness(soundHash, loudnessTarget); }
 
+  /** @param {string} soundHash テンポを更新する sound_hash。 @param {number} bpm 測ったテンポ。テンポを決められなかった曲は 0。 @returns {Promise<void>} DB を更新し、値は返しません。 */
+  updateBpm(soundHash, bpm) { return this.soundCatalog.updateBpm(soundHash, bpm); }
+
   /** @param {string} artistName アーティスト名。 @returns {Promise<Record<string, any>|null>} 一致した artist 行。存在しない場合は null。 */
   findArtistByName(artistName) { return this.artist.findArtistByName(artistName); }
 
