@@ -38,33 +38,51 @@
             <span>{{ soundClip.title }}</span>
           </v-tooltip>
 
-          <v-tooltip bottom>
-            <template #activator="{ props }">
-              <router-link
-                v-bind="props"
-                :to="{ name: 'artist', query: { ArtistHash: soundClip.artistKey } }"
-                class="audio-information"
-                @click.stop
-              >
-                {{ soundClip.artist }}
-              </router-link>
-            </template>
-            <span>{{ soundClip.artist }}</span>
-          </v-tooltip>
+          <div v-if="nameChips" class="name-chips d-flex flex-column align-start ga-1">
+            <NameChip
+              v-if="soundClip.artist"
+              :label="soundClip.artist"
+              :to="{ name: 'artist', query: { ArtistHash: soundClip.artistKey } }"
+              :size="chipSize"
+              icon="mdi-account-music"
+            />
+            <NameChip
+              v-if="hasAlbumData"
+              :label="soundClip.album"
+              :to="{ name: 'album', query: { AlbumHash: soundClip.albumKey } }"
+              :size="chipSize"
+              icon="mdi-album"
+            />
+          </div>
+          <template v-else>
+            <v-tooltip bottom>
+              <template #activator="{ props }">
+                <router-link
+                  v-bind="props"
+                  :to="{ name: 'artist', query: { ArtistHash: soundClip.artistKey } }"
+                  class="audio-information"
+                  @click.stop
+                >
+                  {{ soundClip.artist }}
+                </router-link>
+              </template>
+              <span>{{ soundClip.artist }}</span>
+            </v-tooltip>
 
-          <v-tooltip bottom v-if="hasAlbumData">
-            <template #activator="{ props }">
-              <router-link
-                v-bind="props"
-                :to="{ name: 'album', query: { AlbumHash: soundClip.albumKey } }"
-                class="audio-information audio-description"
-                @click.stop
-              >
-                {{ soundClip.album }}
-              </router-link>
-            </template>
-            <span>{{ soundClip.album }}</span>
-          </v-tooltip>
+            <v-tooltip bottom v-if="hasAlbumData">
+              <template #activator="{ props }">
+                <router-link
+                  v-bind="props"
+                  :to="{ name: 'album', query: { AlbumHash: soundClip.albumKey } }"
+                  class="audio-information audio-description"
+                  @click.stop
+                >
+                  {{ soundClip.album }}
+                </router-link>
+              </template>
+              <span>{{ soundClip.album }}</span>
+            </v-tooltip>
+          </template>
         </v-col>
       </v-row>
     </v-card>
@@ -78,6 +96,7 @@ import { AudioClip } from '../../audio/type/AudioClip';
 import { BASE } from '../../utilization/path';
 import audio from '../../audio/AudioPlayer';
 import ContextMenu from '../common/ContextMenu.vue';
+import NameChip from './NameChip.vue';
 import { UpdateSoundInfomationAction } from '../../page';
 import { MessageWindow } from '../../base';
 
@@ -89,6 +108,7 @@ export default defineComponent({
   name: 'SoundClipComponent',
   components:{
     ContextMenu,
+    NameChip,
   },
   props: {
     soundClip: {
@@ -103,6 +123,11 @@ export default defineComponent({
     albumWidth: {
       type: Number,
       default: () => (isMobile() ? 99 : 199),
+    },
+    /** アーティスト名とアルバム名を、それぞれの画面へのリンクを持つチップで表示する。 */
+    nameChips: {
+      type: Boolean,
+      default: false,
     },
   },
   data() {
@@ -123,6 +148,9 @@ export default defineComponent({
   computed: {
     isSmallHeight() {
       return this.albumHeight <= 135;
+    },
+    chipSize() {
+      return this.isSmallHeight ? 'x-small' : 'small';
     },
   },
   mounted() {
@@ -252,6 +280,11 @@ export default defineComponent({
 
 .sound-clip-container.small-height .layout-box {
   gap: 2px; 
+}
+
+/* 並びは Vuetify のクラス（縦並び）で指定し、チップが行の幅を超えないようにだけここで決める。 */
+.name-chips {
+  max-width: 100%;
 }
 .sound-clip-container {
   display: flex;

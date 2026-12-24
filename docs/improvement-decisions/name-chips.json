@@ -1,0 +1,114 @@
+{
+  "title": "アルバム一覧・再生履歴・検索結果のアーティスト名とアルバム名をチップにし、ヘッダーの検索欄に自動入力の四角い背景が出ないようにする",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（2026-12-24、issueなし）で、名前の表示をチップにし、検索欄の見た目の崩れを防ぐ理由を残す。実行時には読み込まない。",
+  "baseline": "main / 91afda6",
+  "concern": "アルバム一覧はアーティスト名を「 / 」でつないだ1行の文字列で、再生履歴と検索結果はアーティスト名とアルバム名が文字のリンクで並ぶため、名前の区切りと押せる範囲が見分けにくい。ヘッダーの検索欄では、保存済みの検索語を候補から選ぶと入力部分に四角い背景色が付き、角丸の枠からはみ出して見える（利用者の画像）。",
+  "existing": {
+    "behavior": "AlbumClipComponent.vue は albumArtistNames.js の文字列を1つの span に表示し、行全体のボタンでアルバム画面を開く。再生履歴（HistoryList.vue）と検索（Search.vue）は共通部品 SoundClipComponent.vue を使い、アーティスト名・アルバム名を router-link（@click.stop）で表示する。同じ部品はアルバム・アーティスト・プレイリストの曲一覧と再生中リストでも使う。Header.vue の検索欄は outlined・rounded の v-text-field で、入力要素に背景や autocomplete の指定は無い。",
+    "reason_checked": "AlbumList.vue、AlbumClipComponent.vue、albumArtistNames.js、HistoryList.vue、Search.vue、SoundClipComponent.vue とその利用箇所、Header.vue、css/style.css の .audio-infomation、album-list-artists.spec.mjs、レイアウト回帰の設定と基準画像（album-list・history-list・search）、利用者の画像の画素値を確認した。 Codex の指摘を受け、backend-node の albumRepository.listAlbums（artist_id を短縮せずに返す）と handlers.js の artist_sounds（ArtistHash を decompressHash する）も確認した。",
+    "intent": "名前を文字で並べる理由を書いたコメントやテストは無い。利用者の画像の入力部分の色 (48,56,70) は、Chrome がダークモードの自動入力に使う背景 rgba(70,90,126,0.4) をヘッダーの #212121 に重ねた色と一致するため、保存済みの検索語を選んだときの自動入力の背景と推定した（ブラウザの自動入力はテストから発生させられないため実機の再現は未確認）。"
+  },
+  "keep_current": "変えなければ画面の部品は増えないが、名前の区切りと押せる範囲が分かりにくいままで、検索欄は候補を選ぶたびに枠からはみ出した背景が出る。",
+  "scenarios": {
+    "used": {
+      "current": "アルバム一覧は「A / B」の文字列、履歴と検索は文字のリンク。検索欄は候補を選ぶと四角い背景が出る。",
+      "proposed": "名前を1件ずつアイコン付きのチップにする。履歴と検索のチップはこれまでのリンクと同じくアーティスト・アルバムの画面を開く。アルバム一覧のアーティストのチップはリンクにせず、押すと従来どおり行全体と同じくアルバムを開く。検索欄は背景色の変化を約25日遅らせ、自動入力の背景を出さない。候補の一覧はそのまま使える。",
+      "tradeoff": "名前の区切りと押せる場所が分かる。アルバム一覧のアーティスト名からアーティスト画面へは移れないまま（アルバム一覧 API の artist_id は短縮前の値で、アーティスト画面の ArtistHash と形式が違うため）。チップは文字より縦に大きく、名前が多いと折り返して行が高くなることがある。"
+    },
+    "unused": {
+      "current": "画面を開かなければ何もしない。",
+      "proposed": "変わらない。チップは履歴と検索だけで有効にし、アルバム・アーティスト・プレイリストの曲一覧と再生中リストは従来の文字のリンクのまま。",
+      "tradeoff": "対象外の画面の表示と基準画像は変わらない。"
+    },
+    "first": {
+      "current": "一覧の取得後に名前を表示する。",
+      "proposed": "取得するデータと回数は変わらず、表示の部品だけが変わる。",
+      "tradeoff": "1件あたり v-chip と v-tooltip の部品が増えるため描画の手間がわずかに増える。履歴は50件ずつの読み込みで件数は変わらない。"
+    },
+    "reuse": {
+      "current": "アルバム一覧は sessionStorage のキャッシュから表示する。",
+      "proposed": "キャッシュの形式は変えない。artists の無い古いキャッシュでも代表アーティストを1つのチップで表示する。",
+      "tradeoff": "古いキャッシュでも代表アーティストの名前を1つのチップで表示する。チップはリンクにしないため、キャッシュの ID の形式には左右されない。"
+    },
+    "failure": {
+      "current": "アーティスト名が無い曲は空のリンクになる。アルバムの無い曲はアルバムのリンクを出さない。",
+      "proposed": "アーティスト名が無い曲はアーティストのチップを出さない。アルバムの無い曲はアルバムのチップを出さない。名前が長いチップは幅に収まらない分を省略し、ツールチップで全体を見せる。検索欄の遅延指定が効かないブラウザでは従来どおり自動入力の背景が出る。",
+      "tradeoff": "空のチップは出ない。遅延の指定は Chrome と Firefox の自動入力の背景に効く方法で、効かない場合も今より悪くはならない。"
+    },
+    "concurrent": {
+      "current": "再生中に一覧の名前を押すと、その画面へ移る（行の再生は起きない）。",
+      "proposed": "履歴と検索では、チップを押したときも行の再生へ伝えずに移る。アルバム一覧のチップは行と同じくアルバムを開く。",
+      "tradeoff": "履歴と検索のチップでは行の再生が起きないため、再生したい場合は行の他の場所を押す（従来の文字のリンクと同じ）。"
+    }
+  },
+  "costs": "チップの共通部品 NameChip.vue、SoundClipComponent の name-chips 指定、albumArtistNameList 関数と単体テスト（webpack.yml で C0/C1 100%）、Playwright の画面テスト（name-chips.spec.mjs、album-list-artists.spec.mjs の更新）、album-list・history-list・search の基準画像を保守する。検索欄は CSS 1行。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "API や保存形式を変えず、表示の部品だけで依頼の画面をチップにできる。共通部品の既定は従来の表示のままにして、依頼された履歴と検索だけで有効にするため、他の画面は基準画像どおりに保てる。検索欄は autocomplete を止めると候補の一覧が使えなくなるため、背景だけを出さない方法にした。",
+  "comparison_result": "変更前はアルバム一覧が「 / 」区切りの文字列、履歴と検索が文字のリンクだった。変更後は名前ごとのアイコン付きチップで、リンク先は従来と同じ（アルバム一覧のチップはリンクにせず、押すとアルバムを開く）。他の曲一覧は変わらない。検索欄は自動入力の背景色の変化を遅らせる指定が入る。ローカルで単体テスト（C0/C1 100%）と webpack のビルドが成功し、829f7a8 で Windows Chromium・Ubuntu Firefox の画面テストとレイアウト回帰が成功した。",
+  "unresolved": [],
+  "next_check": "本PRの確認は completion に記録した。検索欄の自動入力の背景が実際に出なくなったかは、利用者の環境で候補を選んだときに確かめる。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/common/SoundClipComponent.vue と利用箇所 @ 91afda6",
+      "finding": "履歴・検索・アルバム・アーティスト・プレイリストの曲一覧と再生中リストが同じ部品を使うため、指定がある画面だけでチップにする必要がある。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "利用者の画像の画素値",
+      "finding": "入力部分は (48,56,70)、枠の外は (33,33,33)。Chrome のダークモード自動入力の背景 rgba(70,90,126,0.4) を (33,33,33) に重ねると (48,56,70) になり一致する。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/album-artist-names.unit.mjs（ローカル node --test）",
+      "finding": "albumArtistNameList と albumArtistNames の分岐をすべて通し、行・分岐・関数とも 100%。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/name-chips.spec.mjs",
+      "finding": "アルバム一覧・履歴・検索のチップの表示、履歴・検索のチップのリンク先、アルバム一覧のチップがリンクでなくアルバムを開くこと、他の曲一覧が文字のリンクのままなこと、検索欄の背景色の遅延指定を確認する。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/albumRepository.js listAlbums、backend-node/src/api/handlers.js artist_sounds",
+      "finding": "アルバム一覧の artist_id は DB の値のまま返り、アーティスト画面の API は ArtistHash を短縮形として展開するため、そのままリンクにすると空の画面になる。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "album list のアーティスト名をチップにする",
+        "delivered": "アルバム一覧のアーティスト名を1人ずつアイコン付きのチップで表示する。チップはリンクにせず、押すと行と同じくアルバムを開く。 リンクの無いチップは Tab で止まらない。",
+        "evidence": "name-chips.spec.mjs と album-list-artists.spec.mjs が 829f7a8 の CI（https://github.com/animeing/SoundOwl/actions/runs/51583824121）で両ブラウザ4サイズとも成功。基準画像 album-list を撮り直し、目視で余白とアイコンを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "history のアーティスト名とアルバム名をチップにする",
+        "delivered": "再生履歴の各曲でアーティスト名とアルバム名をアイコン付きのチップにし、従来の文字のリンクと同じく別の行に並べ、それぞれの画面を開く。",
+        "evidence": "name-chips.spec.mjs の history のテスト（表示・行の並び・リンク先）が CI で成功。所有者の指摘（PC幅で1行に並ぶ）を受けて縦並びにし、基準画像 history-list を撮り直して目視した。",
+        "status": "met"
+      },
+      {
+        "requested": "検索の音楽リストのアーティスト名、アルバム名をチップにする",
+        "delivered": "検索結果の各曲でアーティスト名とアルバム名をアイコン付きのチップにし、従来の文字のリンクと同じく別の行に並べ、それぞれの画面を開く。",
+        "evidence": "name-chips.spec.mjs の search のテスト（表示・行の並び・リンク先）が CI で成功。基準画像 search を撮り直して目視した。",
+        "status": "met"
+      },
+      {
+        "requested": "検索枠が画像のようにならないようにする施策",
+        "delivered": "画像の色をブラウザの自動入力の背景と特定し、検索欄の入力要素で背景色の変化を約25日遅らせる指定を入れた。候補の一覧は残す。",
+        "evidence": "name-chips.spec.mjs で Chromium・Firefox とも入力要素に背景色の遅延（24日以上）が効いていることを確認（https://github.com/animeing/SoundOwl/actions/runs/51583824121）。自動入力そのものはテストから発生させられないため、実機で背景が出なくなったことは確認していない。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "チップ化で他の曲一覧の表示が変わらないか、チップを押したときに行の再生やアルバムを開く動作と二重に動かないか、アルバム一覧のチップのリンク先が実データで正しいか、長い名前で行からはみ出さないか、検索欄の指定が他の見た目を変えないか、を反証した。",
+      "finding": "Codex の指摘で、アルバム一覧 API の artist_id は短縮前の値で、アーティスト画面の ArtistHash（短縮形を展開して検索）と形式が違い、リンクにすると空の画面になると分かった。古い共通リセット（css/style.css）がレイヤー外にあり、チップの余白とアイコンの間隔を消していた。基準画像の撮り直しで変わったのは album-list・history-list・search の48枚と README だけだった。 所有者が撮り直した画像を見て、PC幅では履歴・検索のアーティスト名とアルバム名のチップが1行に並ぶと指摘した。 所有者のレビューで、アルバム一覧のリンクの無いチップに Tab で止まり、Enter でアルバムを開けないと指摘された（@click があると Vuetify が押せる部品として tabindex を付けるため）。",
+      "response": "アルバム一覧のチップはリンクにせず、行と同じくアルバムを開くようにした（アーティスト画面へのリンクは API の変更が要るため今回は入れない）。チップの余白は revert-layer で Vuetify の値に戻した。他の画面は name-chips を指定しないため従来の表示のまま。 履歴・検索のチップは縦に並べ、画面テストでアルバム名のチップがアーティスト名のチップの下にあることを各画面幅で確かめる。 リンク先の無いチップは link を false にして Tab で止まらないようにし、Tab で次の行へ進み Enter でアルバムを開けることを画面テストで確かめる。並びと省略表示は Vuetify のクラスにし、共通リセットに負ける余白だけ独自の CSS に残した。",
+      "verified_against_source": "AlbumClipComponent.vue、SoundClipComponent.vue と利用箇所、HistoryList.vue、Search.vue、Header.vue、css/style.css、backend-node の albumRepository.listAlbums と handlers.js の artist_sounds、撮り直した基準画像の差分範囲を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

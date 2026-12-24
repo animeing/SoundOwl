@@ -49,6 +49,9 @@ jobs:
     - name: Test exclusion path entries (C0 and C1 100%)
       run: npm run test:exclusion-paths --prefix frontend
 
+    - name: Test album artist chips (C0 and C1 100%)
+      run: npm run test:album-artists --prefix frontend
+
     - name : build
       run :  |
         cd frontend
