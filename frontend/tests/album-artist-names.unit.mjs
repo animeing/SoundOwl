@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ARTIST_NAME_SEPARATOR,
+  albumArtistNameList,
   albumArtistNames,
-  albumArtists,
 } from '../src/layout/albumList/parts/albumArtistNames.js';
 
-test('albumArtists lists every named artist once, keeping the first id of a repeated name', () => {
+test('albumArtistNameList lists every named artist once in the order given', () => {
   assert.deepEqual(
-    albumArtists({
+    albumArtistNameList({
       artist: { artist_id: 'a', artist_name: 'Artist A' },
       artists: [
         { artist_id: 'a', artist_name: 'Artist A' },
@@ -19,27 +19,23 @@ test('albumArtists lists every named artist once, keeping the first id of a repe
         { artist_name: 'Artist C' },
       ],
     }),
-    [
-      { id: 'a', name: 'Artist A' },
-      { id: 'b', name: 'Artist B' },
-      { id: '', name: 'Artist C' },
-    ],
+    ['Artist A', 'Artist B', 'Artist C'],
   );
 });
 
-test('albumArtists falls back to the representative artist when artists has no usable name', () => {
+test('albumArtistNameList falls back to the representative artist when artists has no usable name', () => {
   assert.deepEqual(
-    albumArtists({ artist: { artist_id: 'd', artist_name: 'Artist D' }, artists: [{ artist_id: 'x' }] }),
-    [{ id: 'd', name: 'Artist D' }],
+    albumArtistNameList({ artist: { artist_id: 'd', artist_name: 'Artist D' }, artists: [{ artist_id: 'x' }] }),
+    ['Artist D'],
   );
-  assert.deepEqual(albumArtists({ artist: { artist_name: 'Artist E' }, artists: 'not a list' }), [{ id: '', name: 'Artist E' }]);
+  assert.deepEqual(albumArtistNameList({ artist: { artist_name: 'Artist E' }, artists: 'not a list' }), ['Artist E']);
 });
 
-test('albumArtists returns no artist when neither artists nor the representative has a name', () => {
-  assert.deepEqual(albumArtists({ artist: { artist_id: 'f' } }), []);
-  assert.deepEqual(albumArtists({ artist: null }), []);
-  assert.deepEqual(albumArtists(null), []);
-  assert.deepEqual(albumArtists(undefined), []);
+test('albumArtistNameList returns no name when neither artists nor the representative has one', () => {
+  assert.deepEqual(albumArtistNameList({ artist: { artist_id: 'f' } }), []);
+  assert.deepEqual(albumArtistNameList({ artist: null }), []);
+  assert.deepEqual(albumArtistNameList(null), []);
+  assert.deepEqual(albumArtistNameList(undefined), []);
 });
 
 test('albumArtistNames joins the listed names with the separator', () => {

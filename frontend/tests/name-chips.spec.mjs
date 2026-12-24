@@ -52,27 +52,20 @@ async function serveAlbums(page) {
   });
 }
 
-test('an artist chip in the album list opens that artist instead of the album', async ({ page }, testInfo) => {
+test('artist chips in the album list are not links and open the album like the rest of the row', async ({ page }, testInfo) => {
   await serveAlbums(page);
   await openRoute(page, testInfo, '/album_list');
   const items = page.locator('button.audio-item');
   await expect(items).toHaveCount(2);
-  await expect(items.nth(0).locator('.name-chip')).toHaveText(['Artist A', 'Artist B']);
-  await expect(items.nth(0).locator('.name-chip .mdi-account-music')).toHaveCount(2);
+  const chips = items.nth(0).locator('.name-chip');
+  await expect(chips).toHaveText(['Artist A', 'Artist B']);
+  await expect(chips.locator('.mdi-account-music')).toHaveCount(2);
+  // アルバム一覧 API の artist_id は画面の ArtistHash と形式が違うため、チップをアーティスト画面へのリンクにしない。
+  await expect(items.locator('.name-chip[href]')).toHaveCount(0);
+  await expect(items.nth(1).locator('.name-chip')).toHaveText(['Artist Without Id']);
 
-  await items.nth(0).locator('.name-chip', { hasText: 'Artist B' }).click();
-  await expect(page).toHaveURL(/#\/artist\?ArtistHash=artist-b$/);
-});
-
-test('an artist chip without an artist id keeps opening the album', async ({ page }, testInfo) => {
-  await serveAlbums(page);
-  await openRoute(page, testInfo, '/album_list');
-  const chip = page.locator('button.audio-item').nth(1).locator('.name-chip');
-  await expect(chip).toHaveText('Artist Without Id');
-  await expect(chip).not.toHaveAttribute('href', /.+/);
-
-  await chip.click();
-  await expect(page).toHaveURL(/#\/album\?AlbumHash=no-artist-id-album$/);
+  await chips.nth(1).click();
+  await expect(page).toHaveURL(/#\/album\?AlbumHash=omnibus-album$/);
 });
 
 for (const screen of [

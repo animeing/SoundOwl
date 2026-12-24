@@ -5,15 +5,15 @@
   "concern": "アルバム一覧はアーティスト名を「 / 」でつないだ1行の文字列で、再生履歴と検索結果はアーティスト名とアルバム名が文字のリンクで並ぶため、名前の区切りと押せる範囲が見分けにくい。ヘッダーの検索欄では、保存済みの検索語を候補から選ぶと入力部分に四角い背景色が付き、角丸の枠からはみ出して見える（利用者の画像）。",
   "existing": {
     "behavior": "AlbumClipComponent.vue は albumArtistNames.js の文字列を1つの span に表示し、行全体のボタンでアルバム画面を開く。再生履歴（HistoryList.vue）と検索（Search.vue）は共通部品 SoundClipComponent.vue を使い、アーティスト名・アルバム名を router-link（@click.stop）で表示する。同じ部品はアルバム・アーティスト・プレイリストの曲一覧と再生中リストでも使う。Header.vue の検索欄は outlined・rounded の v-text-field で、入力要素に背景や autocomplete の指定は無い。",
-    "reason_checked": "AlbumList.vue、AlbumClipComponent.vue、albumArtistNames.js、HistoryList.vue、Search.vue、SoundClipComponent.vue とその利用箇所、Header.vue、css/style.css の .audio-infomation、album-list-artists.spec.mjs、レイアウト回帰の設定と基準画像（album-list・history-list・search）、利用者の画像の画素値を確認した。",
+    "reason_checked": "AlbumList.vue、AlbumClipComponent.vue、albumArtistNames.js、HistoryList.vue、Search.vue、SoundClipComponent.vue とその利用箇所、Header.vue、css/style.css の .audio-infomation、album-list-artists.spec.mjs、レイアウト回帰の設定と基準画像（album-list・history-list・search）、利用者の画像の画素値を確認した。 Codex の指摘を受け、backend-node の albumRepository.listAlbums（artist_id を短縮せずに返す）と handlers.js の artist_sounds（ArtistHash を decompressHash する）も確認した。",
     "intent": "名前を文字で並べる理由を書いたコメントやテストは無い。利用者の画像の入力部分の色 (48,56,70) は、Chrome がダークモードの自動入力に使う背景 rgba(70,90,126,0.4) をヘッダーの #212121 に重ねた色と一致するため、保存済みの検索語を選んだときの自動入力の背景と推定した（ブラウザの自動入力はテストから発生させられないため実機の再現は未確認）。"
   },
   "keep_current": "変えなければ画面の部品は増えないが、名前の区切りと押せる範囲が分かりにくいままで、検索欄は候補を選ぶたびに枠からはみ出した背景が出る。",
   "scenarios": {
     "used": {
       "current": "アルバム一覧は「A / B」の文字列、履歴と検索は文字のリンク。検索欄は候補を選ぶと四角い背景が出る。",
-      "proposed": "名前を1件ずつアイコン付きのチップにする。履歴と検索のチップはこれまでのリンクと同じくアーティスト・アルバムの画面を開く。アルバム一覧のアーティストのチップはアーティスト画面を開き、アーティストIDの無いチップは押すと従来どおりアルバムを開く。検索欄は背景色の変化を約25日遅らせ、自動入力の背景を出さない。候補の一覧はそのまま使える。",
-      "tradeoff": "名前の区切りと押せる場所が分かる。アルバム一覧では、これまで行のどこを押してもアルバムが開いたが、チップの上を押すとアーティスト画面になる。チップは文字より縦に大きく、名前が多いと折り返して行が高くなることがある。"
+      "proposed": "名前を1件ずつアイコン付きのチップにする。履歴と検索のチップはこれまでのリンクと同じくアーティスト・アルバムの画面を開く。アルバム一覧のアーティストのチップはリンクにせず、押すと従来どおり行全体と同じくアルバムを開く。検索欄は背景色の変化を約25日遅らせ、自動入力の背景を出さない。候補の一覧はそのまま使える。",
+      "tradeoff": "名前の区切りと押せる場所が分かる。アルバム一覧のアーティスト名からアーティスト画面へは移れないまま（アルバム一覧 API の artist_id は短縮前の値で、アーティスト画面の ArtistHash と形式が違うため）。チップは文字より縦に大きく、名前が多いと折り返して行が高くなることがある。"
     },
     "unused": {
       "current": "画面を開かなければ何もしない。",
@@ -28,7 +28,7 @@
     "reuse": {
       "current": "アルバム一覧は sessionStorage のキャッシュから表示する。",
       "proposed": "キャッシュの形式は変えない。artists の無い古いキャッシュでも代表アーティストを1つのチップで表示する。",
-      "tradeoff": "古いキャッシュでは代表アーティストのIDがあればリンクになり、無ければアルバムを開くチップになる。"
+      "tradeoff": "古いキャッシュでも代表アーティストの名前を1つのチップで表示する。チップはリンクにしないため、キャッシュの ID の形式には左右されない。"
     },
     "failure": {
       "current": "アーティスト名が無い曲は空のリンクになる。アルバムの無い曲はアルバムのリンクを出さない。",
@@ -37,15 +37,15 @@
     },
     "concurrent": {
       "current": "再生中に一覧の名前を押すと、その画面へ移る（行の再生は起きない）。",
-      "proposed": "チップを押したときも行の再生やアルバムを開く動作へ伝えずに移る。",
-      "tradeoff": "リンクのあるチップでは行の動作が起きないため、チップの上で再生したい場合は行の他の場所を押す。"
+      "proposed": "履歴と検索では、チップを押したときも行の再生へ伝えずに移る。アルバム一覧のチップは行と同じくアルバムを開く。",
+      "tradeoff": "履歴と検索のチップでは行の再生が起きないため、再生したい場合は行の他の場所を押す（従来の文字のリンクと同じ）。"
     }
   },
-  "costs": "チップの共通部品 NameChip.vue、SoundClipComponent の name-chips 指定、albumArtists 関数と単体テスト（webpack.yml で C0/C1 100%）、Playwright の画面テスト（name-chips.spec.mjs、album-list-artists.spec.mjs の更新）、album-list・history-list・search の基準画像を保守する。検索欄は CSS 1行。",
+  "costs": "チップの共通部品 NameChip.vue、SoundClipComponent の name-chips 指定、albumArtistNameList 関数と単体テスト（webpack.yml で C0/C1 100%）、Playwright の画面テスト（name-chips.spec.mjs、album-list-artists.spec.mjs の更新）、album-list・history-list・search の基準画像を保守する。検索欄は CSS 1行。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "API や保存形式を変えず、表示の部品だけで依頼の画面をチップにできる。共通部品の既定は従来の表示のままにして、依頼された履歴と検索だけで有効にするため、他の画面は基準画像どおりに保てる。検索欄は autocomplete を止めると候補の一覧が使えなくなるため、背景だけを出さない方法にした。",
-  "comparison_result": "変更前はアルバム一覧が「 / 」区切りの文字列、履歴と検索が文字のリンクだった。変更後は名前ごとのアイコン付きチップで、リンク先は従来と同じ（アルバム一覧はアーティスト画面へのリンクを追加）。他の曲一覧は変わらない。検索欄は自動入力の背景色の変化を遅らせる指定が入る。ローカルで単体テスト（C0/C1 100%）と webpack のビルドが成功した。画面テストと基準画像は CI で確認する。",
+  "comparison_result": "変更前はアルバム一覧が「 / 」区切りの文字列、履歴と検索が文字のリンクだった。変更後は名前ごとのアイコン付きチップで、リンク先は従来と同じ（アルバム一覧のチップはリンクにせず、押すとアルバムを開く）。他の曲一覧は変わらない。検索欄は自動入力の背景色の変化を遅らせる指定が入る。ローカルで単体テスト（C0/C1 100%）と webpack のビルドが成功した。画面テストと基準画像は CI で確認する。",
   "unresolved": [],
   "next_check": "CI の画面テスト・レイアウト回帰と、更新した基準画像の範囲（album-list・history-list・search のみ）を PR で確認する。",
   "evidence": [
@@ -62,12 +62,17 @@
     {
       "kind": "test",
       "reference": "frontend/tests/album-artist-names.unit.mjs（ローカル node --test）",
-      "finding": "albumArtists と albumArtistNames の分岐をすべて通し、行・分岐・関数とも 100%。"
+      "finding": "albumArtistNameList と albumArtistNames の分岐をすべて通し、行・分岐・関数とも 100%。"
     },
     {
       "kind": "test",
       "reference": "frontend/tests/name-chips.spec.mjs",
-      "finding": "アルバム一覧・履歴・検索のチップの表示とリンク先、IDの無いチップでアルバムが開くこと、他の曲一覧が文字のリンクのままなこと、検索欄の背景色の遅延指定を確認する。"
+      "finding": "アルバム一覧・履歴・検索のチップの表示、履歴・検索のチップのリンク先、アルバム一覧のチップがリンクでなくアルバムを開くこと、他の曲一覧が文字のリンクのままなこと、検索欄の背景色の遅延指定を確認する。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/albumRepository.js listAlbums、backend-node/src/api/handlers.js artist_sounds",
+      "finding": "アルバム一覧の artist_id は DB の値のまま返り、アーティスト画面の API は ArtistHash を短縮形として展開するため、そのままリンクにすると空の画面になる。"
     }
   ]
 }

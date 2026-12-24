@@ -27,10 +27,9 @@
                 class="audio-uploader artist-chips"
                 :data-hint="artistNames">
                 <NameChip
-                    v-for="artist in artists"
-                    :key="artist.name"
-                    :label="artist.name"
-                    :to="artistLink(artist)"
+                    v-for="artistName in artistNameList"
+                    :key="artistName"
+                    :label="artistName"
                     icon="mdi-account-music" />
             </div>
         </div>
@@ -38,7 +37,7 @@
 </template>
 <script>
 import { BASE } from '../../../utilization/path';
-import { albumArtists, albumArtistNames } from './albumArtistNames.js';
+import { albumArtistNameList, albumArtistNames } from './albumArtistNames.js';
 import NameChip from '../../common/NameChip.vue';
 
 const isMobile = () =>
@@ -65,11 +64,12 @@ export default {
   },
   computed: {
     /**
-     * アルバムに収録された曲のアーティストです。1 人ずつチップにします。
-     * @returns {Array<{id:string,name:string}>}
+     * アルバムに収録された曲のアーティスト名です。1 人ずつチップにします。
+     * チップはリンクにせず、押すと行全体と同じくアルバムを開きます。
+     * @returns {string[]}
      */
-    artists() {
-      return albumArtists(this.albumClip);
+    artistNameList() {
+      return albumArtistNameList(this.albumClip);
     },
     /**
      * アルバムに収録された曲のアーティスト名を並べた表示文字列です。
@@ -82,10 +82,6 @@ export default {
     }
   },
   methods:{
-    /** アーティストの画面へのリンク先。ID が無いアーティストはリンクにしません。 */
-    artistLink(artist) {
-      return artist.id ? { name: 'artist', query: { ArtistHash: artist.id } } : null;
-    },
     createImageSrc(albumKey) {
       return `${BASE.HOME}img/album_art.php?media_hash=`+albumKey;
     }
