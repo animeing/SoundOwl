@@ -110,6 +110,12 @@ export default {
 
   .search-input :deep(input) {
     font-family: Roboto, sans-serif;
+    /*
+     * 保存済みの検索語を候補から選ぶと、ブラウザが自動入力の印として入力欄に四角い背景色を付ける。
+     * 角丸の枠と形が合わず枠からはみ出して見えるため、背景色の変化を事実上起きないほど遅らせ、
+     * 欄の見た目を変えない。候補の一覧そのものは残す。
+     */
+    transition: background-color 0s 2147483s;
   }
 
   .search-input :deep(.v-field--prepended) {

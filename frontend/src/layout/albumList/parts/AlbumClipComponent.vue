@@ -23,17 +23,23 @@
                 :data-hint="albumClip.title">
                 {{ albumClip.title }}
             </p>
-            <p class="audio-uploader">
-                <span
-                    class="audio-infomation"
-                    :data-hint="artistNames">{{ artistNames }}</span>
-            </p>
+            <div
+                class="audio-uploader artist-chips"
+                :data-hint="artistNames">
+                <NameChip
+                    v-for="artist in artists"
+                    :key="artist.name"
+                    :label="artist.name"
+                    :to="artistLink(artist)"
+                    icon="mdi-account-music" />
+            </div>
         </div>
     </div>    
 </template>
 <script>
 import { BASE } from '../../../utilization/path';
-import { albumArtistNames } from './albumArtistNames.js';
+import { albumArtists, albumArtistNames } from './albumArtistNames.js';
+import NameChip from '../../common/NameChip.vue';
 
 const isMobile = () =>
   typeof window !== 'undefined' &&
@@ -41,6 +47,9 @@ const isMobile = () =>
 
 export default {
   name : 'AlbumClipComponent',
+  components: {
+    NameChip,
+  },
   props:{
     'albumClip':{
       require: true,
@@ -56,6 +65,13 @@ export default {
   },
   computed: {
     /**
+     * アルバムに収録された曲のアーティストです。1 人ずつチップにします。
+     * @returns {Array<{id:string,name:string}>}
+     */
+    artists() {
+      return albumArtists(this.albumClip);
+    },
+    /**
      * アルバムに収録された曲のアーティスト名を並べた表示文字列です。
      * オムニバスのように曲ごとにアーティストが違うアルバムでも全員を表示し、
      * artists を返さない応答では従来どおり代表アーティストだけを表示します。
@@ -66,6 +82,10 @@ export default {
     }
   },
   methods:{
+    /** アーティストの画面へのリンク先。ID が無いアーティストはリンクにしません。 */
+    artistLink(artist) {
+      return artist.id ? { name: 'artist', query: { ArtistHash: artist.id } } : null;
+    },
     createImageSrc(albumKey) {
       return `${BASE.HOME}img/album_art.php?media_hash=`+albumKey;
     }
@@ -77,6 +97,12 @@ export default {
   border: 1px solid var(--itemfcbgcolor);
   display: inline;
   width: 199px;
+}
+.artist-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
 }
 @media (max-width: 600px) {
   .album {

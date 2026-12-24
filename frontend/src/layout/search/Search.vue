@@ -6,7 +6,7 @@
             :class="audioItemClass(item)"
             @click.right.prevent="soundContext(item)"
             @click="click(item)">
-            <SoundClipComponent :sound-clip="item" />
+            <SoundClipComponent :sound-clip="item" name-chips />
         </button>
         <LoadingListComponent v-show="isLoading" />
     </div>

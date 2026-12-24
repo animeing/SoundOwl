@@ -50,8 +50,9 @@ test('the album list shows every artist of an album whose songs are by different
   // 読み込み中の表示（LoadingListComponent）も .audio-item を持つため、アルバムのボタンだけを数える。
   const items = page.locator('button.audio-item');
   await expect(items).toHaveCount(3);
-  await expect(items.nth(0).locator('.audio-infomation')).toHaveText('Artist A / Artist B / Artist C');
-  await expect(items.nth(0).locator('.audio-infomation')).toHaveAttribute('data-hint', 'Artist A / Artist B / Artist C');
-  await expect(items.nth(1).locator('.audio-infomation')).toHaveText('Artist D');
-  await expect(items.nth(2).locator('.audio-infomation')).toHaveText('Artist E');
+  const chips = (index) => items.nth(index).locator('.artist-chips .name-chip');
+  await expect(chips(0)).toHaveText(['Artist A', 'Artist B', 'Artist C']);
+  await expect(items.nth(0).locator('.artist-chips')).toHaveAttribute('data-hint', 'Artist A / Artist B / Artist C');
+  await expect(chips(1)).toHaveText(['Artist D']);
+  await expect(chips(2)).toHaveText(['Artist E']);
 });
