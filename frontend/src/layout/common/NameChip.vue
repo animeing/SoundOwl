@@ -50,6 +50,13 @@ export default {
   max-width: 100%;
 }
 
+/* 古い共通リセット（css/style.css）がレイヤー外にあり、Vuetify の余白より優先されるため戻す。 */
+.name-chip,
+.name-chip :deep(.v-icon) {
+  margin: revert-layer;
+  padding: revert-layer;
+}
+
 .name-chip :deep(.v-chip__content) {
   min-width: 0;
 }
