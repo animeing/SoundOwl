@@ -3,6 +3,7 @@ import path from 'node:path';
 import { decompressHash } from '../utils/hash.js';
 import { describeInvalidExclusionPatterns, findInvalidExclusionPatterns } from '../services/exclusionPatterns.js';
 import { createAllowedOriginHandlers } from './allowedOrigins.js';
+import { MAX_IMPULSE_RESPONSE_FILE_BYTES } from './bodyLimits.js';
 import {
   SETTINGS_SOURCE,
   databaseCacheNamespace,
@@ -427,11 +428,14 @@ function createApiHandlers(deps) {
     },
 
     async audioPulseDataUpload({ file }) {
-      if (file) {
-        return json(await pulseStore.upload(file));
-      } else {
+      if (!file) {
         return json({ status: 'error', message: 'file upload failed.' });
       }
+      // 本文の上限は multipart の区切りの分だけ大きいので、ファイルそのものの大きさはここで確かめる（#544）。
+      if (file.buffer?.length > MAX_IMPULSE_RESPONSE_FILE_BYTES) {
+        return json({ status: 'error', message: 'pulse file is too large. The limit is 20 MiB.' }, 413);
+      }
+      return json(await pulseStore.upload(file));
     },
 
     async audioPulseDataDelete({ form }) {
