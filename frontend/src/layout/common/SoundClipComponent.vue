@@ -282,9 +282,11 @@ export default defineComponent({
   gap: 2px; 
 }
 
+/* 従来の文字のリンクと同じく、アーティスト名とアルバム名を別の行に並べる。 */
 .name-chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
   max-width: 100%;
 }

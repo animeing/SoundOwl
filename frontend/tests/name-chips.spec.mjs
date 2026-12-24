@@ -80,6 +80,9 @@ for (const screen of [
     await expect(chips.nth(0).locator('.mdi-account-music')).toHaveCount(1);
     await expect(chips.nth(1).locator('.mdi-album')).toHaveCount(1);
     await expect(firstItem.locator('a.audio-information')).toHaveCount(0);
+    // どの画面幅でも、アルバム名のチップはアーティスト名のチップの下の行に並ぶ。
+    const [artistBox, albumBox] = [await chips.nth(0).boundingBox(), await chips.nth(1).boundingBox()];
+    expect(albumBox.y).toBeGreaterThanOrEqual(artistBox.y + artistBox.height);
 
     await chips.nth(0).click();
     await expect(page).toHaveURL(/#\/artist\?ArtistHash=synthetic-artist-01$/);
