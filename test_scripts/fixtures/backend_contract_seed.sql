@@ -24,9 +24,29 @@ SET @sound_play_history_target_partition_exists = (
     AND PARTITION_NAME = @target_partition_name
 );
 
+-- The backend adds daily partitions a week ahead at startup. In the last week of December those already
+-- reach next year's first day, and a partition with the same boundary is rejected (ERROR 1493).
+SET @sound_play_history_last_boundary = (
+  SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED))
+  FROM INFORMATION_SCHEMA.PARTITIONS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'sound_play_history'
+    AND PARTITION_NAME IS NOT NULL
+    AND PARTITION_DESCRIPTION <> 'MAXVALUE'
+);
+SET @sound_play_history_has_maxvalue = (
+  SELECT COUNT(*)
+  FROM INFORMATION_SCHEMA.PARTITIONS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'sound_play_history'
+    AND PARTITION_DESCRIPTION = 'MAXVALUE'
+);
+
 SET @sound_play_history_partition_sql = IF(
   @sound_play_history_partitions > 0
-    AND @sound_play_history_target_partition_exists = 0,
+    AND @sound_play_history_target_partition_exists = 0
+    AND @sound_play_history_has_maxvalue = 0
+    AND IFNULL(@sound_play_history_last_boundary, 0) < TO_DAYS(@target_partition_boundary),
   CONCAT(
     'ALTER TABLE sound_play_history ADD PARTITION (',
     'PARTITION ', @target_partition_name,
