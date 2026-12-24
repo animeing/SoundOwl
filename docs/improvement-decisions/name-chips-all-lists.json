@@ -1,0 +1,63 @@
+{
+  "title": "曲の一覧の共通部品を使う全画面で、アーティスト名とアルバム名をチップに揃える",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#562 で履歴と検索だけをチップにした後、所有者から共通部品を使う他の画面が揃っていないと指摘された（2026-12-24）理由を残す。実行時には読み込まない。",
+  "baseline": "main / c068719",
+  "concern": "#562 では SoundClipComponent に name-chips の指定を足し、履歴と検索だけをチップにした。同じ部品を使うアルバム・アーティスト・プレイリストの曲一覧と再生中リストは文字のリンクのままで、同じ曲の表示が画面ごとに違う。",
+  "existing": {
+    "behavior": "SoundClipComponent.vue は name-chips を指定した画面（HistoryList.vue、Search.vue）だけチップを表示し、AlbumSoundList.vue、ArtistSoundList.vue、PlaylistSoundList.vue、CurrentAudioList.vue では従来の router-link を表示する。",
+    "reason_checked": "SoundClipComponent.vue の利用箇所を grep で洗い出し、#562 の検討記録（name-chips.json）とPR本文を確認した。",
+    "intent": "#562 では依頼に名前の挙がった画面だけを変え、他の画面の基準画像を変えないよう指定式にした。表示を分ける必要があるという設計上の理由は無い。"
+  },
+  "keep_current": "変えなければ他の画面の基準画像は変わらないが、同じ部品なのに画面によって名前の見せ方が違う。",
+  "scenarios": {
+    "used": {
+      "current": "履歴と検索はチップ、他の曲一覧は文字のリンク。",
+      "proposed": "共通部品の既定をチップにし、曲の一覧はすべて同じアイコン付きのチップ（アーティストとアルバムを別の行、それぞれの画面へのリンク）にする。",
+      "tradeoff": "どの画面でも同じ見た目と操作になる。チップは文字より縦に大きいため、曲一覧と再生中リストの行の中が少し高くなることがある。"
+    },
+    "unused": {
+      "current": "画面を開かなければ何もしない。",
+      "proposed": "変わらない。",
+      "tradeoff": "負担は増えない。"
+    },
+    "first": {
+      "current": "一覧の取得後に名前を表示する。",
+      "proposed": "取得するデータと回数は変わらず、表示の部品だけが変わる。",
+      "tradeoff": "1件あたり v-chip と v-tooltip の部品で描画の手間がわずかに増える。"
+    },
+    "reuse": {
+      "current": "キャッシュや再生中リストの再表示は従来どおり。",
+      "proposed": "変わらない。",
+      "tradeoff": "なし（表示だけの変更）。"
+    },
+    "failure": {
+      "current": "アーティスト名が無い曲は空のリンク、アルバムの無い曲はアルバムのリンクを出さない。",
+      "proposed": "アーティスト名が無い曲はアーティストのチップを出さず、アルバムの無い曲はアルバムのチップを出さない（#562 の履歴・検索と同じ）。",
+      "tradeoff": "空のチップは出ない。"
+    },
+    "concurrent": {
+      "current": "名前を押すと行の再生へ伝えずにその画面へ移る。",
+      "proposed": "チップを押したときも同じ。",
+      "tradeoff": "変わらない。"
+    }
+  },
+  "costs": "SoundClipComponent の name-chips 指定と文字のリンク用の分岐・CSS を消す。画面テスト（name-chips.spec.mjs）の対象を曲一覧の5画面に広げる。アルバム・アーティスト・プレイリストの曲一覧などの基準画像を撮り直す。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "共通部品の表示を1通りにすれば、画面ごとの差が無くなり、分岐とCSSも減る。基準画像の更新は見た目が変わる指示の範囲（所有者の指摘による）。",
+  "comparison_result": "変更前は履歴と検索だけがチップで、他の曲一覧と再生中リストは文字のリンクだった。変更後は SoundClipComponent を使うすべての画面でチップになる。webpack のビルドが手元で成功した。画面テストと基準画像は CI で確認する。",
+  "unresolved": [],
+  "next_check": "CI の画面テストとレイアウト回帰、撮り直した基準画像の範囲を PR で確認する。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src 内の SoundClipComponent の利用箇所 @ c068719",
+      "finding": "HistoryList・Search は name-chips 指定あり、AlbumSoundList・ArtistSoundList・PlaylistSoundList・CurrentAudioList は指定なしで文字のリンクのまま。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/name-chips.spec.mjs",
+      "finding": "履歴・検索・アルバム・アーティスト・プレイリストの曲一覧で、チップの表示・アイコン・リンク先・別の行に並ぶことを確認する。"
+    }
+  ]
+}
