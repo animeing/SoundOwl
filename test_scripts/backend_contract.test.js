@@ -932,7 +932,7 @@ test('unanalysed sound API explains the Analysis/Sound Count gap with bounded DB
   assert.equal((await fetch(`${BASE_URL}/api/unanalysed_sounds.php?limit=51`)).status, 400);
 });
 
-test('websocket sends status on open and broadcasts client messages', { timeout: 10000 }, async () => {
+test('websocket sends status on open and does not relay client messages', { timeout: 10000 }, async () => {
   const first = new WebSocket(WS_URL);
   const second = new WebSocket(WS_URL);
   const firstMessages = [];
@@ -948,17 +948,25 @@ test('websocket sends status on open and broadcasts client messages', { timeout:
     assertStatusEnvelope(firstMessages[0]);
     assertStatusEnvelope(secondMessages[0]);
 
-    const message = { contractTest: true, boundary: 'broadcast', time: Date.now() };
-    first.send(JSON.stringify(message));
-    await waitFor(() => secondMessages.some((item) => item.context && item.context.message));
-
-    const broadcast = secondMessages.find((item) => item.context && item.context.message);
-    assert.deepEqual(broadcast.context.message, message);
-    assertStatusContext(broadcast.context);
+    // #543: 件数やロックの変化はサーバーが通知するため、画面から届いたメッセージは中継しない。
+    first.send(JSON.stringify({ contractTest: true, boundary: 'no-relay', time: Date.now() }));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(secondMessages.some((item) => item.context && Object.hasOwn(item.context, 'message')), false);
+    assert.equal(first.readyState, WebSocket.OPEN, 'a small message does not close the connection');
   } finally {
     first.close();
     second.close();
   }
+});
+
+test('websocket refuses a page from another site', { timeout: 10000 }, async () => {
+  const socket = new WebSocket(WS_URL, { origin: 'http://soundowl-other-site.test' });
+  const status = await new Promise((resolve, reject) => {
+    socket.once('unexpected-response', (_request, response) => resolve(response.statusCode));
+    socket.once('open', () => reject(new Error('a page from another site should not connect')));
+    socket.once('error', () => {});
+  });
+  assert.equal(status, 403);
 });
 
 test('websocket sends periodic status with expected fixture counts', { timeout: 15000 }, async () => {

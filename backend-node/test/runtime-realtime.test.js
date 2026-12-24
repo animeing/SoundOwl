@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createStatusWebSocket } from '../src/realtime/statusWebSocket.js';
+import { MAX_CLIENT_MESSAGE_BYTES, createStatusWebSocket } from '../src/realtime/statusWebSocket.js';
 import { createWorkerLoop } from '../src/runtime/workerLoop.js';
 
-test('createStatusWebSocket sends initial status, broadcasts client messages, runs timer, and stops', async () => {
+test('createStatusWebSocket sends initial status, ignores client messages, runs timer, and stops', async () => {
   const intervals = [];
   const clears = [];
+  let statusReads = 0;
   const websocket = createStatusWebSocket({
     port: 8080,
-    statusProvider: async () => ({ regist_status: false }),
+    statusProvider: async () => {
+      statusReads += 1;
+      return { regist_status: false };
+    },
     clock: () => 123,
     WebSocketServerImpl: FakeWebSocketServer,
     setIntervalImpl: (fn, delay) => {
@@ -18,6 +22,8 @@ test('createStatusWebSocket sends initial status, broadcasts client messages, ru
     clearIntervalImpl: (timer) => clears.push(timer),
   });
 
+  assert.equal(websocket.server.options.port, 8080);
+  assert.equal(websocket.server.options.maxPayload, MAX_CLIENT_MESSAGE_BYTES);
   websocket.start();
   assert.equal(intervals[0].delay, 5000);
   const connection = new FakeConnection();
@@ -25,16 +31,17 @@ test('createStatusWebSocket sends initial status, broadcasts client messages, ru
   websocket.server.emit('connection', connection);
   await nextTick();
   assert.deepEqual(JSON.parse(connection.sent[0]), { time: 123, context: { regist_status: false } });
+  assert.equal(statusReads, 1);
 
+  // #543: 画面からのメッセージは中継せず、状態の集計もしない。
   connection.emit('message', Buffer.from('{"refresh":true}'));
   await nextTick();
-  assert.deepEqual(JSON.parse(connection.sent[1]), {
-    time: 123,
-    context: { regist_status: false, message: { refresh: true } },
-  });
+  assert.equal(connection.sent.length, 1);
+  assert.equal(statusReads, 1);
 
-  const payload = await websocket.broadcastStatus('plain');
-  assert.deepEqual(JSON.parse(payload), { time: 123, context: { regist_status: false, message: 'plain' } });
+  const payload = await websocket.broadcastStatus();
+  assert.deepEqual(JSON.parse(payload), { time: 123, context: { regist_status: false } });
+  assert.equal(connection.sent.length, 2);
 
   intervals[0].fn();
   await nextTick();
@@ -43,25 +50,65 @@ test('createStatusWebSocket sends initial status, broadcasts client messages, ru
   assert.equal(websocket.server.closed, true);
 });
 
-test('createStatusWebSocket falls back to text messages and skips closed clients', async () => {
+test('createStatusWebSocket attaches to an HTTP server and skips closed clients', async () => {
+  const httpServer = {};
   const websocket = createStatusWebSocket({
-    server: {},
+    server: httpServer,
     statusProvider: () => ({ ok: true }),
     WebSocketServerImpl: FakeWebSocketServer,
   });
+  assert.equal(websocket.server.options.server, httpServer);
   const open = new FakeConnection();
   const closed = new FakeConnection();
   closed.readyState = 3;
+  const unknownState = new FakeConnection();
+  unknownState.readyState = undefined;
   websocket.server.clients.add(open);
   websocket.server.clients.add(closed);
-  const connection = new FakeConnection();
-  websocket.server.emit('connection', connection);
-  await nextTick();
-  connection.emit('message', 'hello');
-  await nextTick();
-  assert.match(open.sent[0], /hello/);
+  websocket.server.clients.add(unknownState);
+  await websocket.broadcastStatus();
+  assert.match(open.sent[0], /ok/);
+  assert.match(unknownState.sent[0], /ok/);
   assert.equal(closed.sent.length, 0);
   await websocket.stop();
+});
+
+test('createStatusWebSocket checks the page origin with the current allow list on each connection', () => {
+  const cors = { allowOrigins: ['*'] };
+  const websocket = createStatusWebSocket({
+    port: 8080,
+    cors,
+    statusProvider: () => ({ ok: true }),
+    WebSocketServerImpl: FakeWebSocketServer,
+  });
+  const verify = (origin, host = '192.168.0.10:8080') => {
+    const results = [];
+    websocket.server.options.verifyClient(
+      { req: { headers: origin === undefined ? { host } : { origin, host } } },
+      (...args) => results.push(args),
+    );
+    return results[0];
+  };
+  assert.deepEqual(verify('http://192.168.0.10'), [true], 'a page on the same host name connects');
+  assert.deepEqual(verify(undefined), [true], 'a client without Origin (not a browser page) connects');
+  assert.deepEqual(verify('http://other-site.example'), [false, 403, 'Forbidden']);
+
+  cors.allowOrigins = ['*', 'http://soundowl.lan'];
+  assert.deepEqual(verify('http://soundowl.lan'), [true], 'an origin added later is used without restart');
+});
+
+test('createStatusWebSocket falls back to the default allow list when no cors is given', () => {
+  const websocket = createStatusWebSocket({
+    port: 8080,
+    statusProvider: () => ({ ok: true }),
+    WebSocketServerImpl: FakeWebSocketServer,
+  });
+  const results = [];
+  websocket.server.options.verifyClient(
+    { req: { headers: { origin: 'http://other-site.example', host: '192.168.0.10:8080' } } },
+    (...args) => results.push(args),
+  );
+  assert.deepEqual(results, [[false, 403, 'Forbidden']]);
 });
 
 test('createStatusWebSocket covers no-client, timer-error, and close-error branches', async () => {

@@ -169,3 +169,30 @@ test('an origin added from the same host is accepted at once without restarting 
   }
   expect(await savedAllowedOrigins(request)).toEqual([]);
 });
+
+/** Open the status WebSocket from the page and report whether a status message arrived before it closed. */
+function openStatusSocketFromPage(page) {
+  return page.evaluate((url) => new Promise((resolve) => {
+    const socket = new WebSocket(url);
+    const timer = setTimeout(() => resolve({ result: 'timeout' }), 5000);
+    socket.onmessage = (event) => {
+      clearTimeout(timer);
+      const status = JSON.parse(event.data);
+      socket.close();
+      resolve({ result: 'message', hasContext: typeof status.context === 'object' });
+    };
+    socket.onclose = () => {
+      clearTimeout(timer);
+      resolve({ result: 'closed' });
+    };
+  }), 'ws://127.0.0.1:8080/');
+}
+
+// #543: WebSocket も API と同じ許可一覧で接続元を確かめる。
+test('the status WebSocket opens from the same host and is refused from another host name', async ({ page }) => {
+  await page.goto(sameHostPage);
+  expect(await openStatusSocketFromPage(page)).toEqual({ result: 'message', hasContext: true });
+
+  await page.goto(otherHostPage);
+  expect(await openStatusSocketFromPage(page)).toEqual({ result: 'closed' });
+});
