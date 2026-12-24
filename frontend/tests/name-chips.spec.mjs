@@ -68,6 +68,21 @@ test('artist chips in the album list are not links and open the album like the r
   await expect(page).toHaveURL(/#\/album\?AlbumHash=omnibus-album$/);
 });
 
+test('the keyboard moves from one album row to the next without stopping on artist chips', async ({ page }, testInfo) => {
+  await serveAlbums(page);
+  await openRoute(page, testInfo, '/album_list');
+  const items = page.locator('button.audio-item');
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0).locator('.name-chip')).toHaveCount(2);
+  await expect(items.locator('.name-chip[tabindex]')).toHaveCount(0);
+
+  await items.nth(0).focus();
+  await page.keyboard.press('Tab');
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/album\?AlbumHash=no-artist-id-album$/);
+});
+
 for (const screen of [
   { name: 'history', path: '/history_list', list: '.history-list' },
   { name: 'search', path: '/search?SearchWord=Synthetic', list: '.audio-list' },

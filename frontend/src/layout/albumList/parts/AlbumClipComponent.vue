@@ -24,7 +24,7 @@
                 {{ albumClip.title }}
             </p>
             <div
-                class="audio-uploader artist-chips"
+                class="audio-uploader artist-chips d-flex flex-wrap ga-1"
                 :data-hint="artistNames">
                 <NameChip
                     v-for="artistName in artistNameList"
@@ -94,10 +94,11 @@ export default {
   display: inline;
   width: 199px;
 }
+/*
+ * 上の余白は Vuetify の mt-1 では付かない。古い共通リセット（css/style.css）が div の margin を
+ * レイヤー外で 0 にしており、レイヤー内の Vuetify のクラスより優先されるため。
+ */
 .artist-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
   margin-top: 4px;
 }
 @media (max-width: 600px) {

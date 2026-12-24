@@ -79,7 +79,7 @@
     "criteria": [
       {
         "requested": "album list のアーティスト名をチップにする",
-        "delivered": "アルバム一覧のアーティスト名を1人ずつアイコン付きのチップで表示する。チップはリンクにせず、押すと行と同じくアルバムを開く。",
+        "delivered": "アルバム一覧のアーティスト名を1人ずつアイコン付きのチップで表示する。チップはリンクにせず、押すと行と同じくアルバムを開く。 リンクの無いチップは Tab で止まらない。",
         "evidence": "name-chips.spec.mjs と album-list-artists.spec.mjs が 829f7a8 の CI（https://github.com/animeing/SoundOwl/actions/runs/51583824121）で両ブラウザ4サイズとも成功。基準画像 album-list を撮り直し、目視で余白とアイコンを確認した。",
         "status": "met"
       },
@@ -104,8 +104,8 @@
     ],
     "review": {
       "challenge": "チップ化で他の曲一覧の表示が変わらないか、チップを押したときに行の再生やアルバムを開く動作と二重に動かないか、アルバム一覧のチップのリンク先が実データで正しいか、長い名前で行からはみ出さないか、検索欄の指定が他の見た目を変えないか、を反証した。",
-      "finding": "Codex の指摘で、アルバム一覧 API の artist_id は短縮前の値で、アーティスト画面の ArtistHash（短縮形を展開して検索）と形式が違い、リンクにすると空の画面になると分かった。古い共通リセット（css/style.css）がレイヤー外にあり、チップの余白とアイコンの間隔を消していた。基準画像の撮り直しで変わったのは album-list・history-list・search の48枚と README だけだった。 所有者が撮り直した画像を見て、PC幅では履歴・検索のアーティスト名とアルバム名のチップが1行に並ぶと指摘した。",
-      "response": "アルバム一覧のチップはリンクにせず、行と同じくアルバムを開くようにした（アーティスト画面へのリンクは API の変更が要るため今回は入れない）。チップの余白は revert-layer で Vuetify の値に戻した。他の画面は name-chips を指定しないため従来の表示のまま。 履歴・検索のチップは縦に並べ、画面テストでアルバム名のチップがアーティスト名のチップの下にあることを各画面幅で確かめる。",
+      "finding": "Codex の指摘で、アルバム一覧 API の artist_id は短縮前の値で、アーティスト画面の ArtistHash（短縮形を展開して検索）と形式が違い、リンクにすると空の画面になると分かった。古い共通リセット（css/style.css）がレイヤー外にあり、チップの余白とアイコンの間隔を消していた。基準画像の撮り直しで変わったのは album-list・history-list・search の48枚と README だけだった。 所有者が撮り直した画像を見て、PC幅では履歴・検索のアーティスト名とアルバム名のチップが1行に並ぶと指摘した。 所有者のレビューで、アルバム一覧のリンクの無いチップに Tab で止まり、Enter でアルバムを開けないと指摘された（@click があると Vuetify が押せる部品として tabindex を付けるため）。",
+      "response": "アルバム一覧のチップはリンクにせず、行と同じくアルバムを開くようにした（アーティスト画面へのリンクは API の変更が要るため今回は入れない）。チップの余白は revert-layer で Vuetify の値に戻した。他の画面は name-chips を指定しないため従来の表示のまま。 履歴・検索のチップは縦に並べ、画面テストでアルバム名のチップがアーティスト名のチップの下にあることを各画面幅で確かめる。 リンク先の無いチップは link を false にして Tab で止まらないようにし、Tab で次の行へ進み Enter でアルバムを開けることを画面テストで確かめる。並びと省略表示は Vuetify のクラスにし、共通リセットに負ける余白だけ独自の CSS に残した。",
       "verified_against_source": "AlbumClipComponent.vue、SoundClipComponent.vue と利用箇所、HistoryList.vue、Search.vue、Header.vue、css/style.css、backend-node の albumRepository.listAlbums と handlers.js の artist_sounds、撮り直した基準画像の差分範囲を照合した。"
     },
     "remaining": [],

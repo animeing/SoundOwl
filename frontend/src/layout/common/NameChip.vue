@@ -7,10 +7,11 @@
         :size="size"
         :prepend-icon="icon"
         :to="to || undefined"
+        :link="Boolean(to)"
         variant="tonal"
         @click="stopWhenLinked"
       >
-        <span class="name-chip__label">{{ label }}</span>
+        <span class="text-truncate">{{ label }}</span>
       </v-chip>
     </template>
     <span>{{ label }}</span>
@@ -21,7 +22,8 @@
 /**
  * アーティスト名・アルバム名を 1 件ずつ見せるチップです。
  * 行全体がボタン（再生やアルバムを開く）なので、リンク先があるチップを押したときだけ
- * 行の動作へ伝えずにリンク先へ移ります。
+ * 行の動作へ伝えずにリンク先へ移ります。リンク先が無いチップは押せる部品にせず
+ * （Tab で止まらず）、押すと行の動作になります。
  */
 export default {
   name: 'NameChip',
@@ -46,24 +48,18 @@ export default {
 </script>
 
 <style scoped>
-.name-chip {
-  max-width: 100%;
-}
-
-/* 古い共通リセット（css/style.css）がレイヤー外にあり、Vuetify の余白より優先されるため戻す。 */
-.name-chip,
-.name-chip :deep(.v-icon) {
-  margin: revert-layer;
-  padding: revert-layer;
-}
-
+/* 長い名前を省略表示するため、チップの中身が幅に合わせて縮むようにする。 */
 .name-chip :deep(.v-chip__content) {
   min-width: 0;
 }
 
-.name-chip__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/*
+ * 古い共通リセット（css/style.css）がレイヤー外で span や i の margin・padding を 0 にし、
+ * Vuetify のチップの余白とアイコンの間隔を消すため、Vuetify の値に戻す。
+ */
+.name-chip,
+.name-chip :deep(.v-icon) {
+  margin: revert-layer;
+  padding: revert-layer;
 }
 </style>

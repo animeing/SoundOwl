@@ -38,7 +38,7 @@
             <span>{{ soundClip.title }}</span>
           </v-tooltip>
 
-          <div v-if="nameChips" class="name-chips">
+          <div v-if="nameChips" class="name-chips d-flex flex-column align-start ga-1">
             <NameChip
               v-if="soundClip.artist"
               :label="soundClip.artist"
@@ -282,12 +282,8 @@ export default defineComponent({
   gap: 2px; 
 }
 
-/* 従来の文字のリンクと同じく、アーティスト名とアルバム名を別の行に並べる。 */
+/* 並びは Vuetify のクラス（縦並び）で指定し、チップが行の幅を超えないようにだけここで決める。 */
 .name-chips {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
   max-width: 100%;
 }
 .sound-clip-container {
