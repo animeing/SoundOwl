@@ -59,5 +59,23 @@
       "reference": "frontend/tests/name-chips.spec.mjs",
       "finding": "履歴・検索・アルバム・アーティスト・プレイリストの曲一覧で、チップの表示・アイコン・リンク先・別の行に並ぶことを確認する。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "音楽リストの共通部品を使っているのに変更が適用されていない画面を確認し、揃える",
+        "delivered": "SoundClipComponent の利用箇所6画面を洗い出し、指定の無かったアルバム・アーティスト・プレイリストの曲一覧と再生中リストもチップにした（部品の既定をチップにし、指定と文字のリンクの分岐を削除）。",
+        "evidence": "CI で撮り直した基準画像（1ae3b1a）で、変わったのは album・artist・playlist-sounds の3画面48枚と README だけ。アルバムとプレイリストの画面を PC 幅・スマホ幅で目視し、チップが別の行に並ぶことを確認した。name-chips.spec.mjs で5画面のチップの表示・リンク先・行の並びを確認する（結果は本PRの CI）。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "共通部品を使いながら基準画像の撮影対象に入らない画面（再生中リスト）で崩れないか、文字のリンク用の CSS を消して他の要素に影響しないかを反証した。",
+      "finding": "再生中リストはレイアウト回帰の撮影状態に表示されないため基準画像は変わらなかった。消した CSS（.audio-information・.audio-description）は scoped で、この部品の文字のリンクにしか使われていなかった。",
+      "response": "再生中リストは小さいジャケットのとき x-small のチップになる既存の分岐をそのまま使う。画面テストは曲一覧の5画面で行う。",
+      "verified_against_source": "SoundClipComponent.vue と利用箇所6ファイル、CurrentAudioList.vue の albumHeight 指定、撮り直した基準画像の差分範囲を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
