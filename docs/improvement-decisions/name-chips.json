@@ -45,9 +45,9 @@
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "API や保存形式を変えず、表示の部品だけで依頼の画面をチップにできる。共通部品の既定は従来の表示のままにして、依頼された履歴と検索だけで有効にするため、他の画面は基準画像どおりに保てる。検索欄は autocomplete を止めると候補の一覧が使えなくなるため、背景だけを出さない方法にした。",
-  "comparison_result": "変更前はアルバム一覧が「 / 」区切りの文字列、履歴と検索が文字のリンクだった。変更後は名前ごとのアイコン付きチップで、リンク先は従来と同じ（アルバム一覧のチップはリンクにせず、押すとアルバムを開く）。他の曲一覧は変わらない。検索欄は自動入力の背景色の変化を遅らせる指定が入る。ローカルで単体テスト（C0/C1 100%）と webpack のビルドが成功した。画面テストと基準画像は CI で確認する。",
+  "comparison_result": "変更前はアルバム一覧が「 / 」区切りの文字列、履歴と検索が文字のリンクだった。変更後は名前ごとのアイコン付きチップで、リンク先は従来と同じ（アルバム一覧のチップはリンクにせず、押すとアルバムを開く）。他の曲一覧は変わらない。検索欄は自動入力の背景色の変化を遅らせる指定が入る。ローカルで単体テスト（C0/C1 100%）と webpack のビルドが成功し、829f7a8 で Windows Chromium・Ubuntu Firefox の画面テストとレイアウト回帰が成功した。",
   "unresolved": [],
-  "next_check": "CI の画面テスト・レイアウト回帰と、更新した基準画像の範囲（album-list・history-list・search のみ）を PR で確認する。",
+  "next_check": "本PRの確認は completion に記録した。検索欄の自動入力の背景が実際に出なくなったかは、利用者の環境で候補を選んだときに確かめる。",
   "evidence": [
     {
       "kind": "code",
@@ -74,5 +74,41 @@
       "reference": "backend-node/src/db/repositories/albumRepository.js listAlbums、backend-node/src/api/handlers.js artist_sounds",
       "finding": "アルバム一覧の artist_id は DB の値のまま返り、アーティスト画面の API は ArtistHash を短縮形として展開するため、そのままリンクにすると空の画面になる。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "album list のアーティスト名をチップにする",
+        "delivered": "アルバム一覧のアーティスト名を1人ずつアイコン付きのチップで表示する。チップはリンクにせず、押すと行と同じくアルバムを開く。",
+        "evidence": "name-chips.spec.mjs と album-list-artists.spec.mjs が 829f7a8 の CI（https://github.com/animeing/SoundOwl/actions/runs/51583824121）で両ブラウザ4サイズとも成功。基準画像 album-list を撮り直し、目視で余白とアイコンを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "history のアーティスト名とアルバム名をチップにする",
+        "delivered": "再生履歴の各曲でアーティスト名とアルバム名をアイコン付きのチップにし、従来どおりそれぞれの画面を開く。",
+        "evidence": "name-chips.spec.mjs の history のテスト（表示・リンク先）が 829f7a8 の CI（https://github.com/animeing/SoundOwl/actions/runs/51583824121）で成功。基準画像 history-list を撮り直して目視した。",
+        "status": "met"
+      },
+      {
+        "requested": "検索の音楽リストのアーティスト名、アルバム名をチップにする",
+        "delivered": "検索結果の各曲でアーティスト名とアルバム名をアイコン付きのチップにし、従来どおりそれぞれの画面を開く。",
+        "evidence": "name-chips.spec.mjs の search のテストが 829f7a8 の CI（https://github.com/animeing/SoundOwl/actions/runs/51583824121）で成功。基準画像 search を撮り直して目視した。",
+        "status": "met"
+      },
+      {
+        "requested": "検索枠が画像のようにならないようにする施策",
+        "delivered": "画像の色をブラウザの自動入力の背景と特定し、検索欄の入力要素で背景色の変化を約25日遅らせる指定を入れた。候補の一覧は残す。",
+        "evidence": "name-chips.spec.mjs で Chromium・Firefox とも入力要素に背景色の遅延（24日以上）が効いていることを確認（https://github.com/animeing/SoundOwl/actions/runs/51583824121）。自動入力そのものはテストから発生させられないため、実機で背景が出なくなったことは確認していない。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "チップ化で他の曲一覧の表示が変わらないか、チップを押したときに行の再生やアルバムを開く動作と二重に動かないか、アルバム一覧のチップのリンク先が実データで正しいか、長い名前で行からはみ出さないか、検索欄の指定が他の見た目を変えないか、を反証した。",
+      "finding": "Codex の指摘で、アルバム一覧 API の artist_id は短縮前の値で、アーティスト画面の ArtistHash（短縮形を展開して検索）と形式が違い、リンクにすると空の画面になると分かった。古い共通リセット（css/style.css）がレイヤー外にあり、チップの余白とアイコンの間隔を消していた。基準画像の撮り直しで変わったのは album-list・history-list・search の48枚と README だけだった。",
+      "response": "アルバム一覧のチップはリンクにせず、行と同じくアルバムを開くようにした（アーティスト画面へのリンクは API の変更が要るため今回は入れない）。チップの余白は revert-layer で Vuetify の値に戻した。他の画面は name-chips を指定しないため従来の表示のまま。",
+      "verified_against_source": "AlbumClipComponent.vue、SoundClipComponent.vue と利用箇所、HistoryList.vue、Search.vue、Header.vue、css/style.css、backend-node の albumRepository.listAlbums と handlers.js の artist_sounds、撮り直した基準画像の差分範囲を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
