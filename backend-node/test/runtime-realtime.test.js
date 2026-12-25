@@ -104,6 +104,41 @@ test('createStatusWebSocket closes only that connection with 1011 when the first
   assert.equal(second.closed, null);
 });
 
+test('a first status that finishes late does not overwrite a newer broadcast on that connection', async () => {
+  const pending = [];
+  const websocket = createStatusWebSocket({
+    port: 8080,
+    clock: () => 1,
+    statusProvider: () => new Promise((resolve) => pending.push(resolve)),
+    WebSocketServerImpl: FakeWebSocketServer,
+  });
+  const late = new FakeConnection();
+  websocket.server.clients.add(late);
+  websocket.server.emit('connection', late);
+  // 初回の状態（登録前）を集計している間に、登録開始の配信が先に届く。
+  const broadcast = websocket.broadcastStatus();
+  pending[1]({ regist_status: true });
+  await broadcast;
+  pending[0]({ regist_status: false });
+  await nextTick();
+  assert.deepEqual(late.sent.map((payload) => JSON.parse(payload).context.regist_status), [true]);
+
+  // 初回の送信は全体配信の順番を進めないので、初回より先に始まった配信は他の端末へ届く。
+  // その接続には、初回より古いその配信を後から送らない。
+  const other = new FakeConnection();
+  websocket.server.clients.add(other);
+  const earlier = websocket.broadcastStatus();
+  const newcomer = new FakeConnection();
+  websocket.server.clients.add(newcomer);
+  websocket.server.emit('connection', newcomer);
+  pending[3]({ regist_status: true });
+  await nextTick();
+  pending[2]({ regist_status: false });
+  await earlier;
+  assert.deepEqual(other.sent.map((payload) => JSON.parse(payload).context.regist_status), [false]);
+  assert.deepEqual(newcomer.sent.map((payload) => JSON.parse(payload).context.regist_status), [true]);
+});
+
 test('createStatusWebSocket checks the page origin with the current allow list on each connection', () => {
   const cors = { allowOrigins: ['*'] };
   const websocket = createStatusWebSocket({

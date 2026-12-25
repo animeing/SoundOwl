@@ -48,6 +48,10 @@ function createStatusWebSocket(options) {
   // 先に届くことがあるため、より新しい状態を送り終えた後に届いた古い状態は送らない。
   let nextBroadcastSeq = 0;
   let lastSentSeq = -1;
+  // 接続ごとに、届けた中で一番新しい状態の番号。初回の状態は、取得を始めた時点の nextBroadcastSeq より
+  // 前に始まった配信より新しく、それ以降の配信より古いので「その番号 - 0.5」として扱う。
+  // 届いた状態より古い状態は、初回でも全体配信でもその接続へ送らない（送ると登録中の表示などが次の通知まで戻る）。
+  const newestSeqByConnection = new WeakMap();
 
   const formatPayload = (context) => JSON.stringify({ time: clock(), context });
 
@@ -59,8 +63,10 @@ function createStatusWebSocket(options) {
     }
     lastSentSeq = seq;
     for (const client of server.clients || []) {
-      if (client.readyState === 1 || client.readyState === undefined) {
+      if ((client.readyState === 1 || client.readyState === undefined)
+        && seq > (newestSeqByConnection.get(client) ?? -1)) {
         client.send(payload);
+        newestSeqByConnection.set(client, seq);
       }
     }
     return payload;
@@ -70,6 +76,8 @@ function createStatusWebSocket(options) {
     // 上限を超えたメッセージや壊れたフレームでは ws が接続を閉じ、その接続に error を出す。
     // error の受け手が無いと Node の process ごと落ちるため、受け取って閉じるのを ws に任せる。
     connection.on('error', () => {});
+    // この番号以降の配信は、初回の状態より後に読んだ状態を運ぶ。
+    const initialStatusSeq = nextBroadcastSeq;
     let initialStatus;
     try {
       initialStatus = await statusProvider();
@@ -80,7 +88,14 @@ function createStatusWebSocket(options) {
       connection.close(1011, 'Status unavailable');
       return;
     }
+    const initialStatusOrder = initialStatusSeq - 0.5;
+    if ((newestSeqByConnection.get(connection) ?? -1) > initialStatusOrder) {
+      return;
+    }
+    // 初回の送信はこの接続だけのものなので、全体配信の lastSentSeq は変えない。
+    // 変えると、初回より先に始まった全体配信まで他の端末で捨ててしまう。
     connection.send(formatPayload(initialStatus));
+    newestSeqByConnection.set(connection, initialStatusOrder);
   });
 
   return {
