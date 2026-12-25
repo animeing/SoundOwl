@@ -133,7 +133,21 @@ function assertJsonContentType(response) {
   assert.match(response.headers.get('content-type') || '', /json/i);
 }
 
+// #480: 曲・履歴・プレイリストの応答は、公開すると決めた項目だけを返す（DB の列が増えても応答に出ない）。
+const SOUND_RECORD_KEYS = ['sound_hash', 'add_time', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count', 'loudness_target', 'bpm', 'album'];
+const HISTORY_RECORD_KEYS = ['id', 'sound_hash', 'play_date', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count', 'loudness_target'];
+const PLAYLIST_SOUND_RECORD_KEYS = ['play_list', 'sound_point', 'sound_hash', 'title', 'genre', 'lyrics', 'album_hash',
+  'album_title', 'artist_id', 'artist_name', 'track_no', 'play_count'];
+
+function assertOnlyKeys(record, allowedKeys, label) {
+  const unexpected = Object.keys(record).filter((key) => !allowedKeys.includes(key));
+  assert.deepEqual(unexpected, [], `${label} must return only its public fields`);
+}
+
 function assertSoundRecord(record) {
+  assertOnlyKeys(record, SOUND_RECORD_KEYS, 'sound record');
   assert.equal(Object.hasOwn(record, 'data_link'), false, 'data_link must not be exposed');
   assert.equal(typeof record.sound_hash, 'string');
   assert.ok(record.sound_hash.length > 0);
@@ -158,6 +172,7 @@ function assertSoundRecord(record) {
 }
 
 function assertSoundDetailRecord(record) {
+  assertOnlyKeys(record, [...SOUND_RECORD_KEYS, 'mime'], 'sound detail');
   assert.equal(Object.hasOwn(record, 'data_link'), false, 'data_link must not be exposed');
   assert.equal(typeof record.sound_hash, 'string');
   assert.ok(record.sound_hash.length > 0);
@@ -203,6 +218,7 @@ function assertAlbumListItem(record) {
 }
 
 function assertHistoryRecord(record) {
+  assertOnlyKeys(record, HISTORY_RECORD_KEYS, 'history record');
   assert.equal(Object.hasOwn(record, 'data_link'), false, 'data_link must not be exposed');
   assert.equal(typeof record.id, 'number');
   assert.equal(typeof record.sound_hash, 'string');
@@ -613,6 +629,9 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
   assert.deepEqual(sounds.json.map((record) => record.title), ['Alpha Track Two', 'Needle Song One']);
   assert.deepEqual(sounds.json.map((record) => record.sound_hash), [fixtureHash('h02'), fixtureHash('h05')]);
   assert.ok(sounds.json.every((record) => !Object.hasOwn(record, 'data_link')), 'playlist sounds must not expose data_link');
+  for (const record of sounds.json) {
+    assertOnlyKeys(record, PLAYLIST_SOUND_RECORD_KEYS, 'playlist sound');
+  }
 
   const missingName = await fetch(`${BASE_URL}/api/playlist_action.php`, formRequest({ method: 'sounds' }));
   assert.equal(missingName.status, 400);
