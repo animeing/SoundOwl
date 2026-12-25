@@ -11,11 +11,11 @@
 DROP EVENT IF EXISTS manage_partitions_event;
 DROP PROCEDURE IF EXISTS manage_partitions_and_compact_ids;
 
-DROP PROCEDURE IF EXISTS delete_expired_play_history;
-
+-- DROP してから CREATE すると、CREATE の権限が無いときに動いていた定義だけが消える。
+-- CREATE OR REPLACE は作れるときだけ入れ替えるので、失敗しても前の定義が残る。
 DELIMITER //
 
-CREATE PROCEDURE delete_expired_play_history()
+CREATE OR REPLACE PROCEDURE delete_expired_play_history()
 BEGIN
   DECLARE v_cutoff DATE DEFAULT DATE_SUB(CURRENT_DATE(), INTERVAL 1 YEAR);
   DECLARE v_partitions TEXT DEFAULT NULL;
@@ -57,9 +57,7 @@ END //
 
 DELIMITER ;
 
-DROP EVENT IF EXISTS delete_expired_play_history_event;
-
-CREATE EVENT delete_expired_play_history_event
+CREATE OR REPLACE EVENT delete_expired_play_history_event
   ON SCHEDULE EVERY 1 DAY
   STARTS TIMESTAMP(CURRENT_DATE() + INTERVAL 1 DAY, '03:00:00')
   ON COMPLETION PRESERVE

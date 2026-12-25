@@ -53,13 +53,13 @@ async function isCurrent(connection, version) {
 function explainFailure(error) {
   if (ACCESS_DENIED_ERRNOS.has(error.errno)) {
     return new Error(
-      'The DB user cannot create the play history retention event. Grant EVENT, CREATE ROUTINE and ALTER ROUTINE on this database to the DB user; play history older than one year is not deleted until then.',
+      'The DB user cannot create the play history retention event. Grant EVENT, CREATE ROUTINE and ALTER ROUTINE on this database to the DB user. The retention event and procedure already in the DB are left as they are; if there are none, play history older than one year is not deleted until then.',
       { cause: error },
     );
   }
   if (error.errno === ER_BINLOG_CREATE_ROUTINE_NEED_SUPER) {
     return new Error(
-      'Binary logging is on, so MariaDB refuses to create the play history retention procedure for this DB user. Set log_bin_trust_function_creators=ON or grant SUPER; play history older than one year is not deleted until then.',
+      'Binary logging is on, so MariaDB refuses to create the play history retention procedure for this DB user. Set log_bin_trust_function_creators=ON or grant SUPER. The retention event and procedure already in the DB are left as they are; if there are none, play history older than one year is not deleted until then.',
       { cause: error },
     );
   }

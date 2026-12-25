@@ -5,15 +5,13 @@ import path from 'node:path';
 import { ensurePlayHistoryRetention, retentionVersion } from '../src/db/playHistoryRetention.js';
 
 const SQL = [
-  'DROP PROCEDURE IF EXISTS delete_expired_play_history;',
   'DELIMITER //',
-  'CREATE PROCEDURE delete_expired_play_history()',
+  'CREATE OR REPLACE PROCEDURE delete_expired_play_history()',
   'BEGIN',
   '  SELECT 1;',
   'END //',
   'DELIMITER ;',
-  'DROP EVENT IF EXISTS delete_expired_play_history_event;',
-  'CREATE EVENT delete_expired_play_history_event ON SCHEDULE EVERY 1 DAY DO CALL delete_expired_play_history();',
+  'CREATE OR REPLACE EVENT delete_expired_play_history_event ON SCHEDULE EVERY 1 DAY DO CALL delete_expired_play_history();',
   '',
 ].join('\n');
 const VERSION = retentionVersion(SQL);
@@ -88,10 +86,8 @@ test('an existing database without the event gets the shipped SQL once, marked w
   const logger = silentLogger();
   assert.equal(await ensurePlayHistoryRetention(pool, { sqlPath: await writeSql(), logger }), 'created');
   assert.deepEqual(ddl(pool).map(({ sql }) => sql.split('\n')[0]), [
-    'DROP PROCEDURE IF EXISTS delete_expired_play_history',
-    'CREATE PROCEDURE delete_expired_play_history()',
-    'DROP EVENT IF EXISTS delete_expired_play_history_event',
-    'CREATE EVENT delete_expired_play_history_event ON SCHEDULE EVERY 1 DAY DO CALL delete_expired_play_history()',
+    'CREATE OR REPLACE PROCEDURE delete_expired_play_history()',
+    'CREATE OR REPLACE EVENT delete_expired_play_history_event ON SCHEDULE EVERY 1 DAY DO CALL delete_expired_play_history()',
     'ALTER EVENT delete_expired_play_history_event ENABLE COMMENT ?',
   ]);
   assert.deepEqual(ddl(pool).at(-1).params, [VERSION]);
@@ -117,7 +113,7 @@ test('an event from older SQL, a disabled event, or a missing procedure is made 
   ]) {
     const pool = fakePool(options);
     assert.equal(await ensurePlayHistoryRetention(pool, { sqlPath: await writeSql(), logger: silentLogger() }), 'created');
-    assert.equal(ddl(pool).length, 5);
+    assert.equal(ddl(pool).length, 3);
   }
 });
 
