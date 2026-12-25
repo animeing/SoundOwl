@@ -111,8 +111,15 @@ async function responseForApi(pathname, request) {
     case 'sound_addtime_list.php':
     case 'play_count_list.php':
       return TRACKS;
-    case 'sound_search.php':
-      return (await requestParameters(request)).has('SearchWord') ? TRACKS : [];
+    case 'sound_search.php': {
+      const params = await requestParameters(request);
+      if (!params.has('SearchWord')) {
+        return [];
+      }
+      // 検索 API と同じく、offset 件を飛ばして limit 件（省略時 100 件）を返す。
+      const offset = Number(params.get('offset') ?? 0);
+      return TRACKS.slice(offset, offset + Number(params.get('limit') ?? 100));
+    }
     case 'album_sounds.php':
       return hasNonEmptyParameter(await requestParameters(request), 'AlbumHash') ? TRACKS : [];
     case 'artist_sounds.php':

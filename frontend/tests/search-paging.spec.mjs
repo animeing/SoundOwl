@@ -1,0 +1,129 @@
+// #477: 検索結果をページごとに読み、表示は100件ずつ増やし、再生したときは残りを再生の順番に足す。
+import { test, expect } from '@playwright/test';
+import { buildRouteUrl } from './layout-regression-config.mjs';
+import {
+  DEFAULT_SYNTHETIC_BACKEND_URL,
+  installSyntheticFrontendConfigMock,
+  installSyntheticNetworkMocks,
+} from './layout-synthetic-mocks.mjs';
+
+const JSON_HEADERS = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
+
+function track(index) {
+  return {
+    sound_hash: `paging-sound-${index}`,
+    title: `Paging Track ${index}`,
+    artist_name: 'Paging Artist',
+    artist_id: 'paging-artist',
+    album: { album_hash: 'paging-album', album_title: 'Paging Album' },
+  };
+}
+
+/**
+ * 検索 API を count 件の結果として返し、届いた要求の offset・limit を記録する。
+ * @param {import('@playwright/test').Page} page
+ * @param {import('@playwright/test').TestInfo} testInfo
+ * @param {number} count 一致する曲の数。
+ * @param {{failOffsets?:number[]}} [options] 一度だけ失敗させる offset。
+ * @returns {Promise<Array<{offset:number,limit:number}>>} 届いた要求。
+ */
+async function openSearch(page, testInfo, count, { failOffsets = [] } = {}) {
+  const requests = [];
+  const failures = new Set(failOffsets);
+  await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
+  await installSyntheticFrontendConfigMock(page, testInfo.project.use.baseURL, DEFAULT_SYNTHETIC_BACKEND_URL);
+  await page.route('**/api/sound_search.php', async (route) => {
+    const params = new URLSearchParams(route.request().postData() || '');
+    const offset = Number(params.get('offset'));
+    const limit = Number(params.get('limit'));
+    requests.push({ offset, limit });
+    if (failures.delete(offset)) {
+      await route.fulfill({ status: 503, headers: JSON_HEADERS, body: JSON.stringify({ status: 'error' }) });
+      return;
+    }
+    const items = Array.from({ length: Math.max(0, Math.min(limit, count - offset)) }, (_, index) => track(offset + index + 1));
+    await route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify(items) });
+  });
+  await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/search?SearchWord=Paging'), { waitUntil: 'domcontentloaded' });
+  return requests;
+}
+
+const items = (page) => page.locator('.audio-list button.audio-item');
+
+async function scrollToEnd(page) {
+  await page.locator('.search-more-sentinel').scrollIntoViewIfNeeded();
+}
+
+test('a large result shows the first 100 songs and adds 100 more each time the list is scrolled to the end', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 250);
+  await expect(items(page).first()).toContainText('Paging Track 1');
+  await expect(items(page)).toHaveCount(100);
+  expect(requests[0]).toEqual({ offset: 0, limit: 100 });
+  await scrollToEnd(page);
+  await expect(items(page)).toHaveCount(200);
+  await scrollToEnd(page);
+  await expect(items(page)).toHaveCount(250);
+  await expect(items(page).last()).toContainText('Paging Track 250');
+  await scrollToEnd(page);
+  // 最後のページが100件に満たなかったので、それ以上は読まない。
+  await page.waitForTimeout(300);
+  expect(requests).toEqual([{ offset: 0, limit: 100 }, { offset: 100, limit: 100 }, { offset: 200, limit: 100 }]);
+  const texts = await items(page).allTextContents();
+  expect(texts).toHaveLength(250);
+  expect(new Set(texts).size).toBe(250);
+});
+
+test('a small result is read with one request', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 12);
+  await expect(items(page)).toHaveCount(12);
+  await scrollToEnd(page);
+  await page.waitForTimeout(300);
+  expect(requests).toEqual([{ offset: 0, limit: 100 }]);
+});
+
+test('playing a song reads the rest of the result for the play order without adding it to the list', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 450);
+  await expect(items(page)).toHaveCount(100);
+  await items(page).nth(2).click();
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests.slice(1)).toEqual([{ offset: 100, limit: 200 }, { offset: 300, limit: 200 }]);
+  // 再生の順番のために読んだ結果は、画面には下まで見たときに出す。
+  await expect(items(page)).toHaveCount(100);
+  await scrollToEnd(page);
+  await expect(items(page)).toHaveCount(200);
+  await page.waitForTimeout(300);
+  expect(requests).toHaveLength(3);
+});
+
+test('a page that fails to load is read again the next time the end of the list is reached', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 150, { failOffsets: [100] });
+  await expect(items(page)).toHaveCount(100);
+  await scrollToEnd(page);
+  await expect.poll(() => requests.length).toBe(2);
+  await expect(items(page)).toHaveCount(100);
+  // 一度目印から離れて戻ると、読み直す。
+  await items(page).first().scrollIntoViewIfNeeded();
+  await scrollToEnd(page);
+  await expect(items(page)).toHaveCount(150);
+  expect(requests.map((request) => request.offset)).toEqual([0, 100, 100]);
+});
+
+test('a new search word starts again from the first page', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 250);
+  await expect(items(page)).toHaveCount(100);
+  await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/search?SearchWord=Other'), { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => requests.filter((request) => request.offset === 0).length).toBeGreaterThanOrEqual(2);
+  await expect(items(page)).toHaveCount(100);
+});
+
+test('measure: time until the first song shows and how many songs are drawn for 20000 matches', async ({ page }, testInfo) => {
+  const started = Date.now();
+  await openSearch(page, testInfo, 20000);
+  await expect(items(page).first()).toBeVisible();
+  const firstVisibleMs = Date.now() - started;
+  const drawn = await items(page).count();
+  expect(drawn).toBe(100);
+  // 計測値は記録だけにし、合否には使わない（CI の端末で変わるため）。
+  testInfo.annotations.push({ type: 'search-paging-measure', description: JSON.stringify({ matches: 20000, drawn, firstVisibleMs }) });
+  console.log(`search-paging-measure ${testInfo.project.name} ${JSON.stringify({ matches: 20000, drawn, firstVisibleMs })}`);
+});

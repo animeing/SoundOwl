@@ -18,6 +18,7 @@
 /backend-node/coverage-origin/
 /backend-node/coverage-exclusion/
 /backend-node/coverage-body-limit/
+/backend-node/coverage-search-paging/
 /test-results/
 /backend-node/test-results/
 **/test-results/
