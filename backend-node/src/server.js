@@ -5,6 +5,7 @@ import { DatabaseConnection, databaseCacheNamespace, resolveDatabaseConfig } fro
 import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
 import { ensurePlayHistoryRetention } from './db/playHistoryRetention.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
+import { ensureQueryIndexes } from './db/queryIndexes.js';
 import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
 import { createSchema, databaseHasData } from './db/schema.js';
 import { SoundOwlRepository } from './db/soundRepository.js';
@@ -75,6 +76,9 @@ async function buildRuntime(env = process.env) {
     // アルバム一覧の収録アーティスト集計は sound_link を album_hash で絞るため、既存の DB にも索引を足す。
     // 索引は速さのためだけなので、追加に失敗しても保守は止めない。
     await ensureSoundLinkAlbumIndex(db).catch((error) => console.error('sound_link album_hash index maintenance failed:', error));
+    // 新着・アーティストの曲・再生履歴の一覧で使う索引を既存の DB にも足し、playlist の重複した索引を消す（#475）。
+    // 変更ごとに失敗を記録して続けるため、ここで起動は止まらない。
+    await ensureQueryIndexes(db);
     // 曲のテンポを保存する bpm 列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
     // 列が足せなくても曲の再生・登録はできるため、保守は止めない（BPM の保存だけが失敗として記録される）。
     await ensureSoundLinkBpmColumn(db).catch((error) => console.error('sound_link bpm column maintenance failed:', error));
