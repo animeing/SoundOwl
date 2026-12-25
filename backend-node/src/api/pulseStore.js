@@ -13,7 +13,7 @@ const INVALID_WINDOWS_PULSE_FILENAME = /[<>:"|?*]/;
 
 /**
  * @typedef {{filename:string,mime:string,buffer:Buffer}} UploadedPulseFile
- * audio_pulse_data_upload.php 相当 API で受け取るアップロード済み音声ファイルです。
+ * /api/audio_pulse_data_upload で受け取るアップロード済み音声ファイルです。
  */
 
 /**

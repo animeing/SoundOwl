@@ -48,6 +48,18 @@ jobs:
         $MYSQL test_db < parts/setup/db/play_history_retention.sql
         $MYSQL test_db < parts/setup/db/play_history_retention.sql
 
+    - name: Keep the retention definitions when the DB user cannot create routines
+      run: |
+        # Existing databases may be used by a DB user without CREATE ROUTINE. Applying the SQL must fail
+        # without removing the procedure and event that already work.
+        $MYSQL -e "CREATE USER 'no_routine'@'%' IDENTIFIED BY 'p'; GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, EVENT, ALTER ROUTINE, EXECUTE ON test_db.* TO 'no_routine'@'%'"
+        if mysql -h 127.0.0.1 -P 3306 -uno_routine -pp test_db < parts/setup/db/play_history_retention.sql; then
+          echo "The SQL unexpectedly succeeded without CREATE ROUTINE"; exit 1
+        fi
+        test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='test_db' AND ROUTINE_NAME='delete_expired_play_history'")" = 1
+        test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA='test_db' AND EVENT_NAME='delete_expired_play_history_event' AND STATUS='ENABLED'")" = 1
+        $MYSQL -e "DROP USER 'no_routine'@'%'"
+
     - name: Verify tables, triggers and views
       run: |
         extract() { grep -oP "$1" parts/setup/db/soundowl_table_mysql.sql; }

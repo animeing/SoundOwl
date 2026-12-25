@@ -67,7 +67,7 @@ export default {
       try {
         const parameters = new URLSearchParams({ limit: String(this.pageSize), offset: String(this.offset) });
         if (this.activeSearch) parameters.set('search', this.activeSearch);
-        const response = await fetch(`${BASE.API}unanalysed_sounds.php?${parameters}`);
+        const response = await fetch(`${BASE.API}unanalysed_sounds?${parameters}`);
         if (!response.ok) throw new Error('Analysis list request failed.');
         const result = await response.json();
         if (!result || !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.sounds)) {

@@ -2,7 +2,8 @@
 -- 再生履歴の保持期間（1年）を DB で管理する。
 -- 1年より古い再生履歴を、毎日 DB のイベントで消す。バックエンドは消さない。
 -- 新規の DB ではセットアップ（Docker の初期化・セットアップ画面）で作られる。
--- 既存の DB にはこのファイルを1回流す（README の「再生履歴の保持期間」を参照）。
+-- 既存の DB にはバックエンドが起動時に流す（backend-node/src/db/playHistoryRetention.js）。
+-- バックエンドはこのファイルの内容から版の印を作ってイベントのコメントに入れ、印が違うときだけ流し直す。
 -- 何度流しても同じ結果になる。イベントを動かすには event_scheduler を ON にする。
 --
 
@@ -10,11 +11,11 @@
 DROP EVENT IF EXISTS manage_partitions_event;
 DROP PROCEDURE IF EXISTS manage_partitions_and_compact_ids;
 
-DROP PROCEDURE IF EXISTS delete_expired_play_history;
-
+-- DROP してから CREATE すると、CREATE の権限が無いときに動いていた定義だけが消える。
+-- CREATE OR REPLACE は作れるときだけ入れ替えるので、失敗しても前の定義が残る。
 DELIMITER //
 
-CREATE PROCEDURE delete_expired_play_history()
+CREATE OR REPLACE PROCEDURE delete_expired_play_history()
 BEGIN
   DECLARE v_cutoff DATE DEFAULT DATE_SUB(CURRENT_DATE(), INTERVAL 1 YEAR);
   DECLARE v_partitions TEXT DEFAULT NULL;
@@ -56,9 +57,7 @@ END //
 
 DELIMITER ;
 
-DROP EVENT IF EXISTS delete_expired_play_history_event;
-
-CREATE EVENT delete_expired_play_history_event
+CREATE OR REPLACE EVENT delete_expired_play_history_event
   ON SCHEDULE EVERY 1 DAY
   STARTS TIMESTAMP(CURRENT_DATE() + INTERVAL 1 DAY, '03:00:00')
   ON COMPLETION PRESERVE

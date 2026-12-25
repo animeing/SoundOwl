@@ -1,0 +1,114 @@
+{
+  "title": "再生履歴の削除イベントを、既存の DB にもバックエンドの起動時に自動で作る",
+  "purpose": "AGENTS.md が求める改善判断と完了判定の記録。#469 の対応（PR #553）では、既存の DB には利用者が README のコマンドで play_history_retention.sql を1回流す手順にしていた。利用者の指示（2026-12-25「これセットアップ時に自動で実行するように対応」「人間が撃たなければならないコマンドであるとは思えない」）に基づき、手作業の手順をなくす。実行時には読み込まない。",
+  "baseline": "main / 0318e86",
+  "concern": "既に使っている DB では、利用者が README のコマンドを流すまで delete_expired_play_history_event が作られず、1年より古い再生履歴とパーティションが消えないまま増え続ける。コマンドを知らない・忘れた利用者は気付けない。",
+  "existing": {
+    "behavior": "新しい DB では Docker の初期化 SQL（docker-entrypoint-initdb.d の zz-play-history-retention.sql）とセットアップ画面（schemaService.create が play_history_retention.sql を流す）でプロシージャとイベントを作る。既存の DB には何もせず、README のコマンドを手で流す。バックエンドの起動時の保守（maintainDatabase）は、パーティションの追加、album_hash 索引と bpm 列の追加だけを行う。",
+    "reason_checked": "parts/setup/db/play_history_retention.sql、backend-node/src/server.js（maintainDatabase と schemaService.create）、src/db/schema.js、src/db/soundLinkIndexes.js と soundLinkColumns.js、docker-compose.yml、README、docs/improvement-decisions/469-history-retention.json、PR #553 のレビューを確認した。",
+    "intent": "469 の記録は、既存の DB に手で流す手順を『バックエンドに DB の保守を持たせない方針のため』としていた。この方針は PR #553 のレビュー（ロジックで対応しないでください。BackendはBackendのことだけ気にすべきです）に由来し、指摘はバックエンドの JS で履歴を消すコード（playHistoryPartitions.js）に向けたものだった。配布している SQL を流すこと自体を避ける理由は書かれておらず、起動時の索引・列の追加は既にバックエンドが行っている。"
+  },
+  "keep_current": "バックエンドは retention の定義に触れず、DB の権限（EVENT・CREATE ROUTINE）も起動時には使わない。起動時の問い合わせが増えない。",
+  "scenarios": {
+    "used": {
+      "current": "既存の DB ではコマンドを流すまでイベントが無く、古い履歴が消えない。",
+      "proposed": "起動時と DB の切替時に、sound_play_history があり、イベントのコメントに入れた版の印（SQL ファイルの内容の SHA-256 先頭16桁）が今の SQL と違う・イベントが無効・プロシージャが無いときだけ、同じ SQL を流してイベントに印を付ける。削除そのものは今までどおり DB のイベントが行い、バックエンドは履歴を消さない。",
+      "tradeoff": "バックエンドが DB の定義を1つ多く保守する。SQL を変えた版に更新すると、起動時に自動で入れ替わる。"
+    },
+    "unused": {
+      "current": "再生履歴を使わない利用者にも、イベントは新しい DB で作られる。",
+      "proposed": "変わらない。既存の DB にもイベントが作られる。",
+      "tradeoff": "1年より古い履歴が無ければ毎日の DELETE は0行で終わる。"
+    },
+    "first": {
+      "current": "Docker の初期化 SQL が作るイベントにはコメントが無い。",
+      "proposed": "初回の起動で印が無いため、同じ SQL を1回流し直して印を付ける。セットアップ画面も同じ処理で作る。",
+      "tradeoff": "初回だけイベントの開始時刻が翌日3時に作り直される。"
+    },
+    "reuse": {
+      "current": "毎回の起動で retention には何もしない。",
+      "proposed": "印がそろっていれば information_schema とスケジューラの設定を4回問い合わせるだけで、DDL は流さない（イベントの開始時刻も変えない）。",
+      "tradeoff": "起動時と DB の切替時に問い合わせが少し増える。性能の改善・悪化は主張しない。"
+    },
+    "failure": {
+      "current": "コマンドを流さなければ黙ってイベントが無いまま。",
+      "proposed": "起動時に作れなくても（権限不足など）起動は止めず、理由をログに出す。権限不足（1044・1142・1227・1370）なら付ける権限（EVENT・CREATE ROUTINE・ALTER ROUTINE）を、バイナリログでの拒否（1419）なら log_bin_trust_function_creators を書いたメッセージにする。event_scheduler が ON でなければ、古い履歴が消えないことを警告に出す。スケジューラはサーバー全体の設定で、同じサーバーの他の DB のイベントも動き出すため、バックエンドからは変えない。セットアップ画面では、作れなければセットアップの失敗として理由を返す（従来どおり）。 配布 SQL のプロシージャとイベントは DROP してから CREATE せず CREATE OR REPLACE で入れ替えるので、CREATE ROUTINE だけが無いユーザーでも、動いていた定義は消えずに残る。 SQL は文ごとに流すので、途中で止まったときは、止まった文の名前と、それより前に入れ替わった文の名前、直した後はバックエンドの再起動かセットアップのやり直しで最初から流し直すことをログに出す（既存の定義がすべて元のままとは書かない）。版の印は全部の文が通ったときだけ付けるので、次の起動で流し直される。",
+      "tradeoff": "権限不足とスケジューラ OFF は利用者が MariaDB 側で直す必要が残るが、ログに理由と直し方が出る。Docker Compose の既定（root で接続、スケジューラ ON）では起きない。"
+    },
+    "concurrent": {
+      "current": "コマンドを同時に流すと DROP と CREATE が競合し得た。",
+      "proposed": "接続ごとの GET_LOCK（soundowl:play-history-retention）で1つずつ流し、ロックを取った後に印を確かめ直すので、同時に起動した別のバックエンドが作り終えていれば流し直さない。",
+      "tradeoff": "30秒ロックを取れなければその起動では作らず、ログに出す（次の起動・DB の切替で再試行）。"
+    }
+  },
+  "costs": "src/db/playHistoryRetention.js（版の印の確認、ロック、SQL の適用、失敗の説明、スケジューラの警告）、server.js の起動時・セットアップの呼出し、単体テスト（C0・C1 100% を vitest.retention-coverage.config.js で CI に追加）、Backend Contract CI に『イベントとプロシージャが無い既存 DB』の再現を追加、README と SQL の説明の更新。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が、既存の DB でも人がコマンドを流さずに作られるよう指示した。削除の処理は DB のプロシージャとイベントのまま変えず、バックエンドは配布している SQL を流すだけなので、PR #553 のレビュー（バックエンドで履歴を消さない）に反しない。既存の索引・列の追加と同じく、起動時に足りないときだけ直す方式に揃えた。版の印で、毎回の起動で開始時刻を作り直さず、SQL を変えた版の更新は自動で入れ替わる。",
+  "comparison_result": "変更前は既存の DB にイベントが無いまま。変更後は、起動時にイベントとプロシージャが作られ、印がそろえば2回目以降は何もしない。実 MariaDB 10.11 で、権限の無いユーザーでは理由付きのエラーになり、権限のあるユーザーでは作成・印の付与・2回目は何もしない・SQL を変えると作り直す・3つ同時に起動しても1つだけが作ることを確かめた。 CREATE ROUTINE だけが無いユーザーでは、失敗しても動いていたプロシージャとイベントが残る。",
+  "unresolved": [],
+  "next_check": "完了の照合は completion に記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/server.js @ 0318e86",
+      "finding": "maintainDatabase は起動時・DB の切替時・起動時に DB が使えなかったときの再試行で呼ばれ、索引と列の追加は失敗しても保守を止めない方式になっている。retention は schemaService.create でしか流していなかった。"
+    },
+    {
+      "kind": "history",
+      "reference": "PR #553 のレビューコメント（playHistoryPartitions.js への指摘）",
+      "finding": "指摘はバックエンドの JS で履歴を消すコードに対するもので、配布 SQL の適用を禁じる内容ではない。"
+    },
+    {
+      "kind": "test",
+      "reference": "実 MariaDB 10.11.14（binlog ON）に対する手元の確認",
+      "finding": "SELECT 等だけのユーザーは 1044 で失敗し、権限を付けるよう案内するメッセージになった。ALL のユーザーでは created、2回目は current（STARTS と LAST_ALTERED が変わらない）、SQL に1行足すと created で印が変わった。イベントを消して3プロセス同時に起動すると created が1つ、current が2つだった。スケジューラ OFF では警告が出た。"
+    },
+    {
+      "kind": "test",
+      "reference": "実 MariaDB 10.11.14、CREATE ROUTINE だけが無いユーザー（Codex のレビュー指摘 PR #572）",
+      "finding": "main の SQL（DROP してから CREATE）を流すと DROP PROCEDURE が通り CREATE PROCEDURE が 1044 で失敗して、印の無い動いていたイベントがプロシージャを失った。CREATE OR REPLACE に変えた SQL では 1044 で失敗してもプロシージャとイベントが残った。"
+    },
+    {
+      "kind": "history",
+      "reference": "PR #572 の利用者のレビュー（12-25、59bbdb0 が対象）",
+      "finding": "文ごとに流すため、プロシージャの入れ替えが通った後にイベントの入れ替えで失敗すると、プロシージャは新版になる。エラー文が両方とも元のままと断定していた。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "既に使っている DB でも、人がコマンドを流さずに再生履歴の削除イベントが作られる（利用者の指示: セットアップ時に自動で実行、人間が撃たなければならないコマンドではない）",
+        "delivered": "バックエンドの起動時・DB の切替時（maintainDatabase）とセットアップ画面で ensurePlayHistoryRetention を呼び、印が今の SQL と違う・イベントが無効・プロシージャが無いときに play_history_retention.sql を流す。README から手作業のコマンドを消し、自動で作られることと、作れないときの直し方を書いた。",
+        "evidence": "実 MariaDB 10.11.14 で、イベントとプロシージャが無い DB に対して created になり、イベントが ENABLED で印付きになったことを information_schema で確認した。Backend Contract CI に、イベントとプロシージャを消した既存 DB を再現してからバックエンドを起動し、イベントが ENABLED で作られることを確かめるステップを追加した。",
+        "status": "met"
+      },
+      {
+        "requested": "何度流れても同じ結果になる",
+        "delivered": "印がそろっていれば DDL を流さない。ロックを取った後に印を確かめ直す。SQL 自体も DROP IF EXISTS で何度流しても同じ結果になる。",
+        "evidence": "実 MariaDB で2回目の起動が current になり、STARTS（翌日3時）と LAST_ALTERED が変わらなかった。3プロセス同時の起動で作成は1回だった。単体テストでロック待ちの間に作り終えた場合に流し直さないことを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "event_scheduler が OFF、イベント作成の権限が無い場合の振る舞いを考える",
+        "delivered": "起動時は止めずにログへ理由と直し方を出す（権限不足・binlog の拒否・スケジューラ OFF をそれぞれ説明）。スケジューラはサーバー全体の設定なので変えない。セットアップ画面ではエラーとして返す。 入れ替えは CREATE OR REPLACE で行い、作れないときは前の定義を残す。 途中で止まったときは、止まった文と、それより前に入れ替わった文、再実行の仕方をログに出す。",
+        "evidence": "単体テストで 1044・1142・1227・1370・1419・その他のエラーとスケジューラ OFF・DISABLED を確認し、実 MariaDB で権限の無いユーザーの 1044 とスケジューラ OFF の警告を確認した。 実 MariaDB で、CREATE ROUTINE の無いユーザーが流しても、動いていたプロシージャとイベントが残ることを確認した。 単体テストでプロシージャの入れ替え後にイベントで止まる場合のエラー文を確かめ、C0・C1 100%（Statements 56/56、Branches 26/26）。実 MariaDB で、EVENT 権限の無いユーザーで止まった文と未適用の文がログに出ることを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "バックエンドで履歴を消さない（PR #553 のレビュー）を守る",
+        "delivered": "削除はプロシージャとイベントのまま。バックエンドは配布 SQL を流すだけで、playHistoryPartitions.js は変えていない。",
+        "evidence": "main との差分で playHistoryPartitions.js と play_history_retention.sql の文（コメント以外）に変更が無い。schema.test.js の、配布 SQL が想定どおりの文に分かれ TRUNCATE を含まないテストが通過した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "毎回の起動でイベントを作り直して開始時刻がずれないか、同時起動で DROP と CREATE が競合しないか、権限やスケジューラの問題で起動が止まらないか、Docker の初期化で作ったイベントと二重にならないか、SQL を変えた版に更新したときに古い定義が残らないかを反証した。CREATE ROUTINE だけが無いユーザーで、動いていた定義を消さないかも反証した（Codex のレビュー指摘）。",
+      "finding": "SQL を毎回流すと開始時刻が翌日3時に作り直され、3時前に毎日再起動する環境では削除が走らない日が出る。Docker の初期化で作ったイベントには印が無い。DROP してから CREATE する SQL では、CREATE の権限が無いと動いていたプロシージャだけが消え、イベントが無いプロシージャを呼ぶ状態になる。途中で止まったときのエラー文が、既存の定義が両方とも元のまま残ると断定していた（利用者のレビュー）。",
+      "response": "SQL の内容から作った印をイベントのコメントに入れ、印がそろえば何もしないようにした。印が無い（Docker の初期化）・違う（SQL を変えた版）ときは1回だけ流し直す。GET_LOCK と確かめ直しで同時起動を1つにした。起動時のエラーは捕まえてログに出す。プロシージャとイベントの入れ替えを CREATE OR REPLACE にし、MariaDB の CI（sql-setup）に CREATE ROUTINE の無いユーザーで流して定義が残ることを確かめるステップを足した。エラー文に止まった文と、それより前に入れ替わった文、直した後の再実行の仕方を出すようにし、プロシージャだけ通ってイベントで止まる場合・印の付与で止まる場合を単体テストに足した。",
+      "verified_against_source": "backend-node/src/db/playHistoryRetention.js、src/server.js、parts/setup/db/play_history_retention.sql、docker-compose.yml、.github/workflows/backend-contract.yml、README を照合し、単体テスト全233件の通過と、実 MariaDB 10.11.14 での作成・2回目・SQL 変更・同時起動・権限不足・スケジューラ OFF を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { DatabaseConnection, databaseCacheNamespace, resolveDatabaseConfig } from './db/databaseConnection.js';
 import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
+import { ensurePlayHistoryRetention } from './db/playHistoryRetention.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureQueryIndexes } from './db/queryIndexes.js';
 import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
@@ -29,6 +30,8 @@ import { createWorkerLoop } from './runtime/workerLoop.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const SCHEMA_SQL_PATH = path.resolve(__dirname, '../../parts/setup/db/soundowl_table_mysql.sql');
+const RETENTION_SQL_PATH = path.resolve(__dirname, '../../parts/setup/db/play_history_retention.sql');
 
 /**
  * 起動時の接続先を決めるため settings.json を読みます。ファイルが無い・壊れている場合は環境変数で接続します。
@@ -79,6 +82,10 @@ async function buildRuntime(env = process.env) {
     // 曲のテンポを保存する bpm 列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
     // 列が足せなくても曲の再生・登録はできるため、保守は止めない（BPM の保存だけが失敗として記録される）。
     await ensureSoundLinkBpmColumn(db).catch((error) => console.error('sound_link bpm column maintenance failed:', error));
+    // 1年より古い再生履歴を消す DB のイベントを、既存の DB にも作る（手でコマンドを流さなくてよいように）。
+    // 作れなくても再生・登録はできるため、保守は止めない（古い履歴が消えないだけで、理由はログに出る）。
+    await ensurePlayHistoryRetention(db, { sqlPath: RETENTION_SQL_PATH })
+      .catch((error) => console.error('Play history retention setup failed:', error));
   };
   // DB に接続できない、またはテーブルがまだ無い（セットアップ前）ときも HTTP は起動する。
   // 設定画面で接続先を直したり、セットアップでテーブルを作ったりできるようにするため。
@@ -121,13 +128,12 @@ async function buildRuntime(env = process.env) {
       create: async () => {
         await database.ensureDatabaseExists();
         await createSchema(db, {
-          // 再生履歴の保持期間（1年）は DB のイベントで管理するため、セットアップではその定義も作る。
-          schemaPath: [
-            path.resolve(__dirname, '../../parts/setup/db/soundowl_table_mysql.sql'),
-            path.resolve(__dirname, '../../parts/setup/db/play_history_retention.sql'),
-          ],
+          schemaPath: SCHEMA_SQL_PATH,
           databaseName: database.config.database,
         });
+        // 再生履歴の保持期間（1年）は DB のイベントで管理するため、セットアップではその定義も作る。
+        // 起動時と同じ処理で作るので、作れなかったときはセットアップの失敗として理由を返す。
+        await ensurePlayHistoryRetention(db, { sqlPath: RETENTION_SQL_PATH });
         await ensurePlayHistoryPartitions(db);
         await failureStore.clearAll();
       },
