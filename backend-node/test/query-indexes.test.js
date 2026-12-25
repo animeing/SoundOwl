@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { ensureQueryIndexes, QUERY_INDEX_CHANGES } from '../src/db/queryIndexes.js';
+import { ensureQueryIndexes, QUERY_INDEX_CHANGES, DDL_LOCK_WAIT_SECONDS } from '../src/db/queryIndexes.js';
+
+const LOCK_PREFIX = `SET STATEMENT lock_wait_timeout=${DDL_LOCK_WAIT_SECONDS} FOR `;
 
 /** schema SQL で重複していた形の索引（UNIQUE でない play_list だけの1列）。 */
 const PLAIN_PLAY_LIST = [{ column: 'play_list', nonUnique: 1, subPart: null }];
@@ -45,8 +47,11 @@ function fakeDb({
         const [table, index] = params;
         return [[{ count: columnsOf(table, index).length }]];
       }
-      ddl.push(sql);
-      if (ddlErrors[sql]) throw ddlErrors[sql];
+      // DDL は必ずロック待ちの上限を付けて流す。記録は上限を外した DDL で比べる。
+      assert.ok(sql.startsWith(LOCK_PREFIX), `DDL without lock wait limit: ${sql}`);
+      const statement = sql.slice(LOCK_PREFIX.length);
+      ddl.push(statement);
+      if (ddlErrors[statement]) throw ddlErrors[statement];
       return [[]];
     },
   };
@@ -161,6 +166,10 @@ test('an error code that means done for adding is still a failure for dropping, 
     'Query index maintenance failed (add sound_link.add_time):',
     'Query index maintenance failed (drop playlist.play_list):',
   ]);
+});
+
+test('each DDL waits at most 10 seconds for the metadata lock', () => {
+  assert.equal(DDL_LOCK_WAIT_SECONDS, 10);
 });
 
 test('one failed change is logged and the remaining changes still run', async () => {

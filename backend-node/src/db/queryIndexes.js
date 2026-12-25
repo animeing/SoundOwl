@@ -1,5 +1,10 @@
 const ER_DUP_KEYNAME = 1061;
 const ER_CANT_DROP_FIELD_OR_KEY = 1091;
+// 索引の変更が待つメタデータロックの上限（秒）。MariaDB の既定は 86400 秒（1日）で、
+// 長いトランザクション（バックアップの mysqldump --single-transaction など）があると、
+// 起動時の保守がその間ずっと待ち、HTTP も始まらない。上限を超えると 1205 で失敗し、
+// 記録して残りの変更を続け、次の起動でもう一度試す。
+const DDL_LOCK_WAIT_SECONDS = 10;
 
 /**
  * よく使う一覧のクエリに合わせて、既存の DB の索引を足したり重複を消したりする変更の一覧。
@@ -124,7 +129,7 @@ async function applyChange(db, change) {
     }
   }
   try {
-    await db.query(change.ddl);
+    await db.query(`SET STATEMENT lock_wait_timeout=${DDL_LOCK_WAIT_SECONDS} FOR ${change.ddl}`);
   } catch (error) {
     // 同時に起動した別の backend が先に足した・消した場合は、目的の形になっているので成功として扱う。
     const done = change.action === 'add' ? ER_DUP_KEYNAME : ER_CANT_DROP_FIELD_OR_KEY;
@@ -158,4 +163,4 @@ async function ensureQueryIndexes(db, { log = console.error, changes = QUERY_IND
   return changed;
 }
 
-export { ensureQueryIndexes, QUERY_INDEX_CHANGES };
+export { ensureQueryIndexes, QUERY_INDEX_CHANGES, DDL_LOCK_WAIT_SECONDS };
