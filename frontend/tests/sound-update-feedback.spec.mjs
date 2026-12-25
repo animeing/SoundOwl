@@ -19,7 +19,7 @@ async function updateFirstSound(page) {
 }
 
 test('individual update failure shows its target and reason without a success toast', async ({ page }) => {
-  await page.route('**/api/sound_regist.php?**', async (route) => {
+  await page.route('**/api/sound_regist?**', async (route) => {
     await route.fulfill({
       status: 500,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -37,7 +37,7 @@ test('individual update failure shows its target and reason without a success to
 });
 
 test('individual update unexpected failure shows a safe fallback', async ({ page }) => {
-  await page.route('**/api/sound_regist.php?**', async (route) => {
+  await page.route('**/api/sound_regist?**', async (route) => {
     await route.fulfill({
       status: 500,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },

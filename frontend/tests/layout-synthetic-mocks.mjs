@@ -105,35 +105,36 @@ function isSyntheticBackendPath(pathname, options = {}) {
 }
 
 async function responseForApi(pathname, request) {
-  switch (pathname.replace(/^\/api\/+/, '')) {
-    case 'album_count_list.php':
+  // 基準画像を撮る古い版のフロントは `.php` 付きの URL を使うため、拡張子の有無を問わず同じ応答を返す（#389）。
+  switch (pathname.replace(/^\/api\/+/, '').replace(/\.php$/, '')) {
+    case 'album_count_list':
       return ALBUMS.map((album, index) => ({ ...album, count: 100 - index }));
-    case 'sound_addtime_list.php':
-    case 'play_count_list.php':
+    case 'sound_addtime_list':
+    case 'play_count_list':
       return TRACKS;
-    case 'sound_search.php':
+    case 'sound_search':
       return (await requestParameters(request)).has('SearchWord') ? TRACKS : [];
-    case 'album_sounds.php':
+    case 'album_sounds':
       return hasNonEmptyParameter(await requestParameters(request), 'AlbumHash') ? TRACKS : [];
-    case 'artist_sounds.php':
+    case 'artist_sounds':
       return hasNonEmptyParameter(await requestParameters(request), 'ArtistHash') ? TRACKS : [];
-    case 'history_range_list.php':
+    case 'history_range_list':
       return hasRange(await requestParameters(request)) ? TRACKS.map(flattenTrack) : [];
-    case 'album_list.php':
+    case 'album_list':
       return hasRange(await requestParameters(request)) ? ALBUMS : [];
-    case 'artist_list.php':
+    case 'artist_list':
       return hasRange(await requestParameters(request)) ? ARTISTS : [];
-    case 'playlist_action.php':
+    case 'playlist_action':
       return playlistResponse(request);
-    case 'get_setting.php':
+    case 'get_setting':
       return settingsResponse();
-    case 'site_status.php':
+    case 'site_status':
       return { regist_status: false };
-    case 'lock_status.php':
+    case 'lock_status':
       return { lock: false };
-    case 'registration_failures.php':
+    case 'registration_failures':
       return { counts: { step1: 0, step2: 0 }, total: 0, failures: [], limit: 25, offset: 0 };
-    case 'unanalysed_sounds.php': {
+    case 'unanalysed_sounds': {
       const url = new URL(request.url());
       const limit = Number(url.searchParams.get('limit') ?? 25);
       const offset = Number(url.searchParams.get('offset') ?? 0);
@@ -145,17 +146,17 @@ async function responseForApi(pathname, request) {
     }
     case 'sound_equalizer_preset.json':
       return equalizerPresets();
-    case 'audio_pulse_data_list.php':
+    case 'audio_pulse_data_list':
       return ['Synthetic Small Room.wav', 'Synthetic Bright Hall.wav', 'Synthetic Wide Plate.wav'];
-    case 'audio_pulse_data_upload.php':
-    case 'audio_pulse_data_delete.php':
+    case 'audio_pulse_data_upload':
+    case 'audio_pulse_data_delete':
       return { ok: true };
-    case 'update_setting.php':
-    case 'sound_regist.php':
-    case 'setup_database_table.php':
-    case 'action/sound_played.php':
+    case 'update_setting':
+    case 'sound_regist':
+    case 'setup_database_table':
+    case 'action/sound_played':
       return { ok: true };
-    case 'sound_data.php':
+    case 'sound_data':
       return {
         ...TRACKS[0],
         lyrics: 'Synthetic lyric line one\nSynthetic lyric line two\nSynthetic lyric line three',
