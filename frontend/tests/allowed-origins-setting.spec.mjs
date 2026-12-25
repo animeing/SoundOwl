@@ -267,7 +267,8 @@ test('moving to another settings tab closes an open save confirmation', async ({
   await updateButton(page).click();
   const dialog = page.locator('sw-message-button').filter({ hasText: LOCK_OUT_TEXT });
   await expect(dialog).toBeVisible();
-  await page.getByRole('tab', { name: /equalizer/i }).click();
+  // 狭い画面では確認がタブの上に重なるので、アドレス（戻る操作やメニューと同じ）で設定の別のタブへ移る。
+  await page.evaluate(() => { window.location.hash = '#/setting/equalizer'; });
   await expect(dialog).toHaveCount(0);
   await page.getByRole('tab', { name: /general/i }).click();
   await expect(fields(page).first()).toHaveValue(pageOrigin);
