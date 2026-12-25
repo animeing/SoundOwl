@@ -63,6 +63,9 @@ jobs:
       - name: Check search paging unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:search-paging --prefix backend-node
 
+      - name: Check query index maintenance unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:query-index --prefix backend-node
+
       - name: Check play history retention setup unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:retention --prefix backend-node
 
@@ -125,6 +128,15 @@ jobs:
           docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = 0
 
+      - name: "Reproduce a database created before the #475 query indexes"
+        run: |
+          db() { docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound "$@"; }
+          db -e "ALTER TABLE sound_link DROP INDEX add_time, DROP INDEX artist_id"
+          db -e "ALTER TABLE sound_play_history DROP INDEX play_date"
+          db -e "ALTER TABLE playlist ADD INDEX play_list (play_list), ADD INDEX idx_playlist_play_list (play_list)"
+          test "$(db -N -e "SELECT COUNT(DISTINCT CONCAT(TABLE_NAME, '.', INDEX_NAME)) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, INDEX_NAME) IN (('sound_link', 'add_time'), ('sound_link', 'artist_id'), ('sound_play_history', 'play_date'))")" = 0
+          test "$(db -N -e "SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'playlist' AND INDEX_NAME IN ('play_list', 'idx_playlist_play_list')")" = 2
+
       - name: Reproduce a database created before the retention event
         run: |
           # Existing databases may lack the event and the procedure; the backend must create them at startup.
@@ -152,6 +164,18 @@ jobs:
         run: |
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_NAME = CONCAT('p', DATE_FORMAT(CURRENT_DATE(), '%Y%m%d'))")" = 1
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'manage_partitions_event'")" = 0
+      - name: "Verify backend added the #475 query indexes and dropped the duplicate playlist indexes"
+        run: |
+          db() { docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound "$@"; }
+          for i in {1..30}; do
+            if [ "$(db -N -e "SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'playlist' AND INDEX_NAME IN ('play_list', 'idx_playlist_play_list')")" = 0 ]; then break; fi
+            sleep 1
+          done
+          test "$(db -N -e "SELECT GROUP_CONCAT(CONCAT(TABLE_NAME, '.', INDEX_NAME, ':', COLUMN_NAME, ':', IFNULL(SUB_PART, '-')) ORDER BY TABLE_NAME, INDEX_NAME SEPARATOR ',') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME, INDEX_NAME) IN (('sound_link', 'add_time'), ('sound_link', 'artist_id'), ('sound_play_history', 'play_date'))")" = "sound_link.add_time:add_time:-,sound_link.artist_id:artist_id:64,sound_play_history.play_date:play_date:-"
+          test "$(db -N -e "SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'playlist' AND INDEX_NAME IN ('play_list', 'idx_playlist_play_list')")" = 0
+          # 外部キーは Uni_Playlist の先頭列 play_list で支えられたまま残る。
+          test "$(db -N -e "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'playlist' AND CONSTRAINT_NAME = 'playlist_ibfk_2'")" = 1
+
       - name: Verify backend added the bpm column to the existing database
         run: |
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
