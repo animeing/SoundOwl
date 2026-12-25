@@ -11,6 +11,7 @@
     "test:coverage:origin": "vitest run --coverage --config vitest.origin-coverage.config.js",
     "test:coverage:exclusion": "vitest run --coverage --config vitest.exclusion-coverage.config.js",
     "test:coverage:body-limit": "vitest run --coverage --config vitest.body-limit-coverage.config.js",
+    "test:coverage:public-fields": "vitest run --coverage --config vitest.public-fields-coverage.config.js",
     "test:coverage:query-index": "vitest run --coverage --config vitest.query-index-coverage.config.js",
     "test:coverage:retention": "vitest run --coverage --config vitest.retention-coverage.config.js"
   },

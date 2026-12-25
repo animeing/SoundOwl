@@ -1,0 +1,103 @@
+{
+  "title": "曲・再生履歴・プレイリストの API 応答を、公開する項目の一覧から作る（#480 の残り）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#480 のうち先に済ませた data_link の除去（480.json）の後に残った『DB列を追加しても自動でAPIに露出しない』『公開項目とOpenAPIの説明が一致する』を、所有者の対応依頼（2026-12-25）で実装した理由を残す。実行時には読み込まない。",
+  "baseline": "main / 0318e86",
+  "concern": "曲一覧・検索・詳細・アルバム/アーティスト別一覧・再生履歴・プレイリストの応答は、SELECT * の行を展開してから data_link だけを除いて返している。sound_link や v_history・v_playlist に列を足すと、その列が意図せず API の応答に出る。OpenAPI の SoundVisible は3項目しか書いておらず、PlaylistSound は additionalProperties: true で、実際に返す項目と説明が一致していない。",
+  "existing": {
+    "behavior": "common.js の mapHashFields が行を展開し、data_link を除いて hash と日時を整形する。mapSoundRecord はそれに album オブジェクトを足す。historyRepository と playlistRepository は mapHashFields を使う。アーティスト一覧・アルバム一覧はすでに項目を明示して組み立てている。",
+    "reason_checked": "backend-node/src/db/repositories の各リポジトリ、parts/setup/db/soundowl_table_mysql.sql の sound_link・v_history・v_playlist の列、frontend/src で使っている項目（AudioPlayer の loudness_target など）、docs/openapi.yaml、test_scripts/backend_contract.test.js、先の検討記録 480.json を確認した。",
+    "intent": "行の展開は PHP 版から引き継いだ互換のためと読め、列を足したときに公開されることを意図した記述は確認できなかった。480.json で data_link だけを除いた際、構造の見直しは #480 の残りとして別に扱うと記録されている。"
+  },
+  "keep_current": "現状維持なら変更は要らず、今ある列はすべて今までどおり返る。DB に列を足したときに応答へ出るのを防ぐには、足す人が毎回 mapHashFields を見直す必要がある。",
+  "scenarios": {
+    "used": {
+      "current": "画面は応答の title・artist_name・album・loudness_target などを使う。",
+      "proposed": "曲・履歴・プレイリストごとに公開する項目の一覧を持ち、その項目だけを行から写す。一覧には、今 data_link 以外で返している列をすべて入れる。",
+      "tradeoff": "今の画面が使う項目はすべて残るため、表示と再生は変わらない。新しい列を応答に足すときは、一覧と OpenAPI に書き足す手間が増える。"
+    },
+    "unused": {
+      "current": "API を呼ばない内部処理は整形前の行を使う。",
+      "proposed": "変わらない。音声配信・再登録・解析ワーカーは整形前の行から data_link を読み続ける。",
+      "tradeoff": "内部処理に不利益はない。"
+    },
+    "first": {
+      "current": "初回の取得でも行の全列（data_link 以外）が返る。",
+      "proposed": "初回から一覧の項目だけが返る。今ある列では応答の中身は変わらない。",
+      "tradeoff": "性能の差は主張しない。"
+    },
+    "reuse": {
+      "current": "DB に列を足すと、次の応答から自動でその列が返る。",
+      "proposed": "DB に列を足しても、一覧に書くまで応答には出ない。DB とデータは変更しない。",
+      "tradeoff": "データ移行は不要。"
+    },
+    "failure": {
+      "current": "行に無い列は応答にも無い（album の中身だけは undefined になり得た）。",
+      "proposed": "行に無い列は足さない。album の album_hash・album_title は、行に無い場合 null にする（OpenAPI の型どおり）。",
+      "tradeoff": "新しいエラー経路は増えない。"
+    },
+    "concurrent": {
+      "current": "整形は応答ごとの純粋な変換で、共有状態はない。",
+      "proposed": "変わらない。項目の一覧は凍結した配列で、共有しても書き換わらない。",
+      "tradeoff": "並行要求に関する影響はない。"
+    }
+  },
+  "costs": "common.js に3つの項目一覧と、写す関数（mapPublicFields・mapHistoryRecord・mapPlaylistSoundRecord）を足し、mapHashFields を置き換える。単体テスト（common.js の C0/C1 100%、test:coverage:public-fields を契約テストのワークフローに追加）と、契約テストで応答が一覧の項目だけであることの確認を足す。OpenAPI の SoundVisible・HistoryItem・PlaylistSound を実際の項目に合わせる。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "所有者が #480 の対応を依頼した。DTO クラスやエンドポイントごとの全面書き換えはせず、行を展開している3か所を項目の一覧から写す形に変えるだけで、列を足したときの露出を防ぎ、OpenAPI と一致させられる。今返している項目は残すので、画面と既存のクライアントへの影響はない。",
+  "comparison_result": "変更前は、sound_link・v_history・v_playlist の data_link 以外の全列が応答に出て、列を足すとそれも出た。変更後は一覧の項目だけが出て、今ある列では応答の中身は同じ。後から足した列を含む行で、一覧の項目だけが残ることを単体テストで確かめた（手元で全単体試験と common.js の C0/C1 100% が通った）。実DBの応答は契約テストで CI で確かめる。",
+  "unresolved": [],
+  "next_check": "本PRの確認は completion に記録した。新しい項目を応答に足すときは、common.js の一覧・OpenAPI・契約テストの3か所を合わせて直す。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/common.js・historyRepository.js・playlistRepository.js @ 0318e86",
+      "finding": "mapHashFields が行を展開して data_link だけを除くため、他の列はすべて応答に出る。"
+    },
+    {
+      "kind": "code",
+      "reference": "docs/openapi.yaml @ 0318e86",
+      "finding": "SoundVisible は sound_hash・album_hash・artist_id だけ、PlaylistSound は additionalProperties: true で、実際の応答の項目と一致していない。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/public-record-fields.test.js",
+      "finding": "後から足した列と data_link を含む行から、曲・履歴・プレイリストそれぞれ一覧の項目だけが写り、hash と日時が整形されることを確認する。"
+    },
+    {
+      "kind": "test",
+      "reference": "test_scripts/backend_contract.test.js",
+      "finding": "実DBの曲一覧・詳細・履歴・プレイリストの応答に、一覧に無い項目が無いことを確認する。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "#480 の完了条件『DB列を追加しても自動でAPIに露出しない』",
+        "delivered": "曲・再生履歴・プレイリストの曲を、common.js の公開項目の一覧（SOUND_RECORD_FIELDS・HISTORY_RECORD_FIELDS・PLAYLIST_SOUND_RECORD_FIELDS）から写すようにし、行の展開をやめた。",
+        "evidence": "public-record-fields.test.js で、data_link と後から足した列を含む行から一覧の項目だけが写ることを確認し、CI の contract ジョブ（run 51781187856 job 160080786420）で common.js の C0/C1 100% を確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "#480 の完了条件『公開項目とOpenAPIの説明が一致する』",
+        "delivered": "OpenAPI の SoundVisible に公開する全項目を書き、HistoryItem・PlaylistSound を additionalProperties: false にして実際の項目に合わせた。",
+        "evidence": "契約テストに、実DBの曲一覧・検索・詳細・履歴・プレイリストの応答が一覧の項目だけであることの確認を足し、CI の contract ジョブ（job 160080786420）で 42 件すべて成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "#480 の完了条件『既存画面のアルバム・アーティスト表示が壊れない』『非公開とした内部情報が応答に含まれない』",
+        "delivered": "今 data_link 以外で返している列はすべて一覧に残し、data_link はどの一覧にも入れていない。",
+        "evidence": "契約テストの既存の項目確認（album オブジェクト・artist_name など）と data_link の不在確認が CI で成功した。画面が使う項目は変わらないため、レイアウト回帰の対象外（frontend の変更なし）。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "一覧から外れた列を画面が使っていないか、履歴・プレイリストの view に無い列を作ってしまわないか、album オブジェクトの値が変わらないかを反証した。",
+      "finding": "frontend/src で使う曲の項目（title・artist_name・album・loudness_target など）はすべて一覧にあった。行に無い列は写さないため、v_history に無い add_time・bpm は足されない。album は行に列があれば従来と同じ値で、無い場合だけ undefined から null になる。",
+      "response": "行に無い列は足さない実装にし、album は OpenAPI の型どおり null にした。単体テストで、列の一部だけの行と hash・日時の列が無い行を確かめた。",
+      "verified_against_source": "common.js・historyRepository.js・playlistRepository.js の差分、soundowl_table_mysql.sql の sound_link・v_history・v_playlist の列、frontend/src の項目の参照、CI の contract ジョブのログを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

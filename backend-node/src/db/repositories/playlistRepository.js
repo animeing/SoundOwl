@@ -1,4 +1,4 @@
-import { mapHashFields, queryRows } from './common.js';
+import { mapPlaylistSoundRecord, queryRows } from './common.js';
 
 /**
  * playlistとplaylist_dataを扱うDAO。
@@ -39,7 +39,7 @@ class PlaylistRepository {
    */
   async listPlaylistSounds(name) {
     return (await queryRows(this.db, 'SELECT * FROM v_playlist WHERE play_list = ? ORDER BY sound_point', [name]))
-      .map((row) => mapHashFields(row));
+      .map((row) => mapPlaylistSoundRecord(row));
   }
 
   /**
