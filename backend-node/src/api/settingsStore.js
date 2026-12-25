@@ -3,7 +3,7 @@ import path from 'node:path';
 
 /**
  * @typedef {Record<string, string|string[]>} RuntimeSettings
- * フロントから保存され、get_setting.php 相当 API で返す実行時設定です。
+ * フロントから保存され、/api/get_setting で返す実行時設定です。
  * 値は文字列、exclusionPaths など複数値の項目は文字列配列として保持します。
  */
 

@@ -97,7 +97,7 @@ test('Step1 and Step2 failures remain available over HTTP until their own succes
     const handlers = createApiHandlers({ failureStore: new RegistrationFailureStore(db) });
     const server = createHttpServer(handlers);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const url = `http://127.0.0.1:${server.address().port}/api/registration_failures.php`;
+    const url = `http://127.0.0.1:${server.address().port}/api/registration_failures`;
     try {
       const response = await fetch(`${url}?step=all&limit=1&offset=0`);
       assert.equal(response.status, 200);

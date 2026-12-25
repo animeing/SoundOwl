@@ -73,7 +73,7 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
     }
     await pool.query("DELETE FROM registration_failures WHERE target LIKE '/music/contract-fixture/bpm-%'");
 
-    const response = await fetch(`${BASE_URL}/api/sound_regist.php`);
+    const response = await fetch(`${BASE_URL}/api/sound_regist`);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { count: SEEDED_SONG_COUNT + BPM_FIXTURE_SONGS.length, failedCount: 0, failures: [] });
     await waitForAnalysisQueue(redis);

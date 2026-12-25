@@ -1,0 +1,92 @@
+{
+  "title": "API・画像・音声の URL から旧 PHP 版の .php を外し、.php 付きも互換で受ける",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。PR #389（Codex が 2026-06 に作り、12-12 にドラフトへ戻したもの）を今の main に合わせて作り直す理由を残す。実行時には読み込まない。",
+  "baseline": "main / 0318e8615b716072b718352004108de6e5ec3af9",
+  "concern": "バックエンドは Node.js（Express）へ移り PHP は動いていないのに、フロントが呼ぶ URL は /api/get_setting.php のように .php が残っている。新しく足した /api/allowed_origins などは拡張子なしで、名前の付け方が混在している。README や docs も「互換性のため .php 名が残っている」と説明している。",
+  "existing": {
+    "behavior": "backend-node/src/api/httpServer.js の ROUTES は .php 付きのパスを handler 名へ対応付け、要求パスと完全一致したものだけを処理する。IR のアップロードの本文の上限（#544）も bodyLimits.js の '/api/audio_pulse_data_upload.php' との完全一致で切り替える。フロントは frontend/src の各所で .php 付きの URL を組み立てる。",
+    "reason_checked": "README.md、backend-node/README.md、docs の各文書の「互換性のため .php 名が残っている」という記述、PR #389 の旧差分（d69520e〜80e3f95）と Codex の指摘（2026-08-06、P2、c8 ignore の削除でカバレッジが落ちる）、main の httpServer.js・bodyLimits.js・frontend/server.js の proxy、.htaccess を確認した。",
+    "intent": ".php を残した理由は、PHP 版から移行するときに URL を変えずにフロントを動かし続けるため、と README の記述から読める。それ以上の理由（外部の連携先など）を示すコメント・テスト・Issue は見つからなかった。"
+  },
+  "keep_current": "変えなければ URL が変わらないので、古いフロントのキャッシュ・ブックマーク・手元のスクリプトがそのまま動く。PR の差分も生じない。",
+  "scenarios": {
+    "used": {
+      "current": "フロントは .php 付きの URL で API・画像・音声を取得する。",
+      "proposed": "フロントは拡張子なしの URL を使う。バックエンドは拡張子なしを正とし、.php 付きも、.php を外した名前が ROUTES にあるときだけ同じ handler で受ける（IR のアップロードは .php 付きでも IR の上限を使う）。",
+      "tradeoff": "名前の付け方がそろい、PHP が動いているという誤解がなくなる。代わりに、新しいフロントを古いバックエンドへつなぐと 404 になるため、バックエンドを先か同時に更新する必要がある（docker-compose はまとめて更新する）。"
+    },
+    "unused": {
+      "current": "API を呼ばない画面・操作には関係しない。",
+      "proposed": "変わらない。",
+      "tradeoff": "利益・不利益とも生じない。"
+    },
+    "first": {
+      "current": "初回表示で .php 付きの URL を取得する。",
+      "proposed": "初回表示から拡張子なしの URL を取得する。",
+      "tradeoff": "ブラウザに古いフロントの js が残っていても、バックエンドが .php 付きを受けるので表示は壊れない。"
+    },
+    "reuse": {
+      "current": "画像・音声は .php 付きの URL でブラウザにキャッシュされる。",
+      "proposed": "URL が変わるので、更新直後の1回は画像・音声のキャッシュが効かず取り直す。",
+      "tradeoff": "更新直後に一度だけ取り直しの通信が増える。以後は新しい URL でキャッシュされる。"
+    },
+    "failure": {
+      "current": "存在しないパスは 404。",
+      "proposed": "存在しないパスは 404。.php を外しても ROUTES に無いものは 404 のまま。",
+      "tradeoff": "/api/allowed_origins.php のように PHP 版に無かった名前も .php 付きで受けるが、同じ handler・同じ送信元確認・同じ本文の上限を通るので、受け付ける操作は増えない。"
+    },
+    "concurrent": {
+      "current": "パスの判定は要求ごとに独立している。",
+      "proposed": "パスの判定は要求ごとに独立しており、状態を持たない。",
+      "tradeoff": "並行要求で変わる点は生じない。"
+    }
+  },
+  "costs": "httpServer.js に .php を外す小さな関数を1つ足し、ROUTES の判定と本文の上限の判定でその関数を通す。互換の受け口を将来外すときは、その関数と単体テストを消す。フロント・テスト・文書の URL は一括で書き換える。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "旧 PR は main より106件古く、ROUTES の書き方を配列へ変えたうえで JSDoc もまとめて消しており、その後に main へ入った送信元確認（#541）・本文の上限（#544）・新しい API と食い違う。今の main の書き方を保ったまま、ROUTES のキーから .php を外し、互換の受け口を1か所の関数にまとめるのが最小の変更。c8 ignore は main で残っているので、Codex の指摘（カバレッジ低下）は起きない。",
+  "comparison_result": "変更前は /api/get_setting だと 404、変更後は /api/get_setting と /api/get_setting.php の両方が同じ handler に届くことを単体テストで確認した。IR のアップロードを .php 付きで送ると、変更前の main の判定（完全一致）のままでは既定の上限になってしまう経路を、変更後は IR の上限になることを単体テストで確認した。",
+  "unresolved": [],
+  "next_check": "本PRの確認は completion に記録した。互換の .php 受け口を外すかどうかは、古いフロントが残っていないと判断できた時点で別に検討する。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/api/httpServer.js（ROUTES、body parser の切り替え、ROUTES の参照）、backend-node/src/api/bodyLimits.js",
+      "finding": "パスの判定は ROUTES と IMPULSE_RESPONSE_UPLOAD_PATH との完全一致の2か所だけで、handler は要求パスを使っていない。"
+    },
+    {
+      "kind": "history",
+      "reference": "PR #389 の旧差分（d69520e〜80e3f95）と Codex のレビュー（2026-08-06）",
+      "finding": "旧差分は JSDoc の削除と c8 ignore の削除を含み、Codex はカバレッジ低下を P2 で指摘していた。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/legacy-php-routes.test.js、npm test・test:coverage:origin・test:coverage:body-limit（ローカル）",
+      "finding": "拡張子なしと .php 付きの両方が同じ handler に届き、ROUTES に無い .php 付きは 404、.php 付きの IR のアップロードは IR の上限になる。httpServer.js の命令網羅・分岐網羅は 100%。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "PR #389 を今の main に合わせて仕上げ、残りの作業と Codex の指摘を片付ける",
+        "delivered": "main を取り込み、今の main の書き方のまま URL から .php を外した。c8 ignore は main のまま残し、Codex の指摘の原因を作らない形にした。",
+        "evidence": "backend-node の npm test と coverage の設定（origin・body-limit）がローカルで合格。CI の結果を PR に記録する。",
+        "status": "met"
+      },
+      {
+        "requested": "PHP 拡張を外すことで壊れる箇所を具体的に確かめる",
+        "delivered": "リポジトリ全体の .php を検索し、フロントの呼び出し、バックエンドの判定、IR の本文の上限、テストのモック、CI の待ち合わせ、契約テスト、文書を書き換えた。古いフロント向けに .php 付きも受ける。",
+        "evidence": "変更後の grep で残る .php は、互換の受け口とそのテスト、.htaccess（旧 PHP 版の Apache 設定で Node.js 版は使わない）、基準画像スクリプトの index.php の探索、PHP 版を指す履歴コメント、OpenAPI の WebSocket の見出しだけ。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "古いフロント・ブックマーク・基準画像を撮る古い版が壊れないか、IR のアップロードが .php 付きで既定の上限に落ちないか、送信元確認をすり抜ける経路が増えないか、.php を外す処理が想定外のパスを ROUTES に当ててしまわないかを反証した。",
+      "finding": ".php を外すのは外した名前が ROUTES にあるときだけで、送信元確認は全要求の手前、本文の上限は同じ関数で判定するため、受け口が増えても通る検査は同じ。基準画像のモックは .php の有無を問わず同じ応答を返すようにした。",
+      "response": "互換の受け口を canonicalRoutePath の1か所にまとめ、単体テストで拡張子なし・.php 付き・ROUTES に無い .php・ほかの拡張子・二重の .php・IR の上限を確かめた。",
+      "verified_against_source": "httpServer.js、bodyLimits.js、originPolicy.js、frontend/server.js、frontend/tests/layout-synthetic-mocks.mjs、PR #389 の旧差分と Codex の指摘を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
