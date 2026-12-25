@@ -68,7 +68,13 @@ export default {
       this.isBackendReady = false;
       // 許可一覧のカードは、Backend Server の変更の知らせ（path.js の backendChanges）で止まり、変え終えたら読み直す。
       try {
-        await saveBackendServer(this.$refs.formRef.getBackendServer());
+        try {
+          await saveBackendServer(this.$refs.formRef.getBackendServer());
+        } catch {
+          // 接続先を保存できなかったので、Backend Server は変わっていない（設定の読み込みの失敗とは案内を分ける）。
+          showAlert('Could not save Backend Server. Check the URL and that the SoundOwl frontend server is running, then try again.');
+          return;
+        }
         // 保存を待つ間にタブを移っていたら、この画面の部品はもう無い（戻った画面は自分で読み直す）。
         const form = this.$refs.formRef;
         if (!form) {
@@ -84,11 +90,7 @@ export default {
         message.open();
         message.close(700);
       } catch {
-        const message = new MessageButtonWindow();
-        message.setAttribute('role', 'alert');
-        message.value = 'Could not load the settings from the backend. Check Backend Server and that the backend allows this page.';
-        message.addItem('Close', () => message.close());
-        message.open();
+        showAlert('Could not load the settings from the backend. Check Backend Server and that the backend allows this page.');
       } finally {
         this.isBackendSaving = false;
       }
@@ -164,6 +166,18 @@ export default {
   }
 }
 
+
+/**
+ * 閉じるまで残る通知を出す。
+ * @param {string} text 通知の文。
+ */
+function showAlert(text) {
+  const message = new MessageButtonWindow();
+  message.setAttribute('role', 'alert');
+  message.value = text;
+  message.addItem('Close', () => message.close());
+  message.open();
+}
 </script>
 
 <style scoped>

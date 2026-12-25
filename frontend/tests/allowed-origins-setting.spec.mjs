@@ -233,6 +233,20 @@ test('when the new backend refuses this page, the card shows how to allow it ins
   await expect(page.getByRole('button', { name: 'backend update' })).toBeEnabled();
 });
 
+test('when Backend Server itself cannot be saved, the message says so and the card keeps the current backend\'s list', async ({ page }, testInfo) => {
+  await openSettings(page, testInfo, { saved: ['http://current-backend-list.lan'] });
+  await page.route('**/front-api/settings', (route) => (route.request().method() === 'POST'
+    ? route.fulfill({ status: 500, headers: JSON_HEADERS, body: JSON.stringify({ error: 'write failed' }) })
+    : route.fallback()));
+  await page.locator('input[name="backend_server"]').fill('http://soundowl-new-backend.test:3000/');
+  await page.getByRole('button', { name: 'backend update' }).click();
+  await expect(page.locator('sw-message-button').filter({ hasText: 'Could not save Backend Server.' })).toBeVisible();
+  await expect(page.locator('sw-message-button').filter({ hasText: 'Could not load the settings from the backend.' })).toHaveCount(0);
+  await expect(fields(page).first()).toHaveValue('http://current-backend-list.lan');
+  await expect(updateButton(page)).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'backend update' })).toBeEnabled();
+});
+
 test('changing Backend Server closes an open save confirmation, so the old list is not sent to the new backend', async ({ page }, testInfo) => {
   const newBackend = 'http://soundowl-new-backend.test:3000/';
   const pageOrigin = new URL(testInfo.project.use.baseURL).origin;
