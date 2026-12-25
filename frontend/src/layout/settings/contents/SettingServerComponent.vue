@@ -28,7 +28,7 @@
       class="pa-2 text-uppercase"
     >sound regist</v-btn>
   </div>
-  <AllowedOriginsCard />
+  <AllowedOriginsCard ref="allowedOriginsRef" />
 </template>
 
 <script>
@@ -71,6 +71,8 @@ export default {
         const settings = await this.$refs.formRef.reloadBackendSettings();
         this.$refs.formRef.applyBackendSettings(settings);
         this.$refs.formRef.refreshRegistrationDetails();
+        // 許可一覧は変えた先のバックエンドのものを出す。
+        this.$refs.allowedOriginsRef.load();
         reconnectWebSocket();
         this.isBackendReady = true;
         const message = new MessageWindow();

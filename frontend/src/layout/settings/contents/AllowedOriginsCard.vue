@@ -77,7 +77,7 @@
 <script>
 import { MessageButtonWindow, MessageWindow } from '../../../base';
 import { AllowedOriginsAction, UpdateAllowedOriginsAction } from '../../../api/AllowedOriginsAction';
-import { getBackendServer } from '../../../utilization/path';
+import { BASE } from '../../../utilization/path';
 import {
   INVALID_ORIGIN_MESSAGE,
   createOriginEntry,
@@ -166,12 +166,12 @@ export default {
       const origins = toOriginValues(this.entries);
       const current = {
         pageOrigin: this.pageOrigin,
-        backendUrl: getBackendServer(),
+        backendUrl: BASE.HOME,
         environment: this.environment,
         saved: this.saved,
       };
       if (!locksOutPage(current, origins)) {
-        this.save(origins);
+        this.save(origins, false);
         return;
       }
       const confirm = new MessageButtonWindow();
@@ -180,16 +180,25 @@ export default {
       confirm.value = `After saving, ${this.pageOrigin} is no longer allowed, so this page cannot use the backend. Save anyway?`;
       confirm.addItem('Save', () => {
         confirm.close();
-        this.save(origins);
+        this.save(origins, true);
       });
       confirm.addItem('Cancel', () => confirm.close());
       confirm.open();
     },
-    async save(origins) {
+    /**
+     * @param {string[]} origins 保存する追加の送信元。
+     * @param {boolean} locksOut 保存でこのページが受け付けられなくなる（確認で Save を選んだ）か。
+     */
+    async save(origins, locksOut) {
       this.saving = true;
       try {
         const response = await new UpdateAllowedOriginsAction().execute(origins);
         this.apply(response.data);
+        if (locksOut) {
+          // 保存の応答までは読めるが、以後この画面からの API 要求は断られる。
+          showMessage(`Saved. ${this.pageOrigin} is no longer allowed, so this page cannot use the backend. Add it to CORS_ALLOW_ORIGINS in .env to use it again.`);
+          return;
+        }
         const message = new MessageWindow();
         message.value = 'Allowed origins updated.';
         message.open();

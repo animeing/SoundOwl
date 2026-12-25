@@ -107,10 +107,13 @@ function createHttpApp(handlers, options = {}) {
           request.fileName = '';
         }
       }
+      // CORS header は handler を呼ぶ前の許可一覧で決める。許可する送信元を変える要求（update_allowed_origins）で
+      // このページ自身を一覧から外しても、受け付けた要求の応答はそのページで読めるようにする。
+      const corsBeforeHandler = { allowOrigins: [...(options.cors?.allowOrigins || ['*'])] };
       const response = handlerName && handlers[handlerName]
         ? await handlers[handlerName](request)
         : { status: 404, headers: { 'content-type': 'text/plain' }, body: 'not found' };
-      await writeResponse(res, withCors(response, req, options.cors));
+      await writeResponse(res, withCors(response, req, corsBeforeHandler));
     } catch (error) {
       if (res.headersSent) {
         res.destroy(error);

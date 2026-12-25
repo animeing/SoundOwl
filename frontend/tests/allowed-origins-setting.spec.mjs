@@ -120,6 +120,42 @@ test('removing the origin that lets this page in asks first, and Cancel saves no
   await page.locator('sw-message-button').filter({ hasText: LOCK_OUT_TEXT }).locator('input[value="Save"]').click();
   await expect.poll(() => requests.length).toBe(1);
   expect(requests[0]).toEqual([]);
+  // 保存はできたので、以後この画面からは使えなくなることを伝える。
+  await expect(page.locator('sw-message-button').filter({ hasText: `Saved. ${pageOrigin} is no longer allowed` })).toBeVisible();
+});
+
+test('after Backend Server is changed, the card shows and saves the list of the new backend', async ({ page }, testInfo) => {
+  const newBackend = 'http://soundowl-new-backend.test:3000/';
+  const requests = await openSettings(page, testInfo, { saved: ['http://old-backend-list.lan'] });
+  await expect(fields(page).first()).toHaveValue('http://old-backend-list.lan');
+  const loadedFrom = [];
+  await page.route('**/api/allowed_origins', (route) => {
+    loadedFrom.push(new URL(route.request().url()).origin);
+    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ environment: ['*'], saved: ['http://new-backend-list.lan'] }) });
+  });
+  const savedTo = [];
+  await page.route('**/api/update_allowed_origins', (route) => {
+    savedTo.push(new URL(route.request().url()).origin);
+    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ status: 'success', environment: ['*'], saved: [] }) });
+  });
+  await page.route('**/front-api/settings', (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ backendServer: newBackend, websocketServer: 'ws://soundowl-new-backend.test:8080' }),
+  }));
+  await page.route('**/api/get_setting.php', (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ db_ip_address: 'db', db_name: 'sound', db_user: 'sound', db_pass: 'sound', exclusionPaths: [] }),
+  }));
+  await page.locator('input[name="backend_server"]').fill(newBackend);
+  await page.getByRole('button', { name: 'backend update' }).click();
+  await expect(fields(page).first()).toHaveValue('http://new-backend-list.lan');
+  expect(loadedFrom).toEqual([new URL(newBackend).origin]);
+  await updateButton(page).click();
+  await expect.poll(() => savedTo.length).toBe(1);
+  expect(savedTo).toEqual([new URL(newBackend).origin]);
+  expect(requests).toEqual([]);
 });
 
 test('with * the same host name stays allowed, so removing added origins does not ask', async ({ page }, testInfo) => {
