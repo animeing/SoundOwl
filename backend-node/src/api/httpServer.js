@@ -4,6 +4,11 @@ import { pipeline } from 'node:stream/promises';
 import { URL } from 'node:url';
 import express from 'express';
 import { forbiddenOriginResponse, isAllowedOrigin } from './originPolicy.js';
+import {
+  DEFAULT_BODY_LIMIT_BYTES,
+  IMPULSE_RESPONSE_UPLOAD_BODY_LIMIT_BYTES,
+  IMPULSE_RESPONSE_UPLOAD_PATH,
+} from './bodyLimits.js';
 
 const ROUTES = {
   '/api/site_status.php': 'siteStatus',
@@ -44,7 +49,8 @@ const ROUTES = {
 /**
  * Express アプリを Node.js HTTP server として作成します。
  * @param {Record<string, Function>} handlers createApiHandlers が返す API handler マップ。
- * @param {{cors?:{allowOrigins?:string[]},bodyLimit?:string}} [options={}] CORS と body size limit の設定。
+ * @param {{cors?:{allowOrigins?:string[]},bodyLimit?:string|number,impulseResponseUploadBodyLimit?:string|number}} [options={}]
+ *   CORS と本文の上限の設定。bodyLimit は IR のアップロード以外、impulseResponseUploadBodyLimit は IR のアップロードの上限（bodyLimits.js）。
  * @returns {import('node:http').Server} Node.js HTTP server。
  */
 function createHttpServer(handlers, options = {}) {
@@ -54,7 +60,8 @@ function createHttpServer(handlers, options = {}) {
 /**
  * 互換 API パスを Express に登録したアプリを作成します。
  * @param {Record<string, Function>} handlers createApiHandlers が返す API handler マップ。
- * @param {{cors?:{allowOrigins?:string[]},bodyLimit?:string}} [options={}] CORS と body size limit の設定。
+ * @param {{cors?:{allowOrigins?:string[]},bodyLimit?:string|number,impulseResponseUploadBodyLimit?:string|number}} [options={}]
+ *   CORS と本文の上限の設定。bodyLimit は IR のアップロード以外、impulseResponseUploadBodyLimit は IR のアップロードの上限（bodyLimits.js）。
  * @returns {import('express').Express} Express アプリ。
  */
 function createHttpApp(handlers, options = {}) {
@@ -67,7 +74,17 @@ function createHttpApp(handlers, options = {}) {
     }
     writeResponse(res, forbiddenOriginResponse()).catch(next);
   });
-  app.use(express.raw({ type: () => true, limit: options.bodyLimit || '100mb' }));
+  // 大きな本文が要るのは IR のアップロードだけなので、IR とそれ以外で上限を分ける（#544）。
+  // 上限を超えた本文は読み切る前に 413 で断る（下の error middleware が CORS header 付きで返す）。
+  const defaultBodyParser = express.raw({ type: () => true, limit: options.bodyLimit ?? DEFAULT_BODY_LIMIT_BYTES });
+  const impulseResponseUploadBodyParser = express.raw({
+    type: () => true,
+    limit: options.impulseResponseUploadBodyLimit ?? IMPULSE_RESPONSE_UPLOAD_BODY_LIMIT_BYTES,
+  });
+  app.use((req, res, next) => {
+    const bodyParser = req.path === IMPULSE_RESPONSE_UPLOAD_PATH ? impulseResponseUploadBodyParser : defaultBodyParser;
+    bodyParser(req, res, next);
+  });
   app.use(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') {
