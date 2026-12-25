@@ -96,7 +96,8 @@ export default {
         return;
       }
       let audioBeforeClip = audio.currentAudioClip;
-      if (!audio.playList.isSamePlaylist(this.historyClips)) {
+      // 中身が同じでも、検索の結果から続きを足している再生の順番（owner あり）なら、この一覧に置き換えて持ち主を外す（#477）。
+      if (!audio.playList.isSamePlaylist(this.historyClips) || audio.playList.owner !== null) {
         audio.playList.updatePlaylist(this.historyClips);
       }
       if (audioBeforeClip == null) {

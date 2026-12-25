@@ -183,6 +183,34 @@ test('a song added with Play Next while waiting at the end of the loaded songs p
   await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 6', { timeout: 15000 });
 });
 
+test('playing from another screen whose list equals the play order stops the search from adding the rest to it', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 250, { delayOffsets: [100], delayMs: 6000 });
+  // 再生履歴の一覧を、検索の最初の100件と同じ曲・同じ順にする（中身だけでは区別できない）。
+  await page.route('**/api/history_range_list', (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify(Array.from({ length: 100 }, (_, index) => {
+      const { album, ...rest } = track(index + 1);
+      return { ...rest, album_title: album.album_title, album_hash: album.album_hash };
+    })),
+  }));
+  await expect(items(page)).toHaveCount(100);
+  await play(page, 0);
+  await expect.poll(() => requests.length).toBe(2);
+  // 続きを待つ間に再生履歴へ移り、同じ一覧から再生する。
+  await page.evaluate(() => { window.location.hash = '#/history_list'; });
+  const history = page.locator('.history-list button');
+  await expect(history).toHaveCount(100);
+  await history.nth(1).locator('.audio-title').click();
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 2');
+  // 検索の続きが届いても、再生履歴から再生した再生の順番には足さない。
+  await expect.poll(() => requests.length, { timeout: 10000 }).toBe(2);
+  await page.waitForTimeout(7000);
+  await expectQueueLength(page, 100);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.audio-list-overlay .draggable-item')).toHaveCount(100);
+});
+
 test('leaving the search screen while playing keeps adding the rest of the result to the play order', async ({ page }, testInfo) => {
   const requests = await openSearch(page, testInfo, 450, { delayOffsets: [100] });
   await expect(items(page)).toHaveCount(100);
