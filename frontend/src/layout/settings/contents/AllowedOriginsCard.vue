@@ -2,7 +2,7 @@
   <v-container class="allowed-origins" fluid>
     <v-card class="allowed-origins-card box" style="background: inherit;" role="group" aria-label="Allowed Origins">
       <v-card-title>Allowed Origins</v-card-title>
-      <v-card-text class="pt-0">
+      <v-card-text>
         <v-divider class="allowed-origins-divider" />
         <p class="text-caption allowed-origins-caption">
           The backend accepts requests from pages at these origins. With * in CORS_ALLOW_ORIGINS, pages on the same host name as the backend are also accepted.
@@ -239,6 +239,11 @@ function showMessage(text) {
  * 余白は scoped CSS で付ける。css/style.css の古いリセットがレイヤーの外で margin・padding を 0 にするため、
  * Vuetify の余白のクラス（mb-4・ga-2 など）が効かない（除外パスの欄と同じ扱い）。
  */
+/* 上の設定フォームのカード（SettingFormComponent の .settings-form）と同じく、本文の左右と下を空ける。 */
+.allowed-origins-card :deep(.v-card-text) {
+  padding: 0 16px 16px;
+}
+
 .allowed-origins-divider {
   margin-bottom: 16px;
 }
