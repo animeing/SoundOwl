@@ -10,7 +10,7 @@
         <p class="text-caption allowed-origins-caption allowed-origins-page">This page: {{ pageOrigin }}</p>
 
         <p v-if="loadFailed" class="text-caption text-error allowed-origins-caption allowed-origins-load-error" role="alert">
-          Could not load the allowed origins. If this page and the backend use different host names, add {{ pageOrigin }} to CORS_ALLOW_ORIGINS in .env and restart the backend.
+          Could not load the allowed origins. If this page and the backend use different host names, add {{ pageOrigin }} to CORS_ALLOW_ORIGINS in .env and restart the backend. If you open the backend by a domain name, add its URL too.
         </p>
 
         <template v-else>
@@ -122,6 +122,12 @@ export default {
   },
   mounted() {
     this.load();
+  },
+  beforeUnmount() {
+    // 保存の確認は Vue の外に出すので、タブを移っても残る。閉じて、残った操作も送らないようにする。
+    this.backendGeneration += 1;
+    this.confirmWindow?.close();
+    this.confirmWindow = null;
   },
   methods: {
     /**

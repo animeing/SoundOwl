@@ -197,6 +197,20 @@ test('changing Backend Server closes an open save confirmation, so the old list 
   expect(requests).toEqual([]);
 });
 
+test('moving to another settings tab closes an open save confirmation', async ({ page }, testInfo) => {
+  const pageOrigin = new URL(testInfo.project.use.baseURL).origin;
+  const requests = await openSettings(page, testInfo, { environment: [], saved: [pageOrigin] });
+  await card(page).getByRole('button', { name: `Remove ${pageOrigin}` }).click();
+  await updateButton(page).click();
+  const dialog = page.locator('sw-message-button').filter({ hasText: LOCK_OUT_TEXT });
+  await expect(dialog).toBeVisible();
+  await page.getByRole('tab', { name: /equalizer/i }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('tab', { name: /general/i }).click();
+  await expect(fields(page).first()).toHaveValue(pageOrigin);
+  expect(requests).toEqual([]);
+});
+
 test('a late answer from the previous backend does not replace the list of the new backend', async ({ page }, testInfo) => {
   const newBackend = 'http://soundowl-new-backend.test:3000/';
   const frontendUrl = testInfo.project.use.baseURL;

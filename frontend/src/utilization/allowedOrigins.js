@@ -76,21 +76,48 @@ export function hasOnlyValidOrigins(entries) {
 
 /**
  * このページの送信元を、バックエンドが受け付けるかを判定する（originPolicy.js の isAllowedOrigin と同じ規則）。
+ * - バックエンドのあて先の名前（#561 の isAllowedHost）が、家庭内で使う名前か、許可一覧に書いた送信元のホスト名でなければ受け付けない。
  * - 一覧に送信元が明記されていれば受け付ける。
  * - 環境変数の一覧に `*` があれば、ページとバックエンドのホスト名が同じときだけ受け付ける。
  * @param {{pageOrigin:string,backendUrl:string,environment:string[],saved:string[]}} target
  *   pageOrigin はこのページの送信元、backendUrl は API の URL、environment と saved は許可一覧。
+ * @param {{checkHost?:boolean}} [rule] checkHost が false なら、あて先の名前の確認（#561 より前の規則）を省く。
  * @returns {boolean} 受け付けるときは true。
  */
-export function isPageOriginAllowed({ pageOrigin, backendUrl, environment, saved }) {
+export function isPageOriginAllowed({ pageOrigin, backendUrl, environment, saved }, { checkHost = true } = {}) {
   const allowOrigins = [...environment, ...saved.map((origin) => toOrigin(origin))];
+  const backendHost = hostname(backendUrl);
+  if (checkHost && !isPrivateHostname(backendHost) && !allowOrigins.some((origin) => hostname(origin) === backendHost)) {
+    return false;
+  }
   if (allowOrigins.includes(pageOrigin)) {
     return true;
   }
   if (!environment.includes('*')) {
     return false;
   }
-  return hostname(pageOrigin) !== '' && hostname(pageOrigin) === hostname(backendUrl);
+  return hostname(pageOrigin) !== '' && hostname(pageOrigin) === backendHost;
+}
+
+// 家庭内のネットワークで使われ、公開の DNS では使われない名前の接尾辞（originPolicy.js と同じ）。
+const PRIVATE_HOSTNAME_SUFFIXES = ['.local', '.lan', '.home.arpa', '.internal', '.localhost', '.test'];
+
+/**
+ * 設定なしでバックエンドが受け付ける、家庭内で使う名前かを判定する（originPolicy.js の isPrivateHostname と同じ規則）。
+ * @param {string} name URL のホスト名（小文字、IPv6 は角かっこ付き）。読めなかったときは空文字。
+ * @returns {boolean} IP アドレス・localhost・ドットの無い名前・家庭内向けの接尾辞なら true。
+ */
+export function isPrivateHostname(name) {
+  if (name === '') {
+    return false;
+  }
+  // 末尾のドット（`soundowl.lan.`）は同じ名前として扱う。
+  const host = name.endsWith('.') ? name.slice(0, -1) : name;
+  return host.startsWith('[')
+    || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+    || host === 'localhost'
+    || !host.includes('.')
+    || PRIVATE_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix));
 }
 
 /**
@@ -101,7 +128,9 @@ export function isPageOriginAllowed({ pageOrigin, backendUrl, environment, saved
  * @returns {boolean} 保存でこのページが締め出されるときは true。
  */
 export function locksOutPage(current, nextSaved) {
-  return isPageOriginAllowed(current) && !isPageOriginAllowed({ ...current, saved: nextSaved });
+  // バックエンドがあて先の名前を確かめる版（#561）か分からないので、どちらの規則で締め出しになっても確認する。
+  return [true, false].some((checkHost) => isPageOriginAllowed(current, { checkHost })
+    && !isPageOriginAllowed({ ...current, saved: nextSaved }, { checkHost }));
 }
 
 function hostname(url) {

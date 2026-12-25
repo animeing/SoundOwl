@@ -5,6 +5,7 @@ import {
   createOriginEntry,
   hasOnlyValidOrigins,
   isPageOriginAllowed,
+  isPrivateHostname,
   locksOutPage,
   originInputError,
   toOrigin,
@@ -86,4 +87,32 @@ test('locksOutPage is true only when the save removes the origin that lets this 
   assert.equal(locksOutPage({ ...SAME_HOST, environment: ['*'], saved: ['http://soundowl.lan'] }, []), false);
   // 今すでに受け付けられていないページ（判定が食い違う場合）は、保存で締め出されるとは言わない。
   assert.equal(locksOutPage({ ...OTHER_HOST, environment: ['*'], saved: [] }, []), false);
+});
+
+test('isPrivateHostname accepts the names the backend accepts without a setting (#561)', () => {
+  for (const name of ['192.168.0.10', '[::1]', 'localhost', 'nas', 'soundowl.lan', 'soundowl.lan.', 'box.home.arpa', 'app.test']) {
+    assert.equal(isPrivateHostname(name), true, name);
+  }
+  for (const name of ['soundowl.example.com', 'lan.example.com', '']) {
+    assert.equal(isPrivateHostname(name), false, name);
+  }
+});
+
+test('isPageOriginAllowed refuses a backend opened by a domain name that is not in the list (#561)', () => {
+  const domain = { pageOrigin: 'http://app.example.com', backendUrl: 'http://api.example.com/' };
+  assert.equal(isPageOriginAllowed({ ...domain, environment: ['*'], saved: ['http://app.example.com'] }), false);
+  assert.equal(isPageOriginAllowed({ ...domain, environment: ['*'], saved: ['http://app.example.com'] }, { checkHost: false }), true);
+  assert.equal(isPageOriginAllowed({ ...domain, environment: ['http://api.example.com'], saved: ['http://app.example.com'] }), true);
+});
+
+test('locksOutPage asks when removing the backend domain name would refuse this page (#561), and under the older rule', () => {
+  // ページとバックエンドが同じ公開のドメイン名で、* があり、そのドメイン名を消す。
+  const sameDomain = { pageOrigin: 'http://soundowl.example.com', backendUrl: 'http://soundowl.example.com:3000/', environment: ['*'] };
+  assert.equal(locksOutPage({ ...sameDomain, saved: ['http://soundowl.example.com'] }, []), true);
+  // ページとバックエンドが別のドメイン名で、バックエンドの名前を消す。
+  const twoDomains = { pageOrigin: 'http://app.example.com', backendUrl: 'http://api.example.com/', environment: ['*'] };
+  assert.equal(locksOutPage({ ...twoDomains, saved: ['http://app.example.com', 'http://api.example.com'] }, ['http://app.example.com']), true);
+  // #561 より前の規則でだけ締め出しになる（あて先の名前は今も一覧に無い）場合も確認する。
+  const olderRule = { pageOrigin: 'http://app.example.com', backendUrl: 'http://api.example.com/', environment: [] };
+  assert.equal(locksOutPage({ ...olderRule, saved: ['http://app.example.com'] }, []), true);
 });
