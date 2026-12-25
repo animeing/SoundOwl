@@ -10,6 +10,8 @@ services:
       FRONTEND_PORT: 8081
       FRONTEND_CONFIG_PATH: /app/frontend/config/frontend-settings.json
       FRONTEND_BACKEND_SERVER_DEFAULT: ${BACKEND_SERVER_URL:-http://192.168.0.135:3000/}
+      # 公開のドメイン名で開く場合に、そのホスト名をフロントエンドのサーバーでも受け付けるため、バックエンドと同じ値を渡す。
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-*}
     ports:
       - "80:8081"
     volumes:
