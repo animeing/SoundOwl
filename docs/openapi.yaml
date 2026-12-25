@@ -831,6 +831,8 @@ components:
             - string
             - "null"
     SoundWithAlbum:
+      # allOf の両方で決めた項目のほかは返さない（#480）。
+      unevaluatedProperties: false
       allOf:
         - $ref: "#/components/schemas/SoundVisible"
         - type: object
@@ -849,6 +851,8 @@ components:
                     - string
                     - "null"
     SoundDetail:
+      # allOf の両方で決めた項目のほかは返さない（#480）。
+      unevaluatedProperties: false
       allOf:
         - $ref: "#/components/schemas/SoundVisible"
         - type: object
