@@ -86,7 +86,7 @@ function forbiddenOriginResponse() {
     headers: { 'content-type': 'application/json' },
     body: {
       status: 'error',
-      message: 'Request origin is not allowed. Add the frontend URL to CORS_ALLOW_ORIGINS when the frontend and backend use different host names, or when you open SoundOwl by a domain name.',
+      message: 'Request origin is not allowed. Add the frontend URL to CORS_ALLOW_ORIGINS when the frontend and backend use different host names. When you open the frontend or the backend by a domain name, add that URL too (both URLs when they use different domain names).',
     },
   };
 }

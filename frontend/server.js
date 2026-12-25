@@ -154,7 +154,7 @@ function createApp({ publicRoot = projectRoot, allowedHostnames = defaultAllowed
       next();
       return;
     }
-    res.status(403).json({ error: 'Request host name is not allowed. Add the frontend URL to CORS_ALLOW_ORIGINS when you open SoundOwl by a domain name.' });
+    res.status(403).json({ error: 'Request host name is not allowed. Add the frontend URL to CORS_ALLOW_ORIGINS when you open SoundOwl by a domain name (and the backend URL too when it uses another domain name).' });
   });
   app.use(express.json());
 
