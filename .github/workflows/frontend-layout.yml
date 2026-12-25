@@ -1,25 +1,131 @@
 name: Frontend Layout Regression
 
+# 画面チェックを「ブラウザ × 表示サイズ」ごとの並列ジョブに分け、
+# 最後の frontend-layout-regression ジョブで結果を一つにまとめる。
+# マージ条件には frontend-layout-regression だけを指定する。
+# 必須チェックとして毎回結果が出るように、対象ファイルの判定はワークフローの
+# paths ではなく plan ジョブで行い、対象外の PR では比較ジョブを飛ばして成功にする。
 on:
   pull_request:
     branches: ["main"]
-    paths:
-      - "frontend/**"
-      - "css/**"
-      - "img/**"
-      - "index.html"
-      - "manifest.json"
-      - ".github/workflows/frontend-layout.yml"
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
-  layout-regression:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+      viewports: ${{ steps.viewports.outputs.viewports }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Detect layout-related changes
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          # 以前のワークフローの paths と同じ対象。
+          is_layout_path() {
+            case "$1" in
+              frontend/*|css/*|img/*|index.html|manifest.json|.github/workflows/frontend-layout.yml) return 0 ;;
+            esac
+            return 1
+          }
+          run=false
+          if [ "${CHANGED_FILES:-0}" -ge 3000 ]; then
+            # 一覧APIで全件を取れない大きさなので、比較を省かない。
+            run=true
+          else
+            page=1
+            while :; do
+              json=$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}")
+              while IFS= read -r file; do
+                if [ -n "$file" ] && is_layout_path "$file"; then
+                  run=true
+                fi
+              done < <(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$json")
+              if [ "$(jq length <<<"$json")" -lt 100 ]; then
+                break
+              fi
+              page=$((page + 1))
+            done
+          fi
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          echo "Layout-related changes: ${run}"
+
+      - name: List viewports to run in parallel
+        id: viewports
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { VIEWPORTS, selectViewports } from "./frontend/tests/layout-regression-config.mjs";
+            const sizes = VIEWPORTS.map((viewport) => `${viewport.width}x${viewport.height}`);
+            // 各ジョブの絞り込みがちょうど1サイズを選び、全サイズを漏れなく覆うことを確かめる。
+            const covered = new Set();
+            for (const size of sizes) {
+              const selected = selectViewports(size);
+              if (selected.length !== 1) {
+                throw new Error(`Viewport filter ${size} selects ${selected.length} viewports`);
+              }
+              covered.add(selected[0].name);
+            }
+            if (covered.size !== VIEWPORTS.length) {
+              throw new Error("Viewport filters do not cover every configured viewport");
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `viewports=${JSON.stringify(sizes)}\n`);
+            console.log(`Viewports: ${sizes.join(", ")}`);
+          '
+
+  layout-unit:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test layout configuration and mocks
+        run: node --test tests/layout-regression-config.unit.mjs tests/layout-synthetic-mocks.unit.mjs tests/mocks/layout-websocket/server.unit.mjs
+
+      - name: Test equalizer state and gain restoration
+        run: node --test tests/equalizer.unit.mjs
+
+  layout-regression:
+    name: layout-regression (${{ matrix.target.label }}, ${{ matrix.viewport }})
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: ${{ fromJSON(needs.plan.outputs.viewports) }}
+        target:
           - os: windows-latest
             browser: chromium
             label: windows-chromium
@@ -30,17 +136,17 @@ jobs:
             label: ubuntu-firefox
             baseline_dir: frontend/tests/layout-baselines/ubuntu-firefox
             exclude_routes: sound-sculpt-debug
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.target.os }}
     timeout-minutes: 60
     defaults:
       run:
         working-directory: frontend
 
     env:
-      SOUNDOWL_LAYOUT_BROWSER: ${{ matrix.browser }}
-      SOUNDOWL_LAYOUT_BASELINE_DIR: ${{ github.workspace }}/${{ matrix.baseline_dir }}
-      SOUNDOWL_LAYOUT_EXCLUDE_ROUTES: ${{ matrix.exclude_routes }}
-      SOUNDOWL_LAYOUT_LABEL: ${{ matrix.label }}
+      SOUNDOWL_LAYOUT_BROWSER: ${{ matrix.target.browser }}
+      SOUNDOWL_LAYOUT_BASELINE_DIR: ${{ github.workspace }}/${{ matrix.target.baseline_dir }}
+      SOUNDOWL_LAYOUT_EXCLUDE_ROUTES: ${{ matrix.target.exclude_routes }}
+      SOUNDOWL_LAYOUT_LABEL: ${{ matrix.target.label }}-${{ matrix.viewport }}
       SOUNDOWL_LAYOUT_MAX_DIFF_PIXELS: "0"
       SOUNDOWL_LAYOUT_MAX_DIFF_RATIO: "0"
       SOUNDOWL_LAYOUT_PIXEL_THRESHOLD: "0.02"
@@ -61,12 +167,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test layout configuration and mocks
-        run: node --test tests/layout-regression-config.unit.mjs tests/layout-synthetic-mocks.unit.mjs tests/mocks/layout-websocket/server.unit.mjs
-
-      - name: Test equalizer state and gain restoration
-        run: node --test tests/equalizer.unit.mjs
-
       - name: Install Firefox and Linux dependencies
         if: runner.os == 'Linux'
         run: npx playwright install --with-deps firefox
@@ -76,7 +176,7 @@ jobs:
         run: npx playwright install chromium
 
       - name: Compare layout with committed baseline
-        run: npm run test:layout:ci
+        run: npm run test:layout:ci -- --viewport ${{ matrix.viewport }}
 
       - name: Publish layout difference table
         if: always()
@@ -86,9 +186,92 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: frontend-layout-regression-${{ matrix.label }}
+          name: frontend-layout-regression-${{ matrix.target.label }}-${{ matrix.viewport }}
           path: |
             frontend/test-results/layout-regression
             frontend/test-results/playwright
             frontend/playwright-report
           retention-days: 14
+
+      - name: Upload layout summary for the combined result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-layout-summary-${{ matrix.target.label }}-${{ matrix.viewport }}
+          path: frontend/test-results/layout-regression/**/summary.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  frontend-layout-regression:
+    # マージ条件に指定するジョブ。上の全ジョブの結果をここで一つにまとめる。
+    name: frontend-layout-regression
+    needs: [plan, layout-unit, layout-regression]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.plan.outputs.run == 'true'
+
+      - uses: actions/setup-node@v7
+        if: needs.plan.outputs.run == 'true'
+        with:
+          node-version: "26"
+
+      - name: Download layout summaries
+        if: needs.plan.outputs.run == 'true'
+        # 表を作るためだけの取得。合否は最後のステップで各ジョブの結果から決める。
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          pattern: frontend-layout-summary-*
+          path: layout-summaries
+
+      - name: Publish combined layout difference tables
+        if: needs.plan.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p layout-summaries
+          labels=$(find layout-summaries -mindepth 1 -maxdepth 1 -type d -name 'frontend-layout-summary-*' -printf '%f\n' \
+            | sed -E 's/^frontend-layout-summary-//; s/-[0-9]+x[0-9]+$//' | sort -u)
+          if [ -z "$labels" ]; then
+            echo "No layout summaries were uploaded."
+            exit 0
+          fi
+          for label in $labels; do
+            dir="layout-combined/${label}"
+            mkdir -p "$dir"
+            for source in layout-summaries/frontend-layout-summary-"${label}"-*; do
+              cp -r "$source" "$dir/"
+            done
+            SOUNDOWL_LAYOUT_LABEL="$label" node frontend/tests/scripts/publish-layout-summary.mjs "$dir" "layout-combined/${label}.md"
+          done
+
+      - name: Require every layout job to pass
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          plan=$(jq -r '.plan.result' <<<"$NEEDS")
+          run=$(jq -r '.plan.outputs.run // ""' <<<"$NEEDS")
+          unit=$(jq -r '."layout-unit".result' <<<"$NEEDS")
+          regression=$(jq -r '."layout-regression".result' <<<"$NEEDS")
+          echo "plan=${plan} run=${run} layout-unit=${unit} layout-regression=${regression}"
+          if [ "$plan" != "success" ]; then
+            echo "::error::The plan job did not succeed."
+            exit 1
+          fi
+          if [ "$run" = "true" ]; then
+            if [ "$unit" != "success" ] || [ "$regression" != "success" ]; then
+              echo "::error::At least one layout job did not succeed."
+              exit 1
+            fi
+          elif [ "$run" = "false" ]; then
+            if [ "$unit" != "skipped" ] || [ "$regression" != "skipped" ]; then
+              echo "::error::Layout jobs ran although no layout-related files changed."
+              exit 1
+            fi
+            echo "No layout-related files changed, so the layout comparison was not needed."
+          else
+            echo "::error::The plan job did not decide whether to run the layout comparison."
+            exit 1
+          fi
