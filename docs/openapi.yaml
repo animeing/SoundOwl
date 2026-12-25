@@ -830,6 +830,18 @@ components:
             - number
             - string
             - "null"
+    SoundAlbum:
+      type: object
+      required: [album_hash, album_title]
+      properties:
+        album_hash:
+          type:
+            - string
+            - "null"
+        album_title:
+          type:
+            - string
+            - "null"
     SoundWithAlbum:
       # allOf の両方で決めた項目のほかは返さない（#480）。
       unevaluatedProperties: false
@@ -839,24 +851,17 @@ components:
           required: [album]
           properties:
             album:
-              type: object
-              required: [album_hash, album_title]
-              properties:
-                album_hash:
-                  type:
-                    - string
-                    - "null"
-                album_title:
-                  type:
-                    - string
-                    - "null"
+              $ref: "#/components/schemas/SoundAlbum"
     SoundDetail:
-      # allOf の両方で決めた項目のほかは返さない（#480）。
+      # allOf の両方で決めた項目のほかは返さない（#480）。詳細も album を返す（mapSoundRecord）。
       unevaluatedProperties: false
       allOf:
         - $ref: "#/components/schemas/SoundVisible"
         - type: object
+          required: [album]
           properties:
+            album:
+              $ref: "#/components/schemas/SoundAlbum"
             mime:
               type: string
     ArtistListItem:
