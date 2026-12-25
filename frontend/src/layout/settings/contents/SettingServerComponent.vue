@@ -66,22 +66,31 @@ export default {
     async backendUpdate(){
       this.isBackendSaving = true;
       this.isBackendReady = false;
-      this.$refs.allowedOriginsRef.beginBackendChange();
+      // 許可一覧のカードは、Backend Server の変更の知らせ（path.js の backendChanges）で止まり、変え終えたら読み直す。
       try {
         await saveBackendServer(this.$refs.formRef.getBackendServer());
-        const settings = await this.$refs.formRef.reloadBackendSettings();
-        this.$refs.formRef.applyBackendSettings(settings);
-        this.$refs.formRef.refreshRegistrationDetails();
+        // 保存を待つ間にタブを移っていたら、この画面の部品はもう無い（戻った画面は自分で読み直す）。
+        const form = this.$refs.formRef;
+        if (!form) {
+          return;
+        }
+        const settings = await form.reloadBackendSettings();
+        form.applyBackendSettings(settings);
+        form.refreshRegistrationDetails();
         reconnectWebSocket();
         this.isBackendReady = true;
         const message = new MessageWindow();
         message.value = 'Backend updated.';
         message.open();
         message.close(700);
+      } catch {
+        const message = new MessageButtonWindow();
+        message.setAttribute('role', 'alert');
+        message.value = 'Could not load the settings from the backend. Check Backend Server and that the backend allows this page.';
+        message.addItem('Close', () => message.close());
+        message.open();
       } finally {
         this.isBackendSaving = false;
-        // 許可一覧は今の接続先（変えられなかった場合は元のまま）から読み直し、読めてから編集できるようにする。
-        this.$refs.allowedOriginsRef.load();
       }
     },
     async settingUpdate(){

@@ -77,7 +77,7 @@
 <script>
 import { MessageButtonWindow, MessageWindow } from '../../../base';
 import { AllowedOriginsAction, UpdateAllowedOriginsAction } from '../../../api/AllowedOriginsAction';
-import { BASE } from '../../../utilization/path';
+import { BASE, backendChanges, isBackendChanging } from '../../../utilization/path';
 import {
   INVALID_ORIGIN_MESSAGE,
   createOriginEntry,
@@ -119,11 +119,21 @@ export default {
     this.backendGeneration = 0;
     // 締め出しになる保存の確認。Backend Server を変えたら閉じる。
     this.confirmWindow = null;
+    // 一覧を読んだバックエンドの API。保存の前に今の接続先と同じかを確かめる。
+    this.loadedApi = null;
+    // Backend Server の変更は設定画面の別の部品が始めるので、変更の知らせで止めて、終わったら読み直す。
+    // タブを移ってこのカードを作り直した後に終わった変更も、ここで知る。
+    this.onBackendChangeStart = () => this.beginBackendChange();
+    this.onBackendChangeEnd = () => this.load();
+    backendChanges.addEventListener('start', this.onBackendChangeStart);
+    backendChanges.addEventListener('end', this.onBackendChangeEnd);
   },
   mounted() {
     this.load();
   },
   beforeUnmount() {
+    backendChanges.removeEventListener('start', this.onBackendChangeStart);
+    backendChanges.removeEventListener('end', this.onBackendChangeEnd);
     // 保存の確認は Vue の外に出すので、タブを移っても残る。閉じて、残った操作も送らないようにする。
     this.backendGeneration += 1;
     this.confirmWindow?.close();
@@ -142,7 +152,13 @@ export default {
       this.confirmWindow = null;
     },
     async load() {
+      if (isBackendChanging()) {
+        // 変えている途中は読まない（前のバックエンドの一覧を出さない）。変え終えたら end の知らせで読む。
+        this.beginBackendChange();
+        return;
+      }
       const generation = ++this.backendGeneration;
+      const api = BASE.API;
       this.loading = true;
       let response;
       let failed = false;
@@ -157,6 +173,7 @@ export default {
       }
       if (!failed) {
         this.apply(response.data);
+        this.loadedApi = api;
       }
       // 別ホスト名のページは送信元確認で 403 になる。その場合の直し方を出す。
       this.loadFailed = failed;
@@ -230,6 +247,12 @@ export default {
      */
     async save(origins, locksOut, generation) {
       if (generation !== this.backendGeneration) {
+        return;
+      }
+      if (BASE.API !== this.loadedApi) {
+        // 一覧を読んだ後に接続先が変わっていたら、送らずに今の接続先から読み直す。
+        showMessage('Backend Server changed. The list was loaded again, so check it and save again.');
+        this.load();
         return;
       }
       this.saving = true;
