@@ -61,13 +61,13 @@ test('the shipped retention SQL splits into the expected statements', async () =
   assert.deepEqual(statements.map((statement) => statement.split('\n')[0]), [
     'DROP EVENT IF EXISTS manage_partitions_event',
     'DROP PROCEDURE IF EXISTS manage_partitions_and_compact_ids',
-    'DROP PROCEDURE IF EXISTS delete_expired_play_history',
-    'CREATE PROCEDURE delete_expired_play_history()',
-    'DROP EVENT IF EXISTS delete_expired_play_history_event',
-    'CREATE EVENT delete_expired_play_history_event',
+    'CREATE OR REPLACE PROCEDURE delete_expired_play_history()',
+    'CREATE OR REPLACE EVENT delete_expired_play_history_event',
   ]);
-  assert.match(statements[3], /DELETE FROM sound_play_history WHERE play_date < v_cutoff;/);
+  assert.match(statements[2], /DELETE FROM sound_play_history WHERE play_date < v_cutoff;/);
   assert.ok(statements.every((statement) => !/TRUNCATE/i.test(statement)));
+  // DROP してから作ると、作る権限が無いときに動いていた定義だけが消えるため、入れ替えは CREATE OR REPLACE で行う。
+  assert.ok(statements.every((statement) => !/^DROP (PROCEDURE|EVENT) IF EXISTS delete_expired_play_history/.test(statement)));
 });
 
 test('databaseHasData ignores empty and missing tables and reports the first table with rows', async () => {
