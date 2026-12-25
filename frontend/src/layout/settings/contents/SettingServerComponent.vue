@@ -66,13 +66,12 @@ export default {
     async backendUpdate(){
       this.isBackendSaving = true;
       this.isBackendReady = false;
+      this.$refs.allowedOriginsRef.beginBackendChange();
       try {
         await saveBackendServer(this.$refs.formRef.getBackendServer());
         const settings = await this.$refs.formRef.reloadBackendSettings();
         this.$refs.formRef.applyBackendSettings(settings);
         this.$refs.formRef.refreshRegistrationDetails();
-        // 許可一覧は変えた先のバックエンドのものを出す。
-        this.$refs.allowedOriginsRef.load();
         reconnectWebSocket();
         this.isBackendReady = true;
         const message = new MessageWindow();
@@ -81,6 +80,8 @@ export default {
         message.close(700);
       } finally {
         this.isBackendSaving = false;
+        // 許可一覧は今の接続先（変えられなかった場合は元のまま）から読み直し、読めてから編集できるようにする。
+        this.$refs.allowedOriginsRef.load();
       }
     },
     async settingUpdate(){

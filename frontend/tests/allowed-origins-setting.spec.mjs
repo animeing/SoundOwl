@@ -143,14 +143,26 @@ test('after Backend Server is changed, the card shows and saves the list of the 
     headers: JSON_HEADERS,
     body: JSON.stringify({ backendServer: newBackend, websocketServer: 'ws://soundowl-new-backend.test:8080' }),
   }));
-  await page.route('**/api/get_setting.php', (route) => route.fulfill({
-    status: 200,
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ db_ip_address: 'db', db_name: 'sound', db_user: 'sound', db_pass: 'sound', exclusionPaths: [] }),
-  }));
+  let releaseSettings;
+  const settingsReleased = new Promise((resolve) => {
+    releaseSettings = resolve;
+  });
+  await page.route('**/api/get_setting.php', async (route) => {
+    // 変えた先の設定を読み終えるまでの間に、カードが止まっていることを確かめる。
+    await settingsReleased;
+    await route.fulfill({
+      status: 200,
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ db_ip_address: 'db', db_name: 'sound', db_user: 'sound', db_pass: 'sound', exclusionPaths: [] }),
+    });
+  });
   await page.locator('input[name="backend_server"]').fill(newBackend);
   await page.getByRole('button', { name: 'backend update' }).click();
+  await expect(updateButton(page)).toBeDisabled();
+  await expect(fields(page).first()).toBeDisabled();
+  releaseSettings();
   await expect(fields(page).first()).toHaveValue('http://new-backend-list.lan');
+  await expect(updateButton(page)).toBeEnabled();
   expect(loadedFrom).toEqual([new URL(newBackend).origin]);
   await updateButton(page).click();
   await expect.poll(() => savedTo.length).toBe(1);

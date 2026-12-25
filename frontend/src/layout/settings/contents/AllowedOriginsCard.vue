@@ -117,6 +117,13 @@ export default {
     this.load();
   },
   methods: {
+    /**
+     * Backend Server を変え始めたら、変えた先の一覧を読み終えるまで編集と保存を止める。
+     * 前のバックエンドの一覧を、変えた先へ保存してしまわないため。
+     */
+    beginBackendChange() {
+      this.loading = true;
+    },
     async load() {
       this.loading = true;
       try {
