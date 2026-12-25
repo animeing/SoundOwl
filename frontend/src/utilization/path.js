@@ -67,19 +67,39 @@ export const getWebSocketServer = () => normalizeWebSocketServer(
  */
 export const saveBackendServer = async (value) => {
   const normalized = normalizeBackendServer(value);
-  const response = await fetch(`${BASE.FRONT_HOME}front-api/settings`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ backendServer: normalized }),
-  });
-  if (!response.ok) {
-    throw new Error(`BackendServer setting save failed: ${response.status}`);
+  backendChangesPending += 1;
+  backendChanges.dispatchEvent(new Event('start'));
+  try {
+    const response = await fetch(`${BASE.FRONT_HOME}front-api/settings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ backendServer: normalized }),
+    });
+    if (!response.ok) {
+      throw new Error(`BackendServer setting save failed: ${response.status}`);
+    }
+    const saved = await response.json();
+    window.SoundOwlFrontendConfig = saved;
+    applyBackendServer(normalized);
+    return normalized;
+  } finally {
+    backendChangesPending -= 1;
+    backendChanges.dispatchEvent(new Event('end'));
   }
-  const saved = await response.json();
-  window.SoundOwlFrontendConfig = saved;
-  applyBackendServer(normalized);
-  return normalized;
 };
+
+/**
+ * BackendServer を変え始めたとき（start）と、変え終えたとき（end、変えられなかったときも）に知らせる。
+ * 画面の部品は、表示している間に始まった変更も、タブを移って作り直された後の変更も、ここで知る（#558）。
+ */
+export const backendChanges = new EventTarget();
+let backendChangesPending = 0;
+
+/**
+ * BackendServer を変えている途中か。
+ * @returns {boolean} 保存の応答を待っている変更があれば true。
+ */
+export const isBackendChanging = () => backendChangesPending > 0;
 
 /**
  * BASE定数の参照先BackendServerを更新する。

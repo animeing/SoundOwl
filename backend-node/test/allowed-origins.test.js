@@ -196,3 +196,28 @@ test('an origin saved through the API is accepted at once, and other sites canno
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('a page that removes its own origin can still read the response of that save', async () => {
+  const filePath = await tempFile();
+  const pageOrigin = 'http://soundowl.lan';
+  const allowedOrigins = createAllowedOrigins({ envOrigins: [], filePath });
+  await allowedOrigins.save([pageOrigin]);
+  const server = createHttpServer(createApiHandlers({ allowedOrigins }), { cors: allowedOrigins });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const removed = await fetch(`${baseUrl}/api/update_allowed_origins`, {
+      method: 'POST',
+      headers: { origin: pageOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: '',
+    });
+    assert.equal(removed.status, 200);
+    // 受け付けた要求の応答は、保存前の許可一覧で CORS header を付けるので、そのページで読める。
+    assert.equal(removed.headers.get('access-control-allow-origin'), pageOrigin);
+    assert.deepEqual((await removed.json()).saved, []);
+    const next = await fetch(`${baseUrl}/api/allowed_origins`, { headers: { origin: pageOrigin } });
+    assert.equal(next.status, 403);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});

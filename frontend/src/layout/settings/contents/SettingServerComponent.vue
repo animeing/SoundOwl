@@ -28,11 +28,13 @@
       class="pa-2 text-uppercase"
     >sound regist</v-btn>
   </div>
+  <AllowedOriginsCard ref="allowedOriginsRef" />
 </template>
 
 <script>
 import { MessageButtonWindow, MessageWindow, toBoolean } from '../../../base';
 import SettingFormComponent from './SettingFormComponent.vue';
+import AllowedOriginsCard from './AllowedOriginsCard.vue';
 import { SiteStatus, SoundRegistAction, UpdateSetting } from '../../../page';
 import { reconnectWebSocket, SoundOwlProperty } from '../../../websocket';
 import { saveBackendServer } from '../../../utilization/path';
@@ -41,7 +43,8 @@ import { showInvalidExclusionPaths, showSettingUpdateError, showSoundRegistratio
 export default {
   name:'SettingServerComponent',
   components:{
-    SettingFormComponent
+    SettingFormComponent,
+    AllowedOriginsCard
   },
   data(){
     return {
@@ -63,17 +66,31 @@ export default {
     async backendUpdate(){
       this.isBackendSaving = true;
       this.isBackendReady = false;
+      // 許可一覧のカードは、Backend Server の変更の知らせ（path.js の backendChanges）で止まり、変え終えたら読み直す。
       try {
-        await saveBackendServer(this.$refs.formRef.getBackendServer());
-        const settings = await this.$refs.formRef.reloadBackendSettings();
-        this.$refs.formRef.applyBackendSettings(settings);
-        this.$refs.formRef.refreshRegistrationDetails();
+        try {
+          await saveBackendServer(this.$refs.formRef.getBackendServer());
+        } catch {
+          // 接続先を保存できなかったので、Backend Server は変わっていない（設定の読み込みの失敗とは案内を分ける）。
+          showAlert('Could not save Backend Server. Check the URL and that the SoundOwl frontend server is running, then try again.');
+          return;
+        }
+        // 保存を待つ間にタブを移っていたら、この画面の部品はもう無い（戻った画面は自分で読み直す）。
+        const form = this.$refs.formRef;
+        if (!form) {
+          return;
+        }
+        const settings = await form.reloadBackendSettings();
+        form.applyBackendSettings(settings);
+        form.refreshRegistrationDetails();
         reconnectWebSocket();
         this.isBackendReady = true;
         const message = new MessageWindow();
         message.value = 'Backend updated.';
         message.open();
         message.close(700);
+      } catch {
+        showAlert('Could not load the settings from the backend. Check Backend Server and that the backend allows this page.');
       } finally {
         this.isBackendSaving = false;
       }
@@ -149,6 +166,18 @@ export default {
   }
 }
 
+
+/**
+ * 閉じるまで残る通知を出す。
+ * @param {string} text 通知の文。
+ */
+function showAlert(text) {
+  const message = new MessageButtonWindow();
+  message.setAttribute('role', 'alert');
+  message.value = text;
+  message.addItem('Close', () => message.close());
+  message.open();
+}
 </script>
 
 <style scoped>
