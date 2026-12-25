@@ -160,7 +160,7 @@ export default {
       }
       try {
         const parameters = new URLSearchParams({ step: this.selectedStep, limit: String(this.pageSize), offset: String(this.offset) });
-        const response = await fetch(`${BASE.API}registration_failures.php?${parameters}`);
+        const response = await fetch(`${BASE.API}registration_failures?${parameters}`);
         if (!response.ok) throw new Error('Failure list request failed.');
         const result = await response.json();
         if (!result || !result.counts || !Array.isArray(result.failures)) throw new Error('Invalid failure list response.');

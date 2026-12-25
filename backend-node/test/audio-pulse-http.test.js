@@ -135,7 +135,7 @@ test('a streaming failure closes only that response and leaves the HTTP server u
       const response = await fetch(backendUrl + '/audio_pulse/fail.wav');
       await response.arrayBuffer();
     });
-    const healthy = await fetch(backendUrl + '/api/get_setting.php');
+    const healthy = await fetch(backendUrl + '/api/get_setting');
     assert.equal(healthy.status, 200);
     assert.deepEqual(await healthy.json(), { ok: true });
   } finally {
@@ -161,14 +161,14 @@ test('uploaded IR can be listed and fetched across frontend/backend ports withou
     const form = new FormData();
     form.append('impulseResponse', new Blob([wav], { type: 'audio/wav' }), fileName);
 
-    const upload = await fetch(backendUrl + '/api/audio_pulse_data_upload.php', {
+    const upload = await fetch(backendUrl + '/api/audio_pulse_data_upload', {
       method: 'POST',
       body: form,
     });
     assert.equal(upload.status, 200);
     assert.equal((await upload.json()).status, 'success');
 
-    const list = await fetch(backendUrl + '/api/audio_pulse_data_list.php');
+    const list = await fetch(backendUrl + '/api/audio_pulse_data_list');
     assert.deepEqual(await list.json(), [fileName]);
 
     const audio = await fetch(backendUrl + '/audio_pulse/' + encodeURIComponent(fileName), {

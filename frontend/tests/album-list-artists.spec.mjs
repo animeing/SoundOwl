@@ -36,7 +36,7 @@ test('the album list shows every artist of an album whose songs are by different
   await installSyntheticNetworkMocks(page, DEFAULT_ACTUAL_BACKEND_URL);
   await installSyntheticNetworkMocks(page, testInfo.project.use.baseURL, { includeApi: false });
   let served = false;
-  await page.route((url) => url.pathname.endsWith('/api/album_list.php'), async (route) => {
+  await page.route((url) => url.pathname.endsWith('/api/album_list'), async (route) => {
     if (route.request().method() === 'OPTIONS') {
       await route.fulfill({ status: 204, headers: corsHeaders, body: '' });
       return;

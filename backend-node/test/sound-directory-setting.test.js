@@ -94,8 +94,8 @@ test('HTTP settings save changes the actual scan path; invalid paths never start
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const baseUrl = 'http://127.0.0.1:' + server.address().port + '/api';
-    const register = () => fetch(baseUrl + '/sound_regist.php', { method: 'POST' });
-    const save = (directory) => fetch(baseUrl + '/update_setting.php', {
+    const register = () => fetch(baseUrl + '/sound_regist', { method: 'POST' });
+    const save = (directory) => fetch(baseUrl + '/update_setting', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ sound_directory: directory }).toString(),
@@ -111,7 +111,7 @@ test('HTTP settings save changes the actual scan path; invalid paths never start
     await save(secondDirectory);
     assert.deepEqual(await (await register()).json(), { count: 2 });
     assert.deepEqual(scannedDirectories, [firstDirectory, secondDirectory]);
-    const settings = await (await fetch(baseUrl + '/get_setting.php')).json();
+    const settings = await (await fetch(baseUrl + '/get_setting')).json();
     assert.equal(settings.effective_sound_directory, secondDirectory);
     assert.equal(settings.sound_directory_source, 'settings');
 
