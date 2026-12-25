@@ -47,7 +47,7 @@
   "rationale": "所有者が #480 の対応を依頼した。DTO クラスやエンドポイントごとの全面書き換えはせず、行を展開している3か所を項目の一覧から写す形に変えるだけで、列を足したときの露出を防ぎ、OpenAPI と一致させられる。今返している項目は残すので、画面と既存のクライアントへの影響はない。",
   "comparison_result": "変更前は、sound_link・v_history・v_playlist の data_link 以外の全列が応答に出て、列を足すとそれも出た。変更後は一覧の項目だけが出て、今ある列では応答の中身は同じ。後から足した列を含む行で、一覧の項目だけが残ることを単体テストで確かめた（手元で全単体試験と common.js の C0/C1 100% が通った）。実DBの応答は契約テストで CI で確かめる。",
   "unresolved": [],
-  "next_check": "CI の契約テスト（実DB）で、曲・詳細・履歴・プレイリストの応答が一覧の項目だけであることを確認する。",
+  "next_check": "本PRの確認は completion に記録した。新しい項目を応答に足すときは、common.js の一覧・OpenAPI・契約テストの3か所を合わせて直す。",
   "evidence": [
     {
       "kind": "code",
@@ -69,5 +69,35 @@
       "reference": "test_scripts/backend_contract.test.js",
       "finding": "実DBの曲一覧・詳細・履歴・プレイリストの応答に、一覧に無い項目が無いことを確認する。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "#480 の完了条件『DB列を追加しても自動でAPIに露出しない』",
+        "delivered": "曲・再生履歴・プレイリストの曲を、common.js の公開項目の一覧（SOUND_RECORD_FIELDS・HISTORY_RECORD_FIELDS・PLAYLIST_SOUND_RECORD_FIELDS）から写すようにし、行の展開をやめた。",
+        "evidence": "public-record-fields.test.js で、data_link と後から足した列を含む行から一覧の項目だけが写ることを確認し、CI の contract ジョブ（run 51781187856 job 160080786420）で common.js の C0/C1 100% を確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "#480 の完了条件『公開項目とOpenAPIの説明が一致する』",
+        "delivered": "OpenAPI の SoundVisible に公開する全項目を書き、HistoryItem・PlaylistSound を additionalProperties: false にして実際の項目に合わせた。",
+        "evidence": "契約テストに、実DBの曲一覧・検索・詳細・履歴・プレイリストの応答が一覧の項目だけであることの確認を足し、CI の contract ジョブ（job 160080786420）で 42 件すべて成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "#480 の完了条件『既存画面のアルバム・アーティスト表示が壊れない』『非公開とした内部情報が応答に含まれない』",
+        "delivered": "今 data_link 以外で返している列はすべて一覧に残し、data_link はどの一覧にも入れていない。",
+        "evidence": "契約テストの既存の項目確認（album オブジェクト・artist_name など）と data_link の不在確認が CI で成功した。画面が使う項目は変わらないため、レイアウト回帰の対象外（frontend の変更なし）。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "一覧から外れた列を画面が使っていないか、履歴・プレイリストの view に無い列を作ってしまわないか、album オブジェクトの値が変わらないかを反証した。",
+      "finding": "frontend/src で使う曲の項目（title・artist_name・album・loudness_target など）はすべて一覧にあった。行に無い列は写さないため、v_history に無い add_time・bpm は足されない。album は行に列があれば従来と同じ値で、無い場合だけ undefined から null になる。",
+      "response": "行に無い列は足さない実装にし、album は OpenAPI の型どおり null にした。単体テストで、列の一部だけの行と hash・日時の列が無い行を確かめた。",
+      "verified_against_source": "common.js・historyRepository.js・playlistRepository.js の差分、soundowl_table_mysql.sql の sound_link・v_history・v_playlist の列、frontend/src の項目の参照、CI の contract ジョブのログを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
