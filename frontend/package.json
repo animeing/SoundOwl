@@ -15,6 +15,7 @@
     "test:sound-sculpt": "node --experimental-vm-modules --test tests/sound-sculpt-effect.test.cjs",
     "test:play-history": "node --experimental-vm-modules --test tests/play-history-notification.test.cjs",
     "test:exclusion-paths": "node --test --experimental-test-coverage --test-coverage-include=src/utilization/exclusionPaths.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/exclusion-paths.unit.mjs",
+    "test:allowed-origins": "node --test --experimental-test-coverage --test-coverage-include=src/utilization/allowedOrigins.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/allowed-origins.unit.mjs",
     "test:album-artists": "node --test --experimental-test-coverage --test-coverage-include=src/layout/albumList/parts/albumArtistNames.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/album-artist-names.unit.mjs",
     "test:layout": "playwright test --config playwright.config.mjs",
     "test:layout:ci": "node tests/scripts/run-layout-regression.mjs --artifact-dir test-results/layout-regression",

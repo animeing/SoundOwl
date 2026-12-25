@@ -28,11 +28,13 @@
       class="pa-2 text-uppercase"
     >sound regist</v-btn>
   </div>
+  <AllowedOriginsCard />
 </template>
 
 <script>
 import { MessageButtonWindow, MessageWindow, toBoolean } from '../../../base';
 import SettingFormComponent from './SettingFormComponent.vue';
+import AllowedOriginsCard from './AllowedOriginsCard.vue';
 import { SiteStatus, SoundRegistAction, UpdateSetting } from '../../../page';
 import { reconnectWebSocket, SoundOwlProperty } from '../../../websocket';
 import { saveBackendServer } from '../../../utilization/path';
@@ -41,7 +43,8 @@ import { showInvalidExclusionPaths, showSettingUpdateError, showSoundRegistratio
 export default {
   name:'SettingServerComponent',
   components:{
-    SettingFormComponent
+    SettingFormComponent,
+    AllowedOriginsCard
   },
   data(){
     return {

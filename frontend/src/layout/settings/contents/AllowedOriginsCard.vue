@@ -1,0 +1,226 @@
+<template>
+  <v-container class="allowed-origins" fluid>
+    <v-card class="allowed-origins-card box" style="background: inherit;" role="group" aria-label="Allowed Origins">
+      <v-card-title>Allowed Origins</v-card-title>
+      <v-card-text class="pt-0">
+        <v-divider class="mb-4" />
+        <p class="text-caption mb-4">
+          The backend accepts requests from pages at these origins. With * in CORS_ALLOW_ORIGINS, pages on the same host name as the backend are also accepted.
+        </p>
+        <p class="text-caption mb-4 allowed-origins-page">This page: {{ pageOrigin }}</p>
+
+        <p v-if="loadFailed" class="text-caption text-error mb-4 allowed-origins-load-error" role="alert">
+          Could not load the allowed origins. If this page and the backend use different host names, add {{ pageOrigin }} to CORS_ALLOW_ORIGINS in .env and restart the backend.
+        </p>
+
+        <template v-else>
+          <div class="text-subtitle-1">From CORS_ALLOW_ORIGINS</div>
+          <div class="d-flex flex-wrap ga-2 mt-2 mb-4 allowed-origins-environment">
+            <v-chip v-for="origin in environment" :key="origin" size="small" label>
+              {{ origin === '*' ? '* (same host name)' : origin }}
+            </v-chip>
+            <span v-if="environment.length === 0" class="text-caption">None</span>
+          </div>
+
+          <div class="text-subtitle-1">Added here</div>
+          <p class="text-caption mb-2">Saved by the backend in allowed-origins.json and kept after a restart.</p>
+          <div
+            v-for="entry in entries"
+            :key="entry.id"
+            class="d-flex align-start ga-2 allowed-origins-entry"
+          >
+            <v-text-field
+              v-model="entry.origin"
+              class="allowed-origin-input flex-grow-1"
+              label="Origin"
+              placeholder="http://soundowl.lan"
+              variant="filled"
+              :disabled="locked"
+              :error-messages="entryError(entry)"
+              @update:model-value="clearRejected(entry)"
+            />
+            <v-btn
+              icon="mdi-delete"
+              variant="text"
+              class="mt-2"
+              :aria-label="`Remove ${entry.origin || 'empty origin'}`"
+              :disabled="locked"
+              @click="removeEntry(entry.id)"
+            />
+          </div>
+          <p v-if="entries.length === 0" class="text-caption mb-2 allowed-origins-empty">No origins added here.</p>
+
+          <div class="d-flex flex-wrap ga-2 mt-2">
+            <v-btn
+              color="fixed-dark-surface"
+              style="color: rgb(var(--v-theme-on-fixed-dark-surface));"
+              class="pa-2 text-uppercase"
+              prepend-icon="mdi-plus"
+              :disabled="locked"
+              @click="addEntry"
+            >add origin</v-btn>
+            <v-btn
+              color="fixed-dark-surface"
+              style="color: rgb(var(--v-theme-on-fixed-dark-surface));"
+              class="pa-2 text-uppercase"
+              :loading="saving"
+              :disabled="locked"
+              @click="requestSave"
+            >update allowed origins</v-btn>
+          </div>
+        </template>
+      </v-card-text>
+    </v-card>
+  </v-container>
+</template>
+
+<script>
+import { MessageButtonWindow, MessageWindow } from '../../../base';
+import { AllowedOriginsAction, UpdateAllowedOriginsAction } from '../../../api/AllowedOriginsAction';
+import { getBackendServer } from '../../../utilization/path';
+import {
+  INVALID_ORIGIN_MESSAGE,
+  createOriginEntry,
+  hasOnlyValidOrigins,
+  locksOutPage,
+  originInputError,
+  toOriginEntries,
+  toOriginValues,
+} from '../../../utilization/allowedOrigins.js';
+
+/**
+ * バックエンドが受け付けるページの送信元（Origin）を表示し、追加分を編集・保存する。
+ * 環境変数 CORS_ALLOW_ORIGINS の一覧は表示だけで、ここでは変えない。
+ */
+export default {
+  name: 'AllowedOriginsCard',
+  data() {
+    return {
+      pageOrigin: window.location.origin,
+      environment: [],
+      // 保存済みの追加分。この画面が締め出されるかの判定に使う。
+      saved: [],
+      entries: [],
+      // バックエンドが不正として返した値。入力を直すまで欄の下に理由を出す。
+      rejected: [],
+      loading: true,
+      loadFailed: false,
+      saving: false,
+    };
+  },
+  computed: {
+    locked() {
+      return this.loading || this.saving;
+    },
+  },
+  mounted() {
+    this.load();
+  },
+  methods: {
+    async load() {
+      this.loading = true;
+      try {
+        const response = await new AllowedOriginsAction().execute();
+        this.apply(response.data);
+        this.loadFailed = false;
+      } catch {
+        // 別ホスト名のページは送信元確認で 403 になる。その場合の直し方を出す。
+        this.loadFailed = true;
+      } finally {
+        this.loading = false;
+      }
+    },
+    /**
+     * API の応答で表示を置き換える。保存後もファイルの中身と表示がずれないよう、応答を正とする。
+     * @param {{environment?:unknown,saved?:unknown}} data `/api/allowed_origins` などの応答。
+     */
+    apply(data) {
+      this.environment = Array.isArray(data?.environment) ? data.environment : [];
+      this.saved = Array.isArray(data?.saved) ? data.saved : [];
+      this.entries = toOriginEntries(this.saved);
+      this.rejected = [];
+    },
+    entryError(entry) {
+      const value = String(entry.origin ?? '').trim();
+      return originInputError(value) || (value && this.rejected.includes(value) ? INVALID_ORIGIN_MESSAGE : '');
+    },
+    clearRejected(entry) {
+      this.rejected = this.rejected.filter((value) => value !== String(entry.origin ?? '').trim());
+    },
+    addEntry() {
+      this.entries = [...this.entries, createOriginEntry()];
+      this.$nextTick(() => {
+        const inputs = this.$el.querySelectorAll('.allowed-origin-input input');
+        inputs[inputs.length - 1]?.focus();
+      });
+    },
+    removeEntry(id) {
+      this.entries = this.entries.filter((entry) => entry.id !== id);
+    },
+    /** 保存すると、このページが受け付けられなくなる場合だけ確認してから保存する。 */
+    requestSave() {
+      if (!hasOnlyValidOrigins(this.entries)) {
+        showMessage('Some origins are not valid. Fix the fields marked in red.');
+        return;
+      }
+      const origins = toOriginValues(this.entries);
+      const current = {
+        pageOrigin: this.pageOrigin,
+        backendUrl: getBackendServer(),
+        environment: this.environment,
+        saved: this.saved,
+      };
+      if (!locksOutPage(current, origins)) {
+        this.save(origins);
+        return;
+      }
+      const confirm = new MessageButtonWindow();
+      confirm.setAttribute('role', 'alertdialog');
+      confirm.classList.add('allowed-origins-confirm');
+      confirm.value = `After saving, ${this.pageOrigin} is no longer allowed, so this page cannot use the backend. Save anyway?`;
+      confirm.addItem('Save', () => {
+        confirm.close();
+        this.save(origins);
+      });
+      confirm.addItem('Cancel', () => confirm.close());
+      confirm.open();
+    },
+    async save(origins) {
+      this.saving = true;
+      try {
+        const response = await new UpdateAllowedOriginsAction().execute(origins);
+        this.apply(response.data);
+        const message = new MessageWindow();
+        message.value = 'Allowed origins updated.';
+        message.open();
+        message.close(700);
+      } catch (error) {
+        const invalid = error?.response?.data?.invalid;
+        if (Array.isArray(invalid) && invalid.length > 0) {
+          this.rejected = invalid;
+          showMessage(`Not saved. These are not valid origins: ${invalid.join(', ')}`);
+        } else {
+          showMessage('Could not save the allowed origins.');
+        }
+      } finally {
+        this.saving = false;
+      }
+    },
+  },
+};
+
+function showMessage(text) {
+  const notification = new MessageButtonWindow();
+  notification.setAttribute('role', 'alert');
+  notification.value = text;
+  notification.addItem('Close', () => notification.close());
+  notification.open();
+}
+</script>
+
+<style scoped>
+/* 欄の長い入力で削除ボタンが押し出されないよう、入力欄を縮められるようにする（Vuetify に min-width のクラスが無いため）。 */
+.allowed-origin-input {
+  min-width: 0;
+}
+</style>

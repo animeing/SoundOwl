@@ -127,6 +127,8 @@ async function responseForApi(pathname, request) {
       return playlistResponse(request);
     case 'get_setting.php':
       return settingsResponse();
+    case 'allowed_origins':
+      return { environment: ['*'], saved: ['http://soundowl.lan'] };
     case 'site_status.php':
       return { regist_status: false };
     case 'lock_status.php':

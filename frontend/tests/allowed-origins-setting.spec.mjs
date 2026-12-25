@@ -1,0 +1,138 @@
+import { test, expect } from '@playwright/test';
+import { buildRouteUrl } from './layout-regression-config.mjs';
+import {
+  DEFAULT_SYNTHETIC_BACKEND_URL,
+  installSyntheticFrontendConfigMock,
+  installSyntheticNetworkMocks,
+} from './layout-synthetic-mocks.mjs';
+
+const JSON_HEADERS = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
+const LOCK_OUT_TEXT = 'cannot use the backend. Save anyway?';
+
+/**
+ * 設定画面を開き、許可一覧の保存要求を記録する。保存 API は既定で送られた一覧を saved として返す。
+ * @param {import('@playwright/test').Page} page
+ * @param {import('@playwright/test').TestInfo} testInfo
+ * @param {{environment?:string[],saved?:string[],loadStatus?:number,saveResponse?:{status:number,body:unknown}}} [options]
+ *   environment と saved は読み込み API が返す一覧。loadStatus は読み込み API の HTTP ステータス。
+ * @returns {Promise<string[][]>} 保存要求ごとの origins[] の値。
+ */
+async function openSettings(page, testInfo, { environment = ['*'], saved = [], loadStatus = 200, saveResponse } = {}) {
+  const frontendUrl = testInfo.project.use.baseURL;
+  const requests = [];
+  await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
+  await installSyntheticFrontendConfigMock(page, frontendUrl, DEFAULT_SYNTHETIC_BACKEND_URL);
+  await page.route('**/api/allowed_origins', (route) => route.fulfill({
+    status: loadStatus,
+    headers: JSON_HEADERS,
+    body: JSON.stringify(loadStatus === 200 ? { environment, saved } : { status: 'error', message: 'Request origin is not allowed.' }),
+  }));
+  await page.route('**/api/update_allowed_origins', async (route) => {
+    const origins = new URLSearchParams(route.request().postData() || '').getAll('origins[]');
+    requests.push(origins);
+    const response = saveResponse ?? { status: 200, body: { status: 'success', environment, saved: origins } };
+    await route.fulfill({ status: response.status, headers: JSON_HEADERS, body: JSON.stringify(response.body) });
+  });
+  await page.goto(buildRouteUrl(frontendUrl, '/setting'), { waitUntil: 'domcontentloaded' });
+  await expect(card(page).getByText('This page:', { exact: false })).toBeVisible();
+  return requests;
+}
+
+const card = (page) => page.getByRole('group', { name: 'Allowed Origins' });
+const fields = (page) => card(page).locator('.allowed-origin-input input');
+const updateButton = (page) => card(page).getByRole('button', { name: 'update allowed origins' });
+
+test('the card shows the environment origins and one field per added origin', async ({ page }, testInfo) => {
+  await openSettings(page, testInfo, { environment: ['*', 'http://env.lan'], saved: ['http://soundowl.lan', 'http://other.lan:8080'] });
+  const environment = card(page).locator('.allowed-origins-environment .v-chip');
+  await expect(environment).toHaveText(['* (same host name)', 'http://env.lan']);
+  await expect(fields(page)).toHaveCount(2);
+  await expect(fields(page).nth(0)).toHaveValue('http://soundowl.lan');
+  await expect(fields(page).nth(1)).toHaveValue('http://other.lan:8080');
+  await expect(card(page).getByText(`This page: ${new URL(testInfo.project.use.baseURL).origin}`)).toBeVisible();
+});
+
+test('adding, editing and removing fields saves the list and shows what the backend saved', async ({ page }, testInfo) => {
+  const requests = await openSettings(page, testInfo, { saved: ['http://soundowl.lan', 'http://old.lan'] });
+  await card(page).getByRole('button', { name: 'Remove http://old.lan' }).click();
+  await card(page).getByRole('button', { name: 'add origin' }).click();
+  await expect(fields(page).nth(1)).toBeFocused();
+  await fields(page).nth(1).fill(' http://new.lan:8080/ ');
+  await card(page).getByRole('button', { name: 'add origin' }).click();
+  await updateButton(page).click();
+  await expect.poll(() => requests.length).toBe(1);
+  // 空のまま残した欄は送らず、前後の空白は除いて送る。
+  expect(requests[0]).toEqual(['http://soundowl.lan', 'http://new.lan:8080/']);
+  await expect(page.getByText('Allowed origins updated.')).toBeVisible();
+  // 保存後は API の応答で欄を作り直すので、空の欄は残らない。
+  await expect(fields(page)).toHaveCount(2);
+});
+
+test('an empty list shows that nothing was added and saves no origins', async ({ page }, testInfo) => {
+  const requests = await openSettings(page, testInfo, { saved: ['http://soundowl.lan'] });
+  await card(page).getByRole('button', { name: 'Remove http://soundowl.lan' }).click();
+  await expect(card(page).getByText('No origins added here.')).toBeVisible();
+  await updateButton(page).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toEqual([]);
+});
+
+test('a value that is not an origin is marked on its field and is not sent', async ({ page }, testInfo) => {
+  const requests = await openSettings(page, testInfo);
+  await card(page).getByRole('button', { name: 'add origin' }).click();
+  await fields(page).first().fill('http://soundowl.lan/settings');
+  await expect(card(page).getByText('Use http://host or http://host:port, with no path.')).toBeVisible();
+  await updateButton(page).click();
+  await expect(page.locator('sw-message-button').filter({ hasText: 'Some origins are not valid.' })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+test('values the backend refuses are marked until they are changed', async ({ page }, testInfo) => {
+  const saveResponse = { status: 400, body: { status: 'error', detail: 'Each origin must look like http://host', invalid: ['http://refused.lan'] } };
+  const requests = await openSettings(page, testInfo, { saveResponse });
+  await card(page).getByRole('button', { name: 'add origin' }).click();
+  await fields(page).first().fill('http://refused.lan');
+  await updateButton(page).click();
+  await expect.poll(() => requests.length).toBe(1);
+  await expect(page.locator('sw-message-button').filter({ hasText: 'These are not valid origins: http://refused.lan' })).toBeVisible();
+  await expect(card(page).getByText('Use http://host or http://host:port, with no path.')).toBeVisible();
+  await fields(page).first().fill('http://refused.lan:8080');
+  await expect(card(page).getByText('Use http://host or http://host:port, with no path.')).toHaveCount(0);
+});
+
+test('a failed save without a list of values says that nothing was saved', async ({ page }, testInfo) => {
+  await openSettings(page, testInfo, { saveResponse: { status: 500, body: { status: 'error' } } });
+  await updateButton(page).click();
+  await expect(page.locator('sw-message-button').filter({ hasText: 'Could not save the allowed origins.' })).toBeVisible();
+});
+
+test('removing the origin that lets this page in asks first, and Cancel saves nothing', async ({ page }, testInfo) => {
+  const pageOrigin = new URL(testInfo.project.use.baseURL).origin;
+  const requests = await openSettings(page, testInfo, { environment: [], saved: [pageOrigin] });
+  await card(page).getByRole('button', { name: `Remove ${pageOrigin}` }).click();
+  await updateButton(page).click();
+  const dialog = page.locator('sw-message-button').filter({ hasText: LOCK_OUT_TEXT });
+  await expect(dialog).toBeVisible();
+  await dialog.locator('input[value="Cancel"]').click();
+  await expect(dialog).toHaveCount(0);
+  expect(requests).toEqual([]);
+  await updateButton(page).click();
+  await page.locator('sw-message-button').filter({ hasText: LOCK_OUT_TEXT }).locator('input[value="Save"]').click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toEqual([]);
+});
+
+test('with * the same host name stays allowed, so removing added origins does not ask', async ({ page }, testInfo) => {
+  const requests = await openSettings(page, testInfo, { environment: ['*'], saved: ['http://soundowl.lan'] });
+  await card(page).getByRole('button', { name: 'Remove http://soundowl.lan' }).click();
+  await updateButton(page).click();
+  await expect.poll(() => requests.length).toBe(1);
+  await expect(page.locator('sw-message-button').filter({ hasText: LOCK_OUT_TEXT })).toHaveCount(0);
+});
+
+test('when the backend refuses this page, the card says how to allow it', async ({ page }, testInfo) => {
+  const pageOrigin = new URL(testInfo.project.use.baseURL).origin;
+  await openSettings(page, testInfo, { loadStatus: 403 });
+  await expect(card(page).getByRole('alert')).toContainText(`add ${pageOrigin} to CORS_ALLOW_ORIGINS in .env`);
+  await expect(updateButton(page)).toHaveCount(0);
+});

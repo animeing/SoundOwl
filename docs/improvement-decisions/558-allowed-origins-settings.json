@@ -1,0 +1,73 @@
+{
+  "title": "設定画面から、バックエンドが受け付ける送信元を確認・変更できるようにする",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#558（要検討）の未解決事項を所有者の対応依頼（2026-12-25）を受けて決め、実装した理由を残す。実行時には読み込まない。",
+  "baseline": "main / 0318e86",
+  "concern": "#555 でバックエンドの許可する送信元を .env と API（/api/allowed_origins、/api/update_allowed_origins）から変えられるようにしたが、フロントエンドの画面からは確認も変更もできない。別のホスト名のフロントを足すたびに curl で API を呼ぶ必要がある。",
+  "existing": {
+    "behavior": "設定画面（SettingServerComponent.vue と SettingFormComponent.vue）には Backend Server・DB・Sound・WebSocket の欄があり、許可一覧の表示・変更欄は無い。許可されていないページからの API 要求は 403 になり、画面には個々の読み込み失敗として出る。",
+    "reason_checked": "frontend/src/layout/settings 配下の設定画面、SetupVue.vue での SettingFormComponent の共用、backend-node/src/api/allowedOrigins.js と originPolicy.js の判定、README の手順、#555 の検討記録（541-allowed-origins.json）を確認した。",
+    "intent": "#555 の時点で、所有者がまずバックエンドだけを対応し、フロント側は別の Issue にすると決めた（#558 の本文）。画面に欄を置かない設計上の理由があったわけではない。"
+  },
+  "keep_current": "現状維持なら画面は変わらず保守も増えない。許可元の追加は .env の書き換えと再起動か、curl での API 呼び出しで行う。",
+  "scenarios": {
+    "used": {
+      "current": "許可元を足すには .env を書き換えて再起動するか、curl で API を呼ぶ。",
+      "proposed": "設定画面の操作ボタンの下に Allowed Origins のカードを置き、環境変数の一覧をチップで、追加分を1件1欄で表示する。欄の追加・削除と UPDATE ALLOWED ORIGINS で保存する。",
+      "tradeoff": "許可済みのページから画面で確認・変更できる。別ホスト名のフロントは最初の1回を画面から足せない（その画面自体が 403 になる）ため、README には .env と curl の手順を残す。"
+    },
+    "unused": {
+      "current": "許可一覧に触れない利用者には関係しない。",
+      "proposed": "設定画面を開いたときに一覧を1回読むだけで、触らなければ挙動は変わらない。初期設定画面（SetupVue）には置かない。",
+      "tradeoff": "設定画面の項目が増え、設定画面の基準画像の更新が要る（新しい欄が増えるため必然の変更）。"
+    },
+    "first": {
+      "current": "初回は同じホスト名で開けば設定不要。",
+      "proposed": "変わらない。別ホスト名で開いて一覧の読み込みが失敗したときは、このページの送信元を .env の CORS_ALLOW_ORIGINS に足して再起動するよう、カードに理由と手順を出す。",
+      "tradeoff": "403 の原因が画面で分かる。カードの案内文は英語で、他の設定欄の表記に合わせた。"
+    },
+    "reuse": {
+      "current": "追加分は allowed-origins.json に保存され再起動後も残る。",
+      "proposed": "画面は保存済みの一覧を読み込んで表示し、保存後は API の応答で表示を作り直す。",
+      "tradeoff": "画面の表示とファイルの内容がずれない。"
+    },
+    "failure": {
+      "current": "不正な値は API が 400 で拒否し、何も保存しない。",
+      "proposed": "送る前に欄ごとに形式を確かめて理由を欄の下に出し、送らない。API が拒否した値も欄に印を付け、通知に値を示す。このページの送信元を許可から外す保存の前には確認を出し、Cancel なら送らない。",
+      "tradeoff": "自分のページを締め出す保存を誤って行いにくい。形式の判定はバックエンドと同じ規則を画面側にも持つため、規則を変えるときは両方を直す必要がある（単体テストで画面側の規則を固定する）。"
+    },
+    "concurrent": {
+      "current": "更新は送られた一覧で丸ごと置き換え、バックエンドは保存を直列化する。",
+      "proposed": "変わらない。保存中はカードの操作を止める。",
+      "tradeoff": "複数の画面から同時に編集すると後の保存が残る。家庭内の利用では問題になりにくく、保存後は応答で表示を更新するので画面には実際に残った一覧が出る。"
+    }
+  },
+  "costs": "AllowedOriginsCard.vue と、形式・締め出しの判定（utilization/allowedOrigins.js）、API 呼び出し（api/AllowedOriginsAction.js）を足す。判定の単体テスト（C0/C1 100%）を webpack ワークフローに、画面の振る舞いの Playwright テストをレイアウト CI に足す。合成モックに許可一覧の応答を足し、設定画面の基準画像を撮り直す。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "所有者が #558 の対応を依頼した。未解決事項は次のように決めた。置き場所は設定画面の操作ボタンの下の別カード（保存ボタンが別で、SETTING UPDATE では保存されないため、Backend Server 欄と混ぜない。初期設定画面にも出さない）。自分の送信元を外す保存は確認してから行う。基準画像は設定画面だけが変わる。",
+  "comparison_result": "変更前は許可一覧を画面で確認も変更もできなかった。変更後は設定画面で環境変数の一覧と追加分を確認し、追加分を編集・保存できる。判定の単体テストは手元で C0/C1 100%、webpack のビルドが手元で成功した。画面テストと基準画像は CI で確認する。",
+  "unresolved": [],
+  "next_check": "CI の画面テスト・レイアウト回帰と、撮り直した基準画像の範囲が設定画面だけであることを PR で確認する。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/contents/SettingFormComponent.vue・SettingServerComponent.vue @ 0318e86",
+      "finding": "設定画面に許可一覧の欄は無く、SettingFormComponent は初期設定画面（SetupVue.vue）と共用している。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/api/allowedOrigins.js・originPolicy.js @ 0318e86",
+      "finding": "API は environment と saved を返し、更新は origins[] で丸ごと置き換え、不正な値は invalid として 400 で返す。判定は一覧に明記された送信元か、* のときは同じホスト名。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/allowed-origins.unit.mjs",
+      "finding": "送信元の形式、欄の変換、* と明記による受け付けの判定、保存でこのページが締め出されるかの判定を確認する（C0/C1 100%）。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/allowed-origins-setting.spec.mjs",
+      "finding": "表示、追加・編集・削除の保存、空の一覧、形式の誤り、API が拒否した値、保存失敗、締め出しの確認（Cancel・Save）、* での確認なし、読み込み失敗時の案内を確認する。"
+    }
+  ]
+}
