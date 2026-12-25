@@ -67,15 +67,20 @@ test('a failed page leaves the results as they were and is read again next time'
   assert.deepEqual(pager.items, Array.from({ length: 10 }, (_, index) => index));
 });
 
-/** 再生の順番の代わり。isSamePlaylist は今の順番と同じ並びかを比べる。 */
+/** 再生の順番の代わり。updatePlaylist で置き換えると持ち主が変わり、appendAudioClips は末尾に足す。 */
 function fakeQueue() {
   return {
     items: [],
-    isSamePlaylist(list) {
-      return list.length === this.items.length && list.every((item, index) => item === this.items[index]);
+    owner: null,
+    get length() {
+      return this.items.length;
     },
-    updatePlaylist(list) {
+    updatePlaylist(list, owner = null) {
       this.items = [...list];
+      this.owner = owner;
+    },
+    appendAudioClips(list) {
+      this.items.push(...list);
     },
   };
 }
@@ -121,7 +126,7 @@ test('SearchSession adds each page once, numbering items through the whole resul
 
 test('SearchSession leaves a play order that is not its result alone', async () => {
   const { searchSession, queue, calls } = session(450);
-  queue.items = ['another', 'list'];
+  queue.updatePlaylist(['another', 'list']);
   await searchSession.load();
   await searchSession.load();
   assert.deepEqual(queue.items, ['another', 'list']);
@@ -135,7 +140,7 @@ test('SearchSession leaves a play order that is not its result alone', async () 
 test('fillQueue reads the rest into the play order while it is this result, and never twice at once', async () => {
   const { searchSession, queue, calls } = session(450);
   await searchSession.load();
-  queue.updatePlaylist(searchSession.items);
+  queue.updatePlaylist(searchSession.items, searchSession);
   await Promise.all([searchSession.fillQueue(), searchSession.fillQueue()]);
   assert.equal(queue.items.length, 450);
   assert.deepEqual(calls, [[0, 100], [100, 200], [300, 200]]);
@@ -145,9 +150,9 @@ test('fillQueue reads the rest into the play order while it is this result, and 
 test('fillQueue stops when the play order changes to something else', async () => {
   const { searchSession, queue, calls } = session(1000);
   await searchSession.load();
-  queue.updatePlaylist(searchSession.items);
+  queue.updatePlaylist(searchSession.items, searchSession);
   const filling = searchSession.fillQueue();
-  queue.items = ['changed'];
+  queue.updatePlaylist(['changed']);
   await filling;
   assert.deepEqual(queue.items, ['changed']);
   assert.deepEqual(calls, [[0, 100], [100, 200]]);
@@ -157,7 +162,7 @@ test('a page loaded for the list while playing goes into the play order too', as
   const { searchSession, queue } = session(450, { delay: (offset) => (offset === 100 ? 20 : 0) });
   await searchSession.load();
   const listPage = searchSession.load();
-  queue.updatePlaylist(searchSession.items);
+  queue.updatePlaylist(searchSession.items, searchSession);
   await Promise.all([listPage, searchSession.fillQueue()]);
   assert.equal(queue.items.length, 450);
 });
@@ -174,7 +179,7 @@ test('after a failed fill, a page loaded for the list puts the result back on tr
     },
   });
   await searchSession.load();
-  queue.updatePlaylist(searchSession.items);
+  queue.updatePlaylist(searchSession.items, searchSession);
   await searchSession.fillQueue();
   assert.equal(queue.items.length, 100);
   await searchSession.load();
@@ -192,7 +197,7 @@ test('SearchSession works without onAppend or onQueueExtended handlers or an ite
   });
   await searchSession.load();
   assert.equal(searchSession.items.length, SEARCH_PAGE_SIZE);
-  queue.updatePlaylist(searchSession.items);
+  queue.updatePlaylist(searchSession.items, searchSession);
   await searchSession.fillQueue();
   assert.equal(queue.items.length, SEARCH_PAGE_SIZE + 1);
 });
@@ -201,17 +206,46 @@ test('a search that was not played from does not take over a play order that onl
   // 前の検索の結果（100曲）を再生中に、同じ100曲で始まる別の検索の一覧を下まで見る。
   const { searchSession, queue, calls } = session(450);
   await searchSession.load();
-  queue.updatePlaylist(searchSession.items);
+  queue.updatePlaylist(searchSession.items, { previous: 'search' });
   await searchSession.load();
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(queue.items.length, 100);
   assert.deepEqual(calls, [[0, 100], [100, 100]]);
 });
 
+test('playing from another search takes the play order away, even while a page is still loading', async () => {
+  const a = session(150, { delay: () => 20 });
+  const b = session(250);
+  await Promise.all([a.searchSession.load(), b.searchSession.load()]);
+  const queue = fakeQueue();
+  a.searchSession.queue = queue;
+  b.searchSession.queue = queue;
+  queue.updatePlaylist(a.searchSession.items, a.searchSession);
+  const aFilling = a.searchSession.fillQueue();
+  // A の次のページを待つ間に、B から再生する。
+  queue.updatePlaylist(b.searchSession.items, b.searchSession);
+  await Promise.all([aFilling, b.searchSession.fillQueue()]);
+  assert.equal(queue.items.length, 250);
+  assert.deepEqual(queue.items.map((item) => item.response), Array.from({ length: 250 }, (_, index) => index));
+});
+
+test('songs the user adds or removes while the rest loads stay, and the rest still goes to the end', async () => {
+  const { searchSession, queue } = session(450, { delay: () => 10 });
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items, searchSession);
+  const filling = searchSession.fillQueue();
+  queue.items.splice(1, 0, 'added by the user');
+  queue.items.splice(5, 1);
+  await filling;
+  assert.equal(queue.items.length, 450);
+  assert.equal(queue.items[1], 'added by the user');
+  assert.equal(queue.items.at(-1).response, 449);
+});
+
 test('each time the play order grows, onQueueExtended gets the length before it grew', async () => {
   const { searchSession, queue, extended } = session(450);
   await searchSession.load();
-  queue.updatePlaylist(searchSession.items);
+  queue.updatePlaylist(searchSession.items, searchSession);
   await searchSession.fillQueue();
   assert.deepEqual(extended, [100, 300]);
 });

@@ -28,6 +28,13 @@ export class Playlist extends EventTarget {
   _playPosition = -1;
 
   /**
+   * この再生の順番を作ったもの（検索の結果から再生したときの SearchSession など、#477）。
+   * updatePlaylist で別の一覧に置き換えるか、clearPlaylist で消すと外れる。曲の追加・削除では外れない。
+   * @type {unknown}
+   */
+  owner = null;
+
+  /**
    * プレイリストのループモード。デフォルトは非ループです。
    * @type {AudioLoopModeEnum}
    */
@@ -158,11 +165,20 @@ export class Playlist extends EventTarget {
   /**
    * 現在のプレイリストを新しいオーディオクリップのセットに置き換え、オプションで再生するオーディオクリップを選択します。
    * @param {BaseFrameWork.List<AudioClip>} playlist プレイリストとして使用する新しいオーディオクリップのセット。
-   * @param {AudioClip} selectAudioClip 現在のオーディオクリップとして設定するオプションのオーディオクリップ。
+   * @param {unknown} [owner=null] この再生の順番を作ったもの（owner を参照）。
    */
-  updatePlaylist(playlist) {
+  updatePlaylist(playlist, owner = null) {
     this._list.removeAll();
     this._list.addAll(playlist);
+    this.owner = owner;
+  }
+
+  /**
+   * 再生の順番の末尾にオーディオクリップを足します。再生中の位置と、利用者が足したり消したりした曲はそのままです。
+   * @param {AudioClip[]} audioClips 足すオーディオクリップ。
+   */
+  appendAudioClips(audioClips) {
+    this._list.addAll(audioClips);
   }
 
   /**
@@ -171,6 +187,7 @@ export class Playlist extends EventTarget {
   clearPlaylist() {
     this._list.removeAll();
     this._playPosition = -1;
+    this.owner = null;
   }
 
   /**

@@ -214,8 +214,9 @@ export default {
         return;
       }
       let audioBeforeClip = audio.currentAudioClip;
-      if(!audio.playList.isSamePlaylist(this.soundClips)) {
-        audio.playList.updatePlaylist(this.soundClips);
+      // この検索を再生の順番の持ち主にする（残りを読んだら、この検索が再生の順番に足す）。
+      if(!audio.playList.isSamePlaylist(this.soundClips) || audio.playList.owner !== this.session) {
+        audio.playList.updatePlaylist(this.soundClips, this.session);
       }
       // 再生の順番を検索結果のすべての曲にするため、残りを読んで足す（画面に出す件数は増やさない）。
       this.session?.fillQueue();
