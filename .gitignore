@@ -19,6 +19,7 @@
 /backend-node/coverage-exclusion/
 /backend-node/coverage-body-limit/
 /backend-node/coverage-search-paging/
+/backend-node/coverage-public-fields/
 /backend-node/coverage-retention/
 /test-results/
 /backend-node/test-results/

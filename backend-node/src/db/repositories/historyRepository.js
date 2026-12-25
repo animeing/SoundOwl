@@ -1,4 +1,4 @@
-import { mapHashFields, queryRows } from './common.js';
+import { mapHistoryRecord, queryRows } from './common.js';
 
 /**
  * HistoryRepositoryを扱う class です。
@@ -20,7 +20,7 @@ class HistoryRepository {
      */
     async listHistory(start, end) {
     return (await queryRows(this.db, 'SELECT * FROM v_history ORDER BY play_date DESC LIMIT ? OFFSET ?', [end, start]))
-      .map((row) => mapHashFields(row));
+      .map((row) => mapHistoryRecord(row));
   }
 }
 

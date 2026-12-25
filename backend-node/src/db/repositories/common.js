@@ -18,39 +18,88 @@ async function queryRows(db, sql, params = []) {
 }
 
 /**
+ * 曲情報として API に返す sound_link の列。ここに無い列（音声ファイルのサーバー上のパス data_link や、
+ * 今後 DB に足す列）は、SELECT * で読んでも応答に含めません。docs/openapi.yaml の SoundVisible と合わせます。
+ */
+const SOUND_RECORD_FIELDS = Object.freeze([
+  'sound_hash', 'add_time', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count', 'loudness_target', 'bpm',
+]);
+
+/** 再生履歴（v_history）として API に返す列。docs/openapi.yaml の HistoryItem と合わせます。 */
+const HISTORY_RECORD_FIELDS = Object.freeze([
+  'id', 'sound_hash', 'play_date', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count', 'loudness_target',
+]);
+
+/** プレイリストの曲（v_playlist）として API に返す列。docs/openapi.yaml の PlaylistSound と合わせます。 */
+const PLAYLIST_SOUND_RECORD_FIELDS = Object.freeze([
+  'play_list', 'sound_point', 'sound_hash', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count',
+]);
+
+/**
  * sound_link の DB 行を API 応答用の楽曲レコードへ整形します。
  * @param {DbRow} row sound_link の 1 行。
- * @returns {DbRow & {album:{album_hash:string|null,album_title:string|null}}} hash 圧縮、日時整形、歌詞改行正規化、album オブジェクト追加後の楽曲レコード。
+ * @returns {DbRow & {album:{album_hash:string|null,album_title:string|null}}} 公開する列だけを持ち、hash 圧縮、日時整形、
+ *   歌詞改行正規化、album オブジェクト追加後の楽曲レコード。
  */
 function mapSoundRecord(row) {
-  const record = mapHashFields(row);
+  const record = mapPublicFields(row, SOUND_RECORD_FIELDS);
   if (typeof record.lyrics === 'string') {
     record.lyrics = normalizeLineBreaks(record.lyrics);
   }
   record.album = {
-    album_hash: record.album_hash,
-    album_title: record.album_title,
+    album_hash: record.album_hash ?? null,
+    album_title: record.album_title ?? null,
   };
   return record;
 }
 
 /**
- * API に返す hash と日時をフロント互換形式へ変換します。
- * 音声ファイルのサーバー上のパス（data_link）は画面で使わない内部情報のため応答から除きます。
- * 再生・再登録など内部処理は整形前の DB 行から data_link を読みます。
- * @param {DbRow} row sound_hash、album_hash、artist_id、日時列を含む可能性がある DB 行。
- * @returns {DbRow} data_link を除き、hash 列を圧縮表現にし、Date を yyyy-MM-dd HH:mm:ss へ整形した行。
+ * v_history の DB 行を、再生履歴 API の応答用レコードへ整形します。
+ * @param {DbRow} row v_history の 1 行。
+ * @returns {DbRow} 公開する列だけを持ち、hash と日時を整形したレコード。
  */
-function mapHashFields(row) {
-  const { data_link: _dataLink, ...publicRow } = row;
-  return {
-    ...publicRow,
-    add_time: normalizeDateTime(row.add_time),
-    play_date: normalizeDateTime(row.play_date),
-    sound_hash: compressNullableHash(row.sound_hash),
-    album_hash: compressNullableHash(row.album_hash),
-    artist_id: compressNullableHash(row.artist_id),
-  };
+function mapHistoryRecord(row) {
+  return mapPublicFields(row, HISTORY_RECORD_FIELDS);
+}
+
+/**
+ * v_playlist の DB 行を、プレイリストの曲一覧 API の応答用レコードへ整形します。
+ * @param {DbRow} row v_playlist の 1 行。
+ * @returns {DbRow} 公開する列だけを持ち、hash を整形したレコード。
+ */
+function mapPlaylistSoundRecord(row) {
+  return mapPublicFields(row, PLAYLIST_SOUND_RECORD_FIELDS);
+}
+
+/**
+ * 公開する列だけを DB 行から写し、hash と日時をフロント互換形式へ変換します。
+ * 行に無い列は足しません（SELECT する列が変わっても、無い項目を null で作らない）。
+ * 再生・再登録など内部処理は、整形前の DB 行から data_link などを読みます。
+ * @param {DbRow} row DB 行。
+ * @param {readonly string[]} fields 公開する列名。
+ * @returns {DbRow} 公開する列だけを持ち、hash 列を圧縮表現にし、Date を yyyy-MM-dd HH:mm:ss へ整形した行。
+ */
+function mapPublicFields(row, fields) {
+  const record = {};
+  for (const field of fields) {
+    if (Object.hasOwn(row, field)) {
+      record[field] = row[field];
+    }
+  }
+  for (const field of ['add_time', 'play_date']) {
+    if (Object.hasOwn(record, field)) {
+      record[field] = normalizeDateTime(record[field]);
+    }
+  }
+  for (const field of ['sound_hash', 'album_hash', 'artist_id']) {
+    if (Object.hasOwn(record, field)) {
+      record[field] = compressNullableHash(record[field]);
+    }
+  }
+  return record;
 }
 
 /**
@@ -111,9 +160,13 @@ function normalizeLineBreaks(value) {
   return value.replace(/\r\n?/g, '\n');
 }
 export {
+  HISTORY_RECORD_FIELDS,
+  PLAYLIST_SOUND_RECORD_FIELDS,
+  SOUND_RECORD_FIELDS,
   compressNullableHash,
   formatDateTime,
-  mapHashFields,
+  mapHistoryRecord,
+  mapPlaylistSoundRecord,
   mapSoundRecord,
   mimeFromPath,
   queryRows,

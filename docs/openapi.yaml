@@ -798,10 +798,32 @@ components:
           type: string
     SoundVisible:
       type: object
+      description: >-
+        Public fields of a sound. Only these fields (plus album, and mime for the detail) are
+        returned; other sound_link columns such as the server-side file path are never included.
       properties:
         sound_hash:
           type: string
+        add_time:
+          type: string
+          description: yyyy-MM-dd HH:mm:ss
+        title:
+          type:
+            - string
+            - "null"
+        genre:
+          type:
+            - string
+            - "null"
+        lyrics:
+          type:
+            - string
+            - "null"
         album_hash:
+          type:
+            - string
+            - "null"
+        album_title:
           type:
             - string
             - "null"
@@ -809,29 +831,58 @@ components:
           type:
             - string
             - "null"
+        artist_name:
+          type:
+            - string
+            - "null"
+        track_no:
+          type:
+            - string
+            - integer
+            - "null"
+        play_count:
+          type: integer
+        loudness_target:
+          type:
+            - number
+            - string
+        bpm:
+          type:
+            - number
+            - string
+            - "null"
+    SoundAlbum:
+      type: object
+      required: [album_hash, album_title]
+      properties:
+        album_hash:
+          type:
+            - string
+            - "null"
+        album_title:
+          type:
+            - string
+            - "null"
     SoundWithAlbum:
+      # allOf の両方で決めた項目のほかは返さない（#480）。
+      unevaluatedProperties: false
       allOf:
         - $ref: "#/components/schemas/SoundVisible"
         - type: object
           required: [album]
           properties:
             album:
-              type: object
-              required: [album_hash, album_title]
-              properties:
-                album_hash:
-                  type:
-                    - string
-                    - "null"
-                album_title:
-                  type:
-                    - string
-                    - "null"
+              $ref: "#/components/schemas/SoundAlbum"
     SoundDetail:
+      # allOf の両方で決めた項目のほかは返さない（#480）。詳細も album を返す（mapSoundRecord）。
+      unevaluatedProperties: false
       allOf:
         - $ref: "#/components/schemas/SoundVisible"
         - type: object
+          required: [album]
           properties:
+            album:
+              $ref: "#/components/schemas/SoundAlbum"
             mime:
               type: string
     ArtistListItem:
@@ -870,6 +921,8 @@ components:
               type: string
     HistoryItem:
       type: object
+      additionalProperties: false
+      description: Only these fields are returned.
       properties:
         id:
           type: integer
@@ -959,7 +1012,8 @@ components:
           type: string
     PlaylistSound:
       type: object
-      additionalProperties: true
+      additionalProperties: false
+      description: Only these fields are returned.
       properties:
         play_list:
           type: string
@@ -967,9 +1021,42 @@ components:
           type: integer
         sound_hash:
           type: string
+        title:
+          type:
+            - string
+            - "null"
+        genre:
+          type:
+            - string
+            - "null"
+        lyrics:
+          type:
+            - string
+            - "null"
         album_hash:
           type:
             - string
+            - "null"
+        album_title:
+          type:
+            - string
+            - "null"
+        artist_id:
+          type:
+            - string
+            - "null"
+        artist_name:
+          type:
+            - string
+            - "null"
+        track_no:
+          type:
+            - string
+            - integer
+            - "null"
+        play_count:
+          type:
+            - integer
             - "null"
 
 
