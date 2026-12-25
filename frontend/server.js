@@ -2,6 +2,7 @@ const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { isAllowedHost, parseAllowedHostnames } = require('./hostPolicy');
 
 const projectRoot = path.resolve(__dirname, '..');
 const configPath = process.env.FRONTEND_CONFIG_PATH || path.join(__dirname, 'config', 'frontend-settings.json');
@@ -9,6 +10,8 @@ const host = process.env.FRONTEND_HOST || process.env.HOST || '0.0.0.0';
 const port = Number(process.env.FRONTEND_PORT || process.env.PORT || 8081);
 const defaultBackendServer = process.env.FRONTEND_BACKEND_SERVER_DEFAULT || 'http://127.0.0.1:3000/';
 const defaultWebSocketServer = process.env.FRONTEND_WEBSOCKET_SERVER_DEFAULT || '';
+// 公開のドメイン名で開く場合に受け付けるホスト名。バックエンドと同じ CORS_ALLOW_ORIGINS から読む。
+const defaultAllowedHostnames = parseAllowedHostnames(process.env.CORS_ALLOW_ORIGINS);
 
 /**
  * URL 末尾に `/` を付け、プロトコル省略時は `http://` として扱います。
@@ -139,11 +142,20 @@ async function writeConfig(config) {
 /**
  * Express FrontServer を作成します。
  *
- * @param {{publicRoot?:string}} options 公開アセットのルート。
+ * @param {{publicRoot?:string,allowedHostnames?:string[]}} options 公開アセットのルートと、
+ *   家庭内の名前のほかに受け付けるあて先のホスト名（既定は CORS_ALLOW_ORIGINS から読んだもの）。
  * @returns {import('express').Express} Express app。
  */
-function createApp({ publicRoot = projectRoot } = {}) {
+function createApp({ publicRoot = projectRoot, allowedHostnames = defaultAllowedHostnames } = {}) {
   const app = express();
+  // 家庭内で使う名前でも許可一覧の名前でもないあて先への要求は、どの処理よりも先に断る。
+  app.use((req, res, next) => {
+    if (isAllowedHost(req.headers.host, allowedHostnames)) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Request host name is not allowed. Add the frontend URL to CORS_ALLOW_ORIGINS when you open SoundOwl by a domain name (and the backend URL too when it uses another domain name).' });
+  });
   app.use(express.json());
 
   app.get('/front-api/settings', async (_req, res, next) => {
