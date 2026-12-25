@@ -12,7 +12,7 @@ for (const [status, expectedMessage] of [
     test.setTimeout(60000);
     await installSyntheticNetworkMocks(page, DEFAULT_ACTUAL_BACKEND_URL);
     await installSyntheticNetworkMocks(page, testInfo.project.use.baseURL, { includeApi: false });
-    await page.route('**/api/audio_pulse_data_upload.php', (route) => route.fulfill({
+    await page.route('**/api/audio_pulse_data_upload', (route) => route.fulfill({
       status,
       headers: { 'access-control-allow-origin': '*' },
       contentType: 'application/json',
@@ -34,7 +34,7 @@ for (const [status, expectedMessage] of [
       buffer: Buffer.from('RIFF'),
     });
     const upload = page.waitForResponse((response) =>
-      new URL(response.url()).pathname.endsWith('/api/audio_pulse_data_upload.php'));
+      new URL(response.url()).pathname.endsWith('/api/audio_pulse_data_upload'));
     await panel.getByRole('button', { name: 'Upload' }).click();
     expect((await upload).status()).toBe(status);
 
