@@ -6,7 +6,7 @@
  */
 
 /** IR のアップロードを受け取る API のパス。 */
-const IMPULSE_RESPONSE_UPLOAD_PATH = '/api/audio_pulse_data_upload.php';
+const IMPULSE_RESPONSE_UPLOAD_PATH = '/api/audio_pulse_data_upload';
 
 /**
  * IR ファイル1件の上限（20MiB）。

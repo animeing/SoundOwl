@@ -37,7 +37,7 @@ test('failed play recording is visible after a track actually finishes', async (
     });
   });
   let playRecordRequests = 0;
-  await page.route((url) => url.pathname.endsWith('/api/action/sound_played.php'), async (route) => {
+  await page.route((url) => url.pathname.endsWith('/api/action/sound_played'), async (route) => {
     playRecordRequests += 1;
     await route.fulfill({
       status: 500,
