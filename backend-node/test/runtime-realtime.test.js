@@ -104,39 +104,57 @@ test('createStatusWebSocket closes only that connection with 1011 when the first
   assert.equal(second.closed, null);
 });
 
-test('a first status that finishes late does not overwrite a newer broadcast on that connection', async () => {
-  const pending = [];
+/** 状態の取得を保留し、取得を始めた順に resolve 関数を並べる偽の WebSocket サーバーを作る。 */
+function createHeldStatusWebSocket() {
+  const pendingStatusReads = [];
   const websocket = createStatusWebSocket({
     port: 8080,
     clock: () => 1,
-    statusProvider: () => new Promise((resolve) => pending.push(resolve)),
+    statusProvider: () => new Promise((resolve) => pendingStatusReads.push(resolve)),
     WebSocketServerImpl: FakeWebSocketServer,
   });
-  const late = new FakeConnection();
-  websocket.server.clients.add(late);
-  websocket.server.emit('connection', late);
-  // 初回の状態（登録前）を集計している間に、登録開始の配信が先に届く。
-  const broadcast = websocket.broadcastStatus();
-  pending[1]({ regist_status: true });
-  await broadcast;
-  pending[0]({ regist_status: false });
-  await nextTick();
-  assert.deepEqual(late.sent.map((payload) => JSON.parse(payload).context.regist_status), [true]);
+  return { websocket, pendingStatusReads };
+}
 
-  // 初回の送信は全体配信の順番を進めないので、初回より先に始まった配信は他の端末へ届く。
-  // その接続には、初回より古いその配信を後から送らない。
-  const other = new FakeConnection();
-  websocket.server.clients.add(other);
-  const earlier = websocket.broadcastStatus();
+function registStatuses(connection) {
+  return connection.sent.map((payload) => JSON.parse(payload).context.regist_status);
+}
+
+test('a first status that finishes late does not overwrite a newer broadcast on that connection', async () => {
+  const { websocket, pendingStatusReads } = createHeldStatusWebSocket();
+  const connection = new FakeConnection();
+  websocket.server.clients.add(connection);
+  websocket.server.emit('connection', connection);
+  const broadcast = websocket.broadcastStatus();
+  const [resolveInitialStatus, resolveBroadcast] = pendingStatusReads;
+
+  // 初回の状態（登録前）を集計している間に、登録開始の配信が先に届く。
+  resolveBroadcast({ regist_status: true });
+  await broadcast;
+  resolveInitialStatus({ regist_status: false });
+  await nextTick();
+  assert.deepEqual(registStatuses(connection), [true]);
+});
+
+test('a broadcast read before a new connection still reaches other clients but not that newer connection', async () => {
+  const { websocket, pendingStatusReads } = createHeldStatusWebSocket();
+  const existing = new FakeConnection();
+  websocket.server.clients.add(existing);
+  const broadcast = websocket.broadcastStatus();
   const newcomer = new FakeConnection();
   websocket.server.clients.add(newcomer);
   websocket.server.emit('connection', newcomer);
-  pending[3]({ regist_status: true });
+  const [resolveBroadcast, resolveInitialStatus] = pendingStatusReads;
+
+  // 新しい接続の初回（登録中）が、先に読み始めた全体配信（登録前）より先に届く。
+  resolveInitialStatus({ regist_status: true });
   await nextTick();
-  pending[2]({ regist_status: false });
-  await earlier;
-  assert.deepEqual(other.sent.map((payload) => JSON.parse(payload).context.regist_status), [false]);
-  assert.deepEqual(newcomer.sent.map((payload) => JSON.parse(payload).context.regist_status), [true]);
+  resolveBroadcast({ regist_status: false });
+  await broadcast;
+  // 初回の送信は全体配信の順番を進めないので、既存の端末には全体配信が届く。
+  assert.deepEqual(registStatuses(existing), [false]);
+  // 新しい接続には、初回より前に読んだその配信を後から送らない。
+  assert.deepEqual(registStatuses(newcomer), [true]);
 });
 
 test('createStatusWebSocket checks the page origin with the current allow list on each connection', () => {

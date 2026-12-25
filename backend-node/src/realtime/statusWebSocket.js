@@ -44,29 +44,30 @@ function createStatusWebSocket(options) {
     },
   });
   let timer = null;
-  // 配信は開始順に番号を振る。状態は statusProvider の呼び出し直後に読まれ、件数集計を待つ間に後発の配信が
-  // 先に届くことがあるため、より新しい状態を送り終えた後に届いた古い状態は送らない。
-  let nextBroadcastSeq = 0;
-  let lastSentSeq = -1;
-  // 接続ごとに、届けた中で一番新しい状態の番号。初回の状態は、取得を始めた時点の nextBroadcastSeq より
-  // 前に始まった配信より新しく、それ以降の配信より古いので「その番号 - 0.5」として扱う。
-  // 届いた状態より古い状態は、初回でも全体配信でもその接続へ送らない（送ると登録中の表示などが次の通知まで戻る）。
-  const newestSeqByConnection = new WeakMap();
+  // 状態は statusProvider の呼び出し直後に読まれ、件数集計を待つ間に後から読んだ状態が先に届くことがある。
+  // そこで、初回の送信も全体配信も、状態を読む直前に同じ連番で番号を振り、新しい状態を送った後に届いた古い状態は送らない。
+  let nextStatusSeq = 0;
+  // 全体配信だけが更新する、送り終えた一番新しい全体配信の番号。初回の送信はこれを変えないので、
+  // ある接続の初回が先に届いても、それより先に読み始めた全体配信は他の端末へ届く。
+  let lastBroadcastSeq = -1;
+  // 接続ごとに、その接続へ送った一番新しい状態の番号。これより古い状態はその接続へ送らない。
+  const lastSentSeqByConnection = new WeakMap();
+  const isNewerForConnection = (connection, seq) => seq > (lastSentSeqByConnection.get(connection) ?? -1);
 
   const formatPayload = (context) => JSON.stringify({ time: clock(), context });
 
   const broadcastStatus = async () => {
-    const seq = nextBroadcastSeq++;
+    const seq = nextStatusSeq++;
     const payload = formatPayload(await statusProvider());
-    if (seq < lastSentSeq) {
+    if (seq < lastBroadcastSeq) {
       return payload;
     }
-    lastSentSeq = seq;
+    lastBroadcastSeq = seq;
     for (const client of server.clients || []) {
-      if ((client.readyState === 1 || client.readyState === undefined)
-        && seq > (newestSeqByConnection.get(client) ?? -1)) {
+      const isOpen = client.readyState === 1 || client.readyState === undefined;
+      if (isOpen && isNewerForConnection(client, seq)) {
         client.send(payload);
-        newestSeqByConnection.set(client, seq);
+        lastSentSeqByConnection.set(client, seq);
       }
     }
     return payload;
@@ -76,8 +77,7 @@ function createStatusWebSocket(options) {
     // 上限を超えたメッセージや壊れたフレームでは ws が接続を閉じ、その接続に error を出す。
     // error の受け手が無いと Node の process ごと落ちるため、受け取って閉じるのを ws に任せる。
     connection.on('error', () => {});
-    // この番号以降の配信は、初回の状態より後に読んだ状態を運ぶ。
-    const initialStatusSeq = nextBroadcastSeq;
+    const seq = nextStatusSeq++;
     let initialStatus;
     try {
       initialStatus = await statusProvider();
@@ -88,14 +88,12 @@ function createStatusWebSocket(options) {
       connection.close(1011, 'Status unavailable');
       return;
     }
-    const initialStatusOrder = initialStatusSeq - 0.5;
-    if ((newestSeqByConnection.get(connection) ?? -1) > initialStatusOrder) {
+    // 初回の状態を集計している間に、後から読んだ全体配信がこの接続へ届いていれば、古い初回は送らない。
+    if (!isNewerForConnection(connection, seq)) {
       return;
     }
-    // 初回の送信はこの接続だけのものなので、全体配信の lastSentSeq は変えない。
-    // 変えると、初回より先に始まった全体配信まで他の端末で捨ててしまう。
     connection.send(formatPayload(initialStatus));
-    newestSeqByConnection.set(connection, initialStatusOrder);
+    lastSentSeqByConnection.set(connection, seq);
   });
 
   return {

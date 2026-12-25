@@ -995,7 +995,8 @@ test('websocket refuses a page from another site', { timeout: 10000 }, async () 
   const status = await new Promise((resolve, reject) => {
     socket.once('unexpected-response', (_request, response) => resolve(response.statusCode));
     socket.once('open', () => reject(new Error('a page from another site should not connect')));
-    socket.once('error', () => {});
+    // 403 は unexpected-response で受け取る。それ以外の接続失敗は元のエラーのまま失敗させる。
+    socket.once('error', reject);
   });
   assert.equal(status, 403);
 });
