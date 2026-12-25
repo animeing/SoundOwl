@@ -24,10 +24,10 @@ function track(index) {
  * @param {import('@playwright/test').Page} page
  * @param {import('@playwright/test').TestInfo} testInfo
  * @param {number} count 一致する曲の数。
- * @param {{failOffsets?:number[],delayOffsets?:number[],failLimit?:number}} [options] 一度だけ失敗させる offset（failLimit を指定したらその件数の要求だけ）と、応答を1.5秒遅らせる offset。
+ * @param {{failOffsets?:number[],delayOffsets?:number[],delayMs?:number,failLimit?:number}} [options] 一度だけ失敗させる offset（failLimit を指定したらその件数の要求だけ）と、応答を delayMs（既定1.5秒）遅らせる offset。
  * @returns {Promise<Array<{offset:number,limit:number}>>} 届いた要求。
  */
-async function openSearch(page, testInfo, count, { failOffsets = [], delayOffsets = [], failLimit } = {}) {
+async function openSearch(page, testInfo, count, { failOffsets = [], delayOffsets = [], delayMs = 1500, failLimit } = {}) {
   const requests = [];
   const failures = new Set(failOffsets);
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
@@ -38,7 +38,7 @@ async function openSearch(page, testInfo, count, { failOffsets = [], delayOffset
     const limit = Number(params.get('limit'));
     requests.push({ offset, limit });
     if (delayOffsets.includes(offset)) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
     if ((failLimit === undefined || failLimit === limit) && failures.delete(offset)) {
       await route.fulfill({ status: 503, headers: JSON_HEADERS, body: JSON.stringify({ status: 'error' }) });
@@ -147,6 +147,24 @@ test('pressing Next on the last loaded song while the rest is loading moves to t
   await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
   // 続きが届いたら、押した「次へ」のとおり次の曲へ進む。
   await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 101', { timeout: 10000 });
+});
+
+test('removing another song from the play order while waiting at the end of the loaded songs still moves on once the rest arrives', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 250, { delayOffsets: [100], delayMs: 6000 });
+  await expect(items(page)).toHaveCount(100);
+  await items(page).nth(99).scrollIntoViewIfNeeded();
+  await play(page, 99);
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
+  await expect.poll(() => requests.length).toBe(2);
+  await page.locator('.audio-controller-bar .control-button[data-hint="Next"]').click();
+  // 続きを待つ間に、再生中ではない曲を再生の順番から消す（再生位置の数え直しだけで、曲は選び直さない）。
+  await expectQueueLength(page, 100);
+  const overlay = page.locator('.audio-list-overlay');
+  await overlay.locator('.draggable-item').first().click({ button: 'right' });
+  await page.getByText('Remove', { exact: true }).locator('visible=true').first().click();
+  await expect(overlay.locator('.draggable-item')).toHaveCount(99);
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 101', { timeout: 15000 });
 });
 
 test('leaving the search screen while playing keeps adding the rest of the result to the play order', async ({ page }, testInfo) => {

@@ -38,7 +38,7 @@ export class Playlist extends EventTarget {
    * 次の曲へ進もうとしたら、続きを読んでいる検索結果の区切りで止まったか（#477）。続きが届いたら検索画面がこれを見て進む。
    * 'play' は曲を聞き終えたり読めなかったりして自動で進もうとしたとき（続きを再生する）、
    * 'move' は利用者が「次へ」を押したとき（再生中なら続きを再生し、止まっていれば次の曲を選ぶだけ）。
-   * 位置が変わる操作（次の曲・前の曲・曲を選ぶ・一覧の置き換え）と、再生・停止で外れる。
+   * 位置が変わる操作（次の曲・前の曲・曲を選ぶ・一覧の置き換え）と、再生・停止で外れる。ほかの曲を足したり消したりしても外れない。
    * @type {'play'|'move'|null}
    */
   pendingAdvance = null;
@@ -124,7 +124,7 @@ export class Playlist extends EventTarget {
       this._list.add(audioClip, position);
     }
     if(nowPlaying != null) {
-      this.currentAudioClip = nowPlaying;
+      this.#keepCurrentAudioClip(nowPlaying);
     }
   }
 
@@ -215,8 +215,19 @@ export class Playlist extends EventTarget {
     let nowPlaying = this.currentAudioClip;
     this._list.remove(audioClip);
     if(nowPlaying != null) {
-      this.currentAudioClip = nowPlaying;
+      this.#keepCurrentAudioClip(nowPlaying);
     }
+  }
+
+  /**
+   * 曲を足したり消したりした後に、同じ曲を指し直す（再生位置を数え直すだけ）。
+   * 曲を選び直したのではないので、検索結果の区切りで止まった進み方（pendingAdvance, #477）は残す。
+   * @param {AudioClip} nowPlaying 足す・消す前に再生していた曲。
+   */
+  #keepCurrentAudioClip(nowPlaying) {
+    const pendingAdvance = this.pendingAdvance;
+    this.currentAudioClip = nowPlaying;
+    this.pendingAdvance = pendingAdvance;
   }
 
   /**
