@@ -47,17 +47,95 @@ export class SearchResultPager {
     return this.pending;
   }
 
+}
+
+/**
+ * 1つの検索の結果を、検索画面と再生の順番の両方に渡す（#477）。
+ * 結果はこのオブジェクトが読んで items に足す。足す直前に再生の順番がこの検索の結果だったなら、再生の順番にも足す。
+ * 検索画面を離れても、再生の順番がこの検索の結果である間は、残りを読んで再生の順番に足し続ける。
+ */
+export class SearchSession {
   /**
-   * 最後のページまで順に読む。ページを読むたびに onPage を呼び、false が返ったらそこでやめる。
-   * @param {(page:unknown[]) => boolean|void} onPage 読んだページを受け取る関数。
-   * @returns {Promise<void>} 最後まで読んだか、onPage がやめたときに終わる。読めなかったときは失敗する。
+   * @param {{fetchPage:(offset:number, limit:number)=>Promise<unknown[]>, toItem:(response:unknown, index:number)=>unknown,
+   *   queue:{isSamePlaylist:(items:unknown[])=>boolean, updatePlaylist:(items:unknown[])=>void},
+   *   items?:unknown[], onAppend?:()=>void}} options
+   *   fetchPage は検索 API、toItem は応答1件を表示・再生用の値にする関数（index は検索結果の中の通し番号）、
+   *   queue は再生の順番、items は結果を足す配列（画面が表示に使う）、onAppend は結果を足した後に呼ぶ関数。
    */
-  async loadAll(onPage) {
-    while (this.hasMore) {
-      const page = await this.loadNext(SEARCH_QUEUE_PAGE_SIZE);
-      if (onPage(page) === false) {
-        return;
+  constructor({ fetchPage, toItem, queue, items = [], onAppend = () => {} }) {
+    this.pager = new SearchResultPager(fetchPage);
+    this.toItem = toItem;
+    this.queue = queue;
+    this.items = items;
+    this.onAppend = onAppend;
+    this.pending = null;
+    /** 再生の順番のために残りを読んでいる間は true。 */
+    this.filling = false;
+  }
+
+  /** 続きがあり得るか。 */
+  get hasMore() {
+    return this.pager.hasMore;
+  }
+
+  /**
+   * 次のページを読んで items に足す。読んでいる途中に呼ばれたら、同じ要求を待つ（同じページを2回足さない）。
+   * @param {number} [limit=SEARCH_PAGE_SIZE] 読む件数。
+   * @returns {Promise<unknown[]>} 読んだページ。読めなかったときは失敗する。
+   */
+  load(limit = SEARCH_PAGE_SIZE) {
+    if (!this.pending) {
+      this.pending = this.pager.loadNext(limit)
+        .then((page) => {
+          this.append(page);
+          return page;
+        })
+        .finally(() => {
+          this.pending = null;
+        });
+    }
+    return this.pending;
+  }
+
+  /**
+   * ページを items に足す。足す前の再生の順番がこの検索の結果だったなら、再生の順番も同じにし、
+   * 残りを読んでいなければ読み始める（読めなかった後に画面から読めたときも、再生の順番を続けて伸ばす）。
+   * @param {unknown[]} page 検索 API が返したページ。
+   */
+  append(page) {
+    if (page.length === 0) {
+      return;
+    }
+    const queueFollows = this.items.length > 0 && this.queue.isSamePlaylist(this.items);
+    const start = this.items.length;
+    this.items.push(...page.map((response, index) => this.toItem(response, start + index)));
+    if (queueFollows) {
+      this.queue.updatePlaylist(this.items);
+      if (!this.filling && this.hasMore) {
+        this.fillQueue();
       }
+    }
+    this.onAppend();
+  }
+
+  /**
+   * 検索結果から再生したときに呼ぶ。再生の順番がこの検索の結果である間、残りを最後まで読んで足す。
+   * 別の再生の順番に変わったらやめる。読めなかったら、読めた分までのままにする。
+   * @returns {Promise<void>} やめたときに終わる。
+   */
+  async fillQueue() {
+    if (this.filling) {
+      return;
+    }
+    this.filling = true;
+    try {
+      while (this.hasMore && this.queue.isSamePlaylist(this.items)) {
+        await this.load(SEARCH_QUEUE_PAGE_SIZE);
+      }
+    } catch {
+      // 読めなかった残りは、画面からそのページを読めたときに読み直す（append）。
+    } finally {
+      this.filling = false;
     }
   }
 }

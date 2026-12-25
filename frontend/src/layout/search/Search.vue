@@ -20,9 +20,27 @@ import { AudioClip } from '../../audio/type/AudioClip';
 import { BaseFrameWork, ContextMenu, MessageWindow } from '../../base';
 import { UpdateSoundInfomationAction } from '../../page';
 import { SoundSearchPageAction } from '../../api/SoundSearchPageAction';
-import { SEARCH_PAGE_SIZE, SearchResultPager } from '../../utilization/searchPages.js';
+import { SEARCH_PAGE_SIZE, SearchSession } from '../../utilization/searchPages.js';
 import LoadingListComponent from '../common/LoadingListComponent.vue';
 import SoundClipComponent from '../common/SoundClipComponent.vue';
+
+/**
+ * 検索 API の応答1件を AudioClip にする。
+ * @param {Record<string, any>} response 検索 API の曲。
+ * @param {number} index 検索結果の中の通し番号（AudioClip の no）。
+ * @returns {AudioClip} 表示・再生に使う曲。
+ */
+function toAudioClip(response, index) {
+  const audioClip = new AudioClip();
+  audioClip.soundHash = response['sound_hash'];
+  audioClip.title = response['title'];
+  audioClip.artist = response['artist_name'];
+  audioClip.album = response['album']['album_title'];
+  audioClip.albumKey = response['album']['album_hash'];
+  audioClip.artistKey = response['artist_id'];
+  audioClip.no = index;
+  return audioClip;
+}
 
 export default {
   name: 'SearchVue',
@@ -56,8 +74,8 @@ export default {
     audio.eventSupport.addEventListener('audioSet', ()=>{
       this.currentPlaySoundClip = audio.currentAudioClip;
     });
-    // 再生中に検索語を変えると古い検索の続きを読まないよう、検索ごとに pager を作り直す。
-    this.pager = null;
+    // 検索語ごとの SearchSession。画面を離れても、再生の順番がその検索の結果なら残りを読み続ける。
+    this.session = null;
   },
   mounted() {
     this.observer = new IntersectionObserver((entries) => {
@@ -70,7 +88,7 @@ export default {
   },
   beforeUnmount() {
     this.observer?.disconnect();
-    this.pager = null;
+    this.session = null;
   },
   methods: {
     startSearch() {
@@ -79,11 +97,24 @@ export default {
       this.visibleCount = 0;
       this.isLoading = false;
       if (searchWord === undefined) {
-        this.pager = null;
+        this.session = null;
         return;
       }
       const action = new SoundSearchPageAction();
-      this.pager = new SearchResultPager((offset, limit) => action.execute(String(searchWord), offset, limit));
+      const session = new SearchSession({
+        fetchPage: (offset, limit) => action.execute(String(searchWord), offset, limit),
+        toItem: toAudioClip,
+        queue: audio.playList,
+        // 画面が表示に使う配列（Vue が変化を追う）に直接足す。
+        items: this.soundClips,
+        // 再生の順番のために読んだ結果も、一覧の終わりが見えていれば続けて表示する。
+        onAppend: () => {
+          if (session === this.session && this.isSentinelNear()) {
+            this.$nextTick(() => this.showMore());
+          }
+        },
+      });
+      this.session = session;
       this.showMore();
     },
     /**
@@ -91,102 +122,38 @@ export default {
      * 足した後も目印が見えていれば（結果が画面に収まる間は）続けて出す。
      */
     async showMore() {
-      const pager = this.pager;
-      if (!pager || this.isLoading) {
+      const session = this.session;
+      if (!session || this.isLoading) {
         return;
       }
       if (this.visibleCount >= this.soundClips.length) {
-        // 再生の順番のために残りを読んでいる間は、そちらが結果を足すので、ここでは読まない。
-        if (!pager.hasMore || this.queueFillingPager === pager) {
+        if (!session.hasMore) {
           return;
         }
         this.isLoading = true;
         try {
-          const page = await pager.loadNext(SEARCH_PAGE_SIZE);
-          if (pager !== this.pager) {
-            return;
-          }
-          this.appendClips(page);
+          await session.load(SEARCH_PAGE_SIZE);
         } catch {
           // 読めなかったページは、次に下まで見たときに読み直す。
           return;
         } finally {
-          if (pager === this.pager) {
+          if (session === this.session) {
             this.isLoading = false;
           }
+        }
+        if (session !== this.session) {
+          return;
         }
       }
       this.visibleCount = Math.min(this.soundClips.length, this.visibleCount + SEARCH_PAGE_SIZE);
       await this.$nextTick();
-      if (pager === this.pager && this.isSentinelNear()) {
+      if (session === this.session && this.isSentinelNear()) {
         this.showMore();
       }
     },
     isSentinelNear() {
       const sentinel = this.$refs.moreSentinel;
       return Boolean(sentinel) && sentinel.getBoundingClientRect().top <= window.innerHeight + 400;
-    },
-    /** 検索 API の応答を AudioClip にして、検索結果の末尾に足す。no は検索結果の中の通し番号。 */
-    appendClips(page) {
-      const clips = page.map((response, index) => {
-        const audioClip = new AudioClip();
-        audioClip.soundHash = response['sound_hash'];
-        audioClip.title = response['title'];
-        audioClip.artist = response['artist_name'];
-        audioClip.album = response['album']['album_title'];
-        audioClip.albumKey = response['album']['album_hash'];
-        audioClip.artistKey = response['artist_id'];
-        audioClip.no = this.soundClips.length + index;
-        return audioClip;
-      });
-      this.soundClips.push(...clips);
-    },
-    /**
-     * 検索結果から再生したとき、まだ読んでいない結果を順に読み、再生の順番の末尾に足す。
-     * 今までどおり、検索結果のすべての曲を順に再生できるようにする（画面に出す件数は増やさない）。
-     * 途中で別の再生の順番に切り替わったら、そちらには足さない。
-     */
-    async fillQueue() {
-      const pager = this.pager;
-      if (!pager || !pager.hasMore || this.queueFillingPager === pager) {
-        return;
-      }
-      // 残りを読んでいる検索。検索語を変えたら別の pager になるので、新しい検索の読み込みは止めない。
-      this.queueFillingPager = pager;
-      try {
-        // 画面のための読み込みが途中なら、その結果が足されるのを待ってから続きを読む（同じページを2回足さない）。
-        // 待つ前に再生の順番がこの検索結果だったなら、待つ間に足されたページも再生の順番に足す。
-        const queuedCount = this.soundClips.length;
-        const queueFollowedSearch = audio.playList.isSamePlaylist(this.soundClips);
-        await pager.pending?.catch(() => {});
-        if (pager !== this.pager) {
-          return;
-        }
-        if (queueFollowedSearch && this.soundClips.length > queuedCount
-          && audio.playList.isSamePlaylist(this.soundClips.slice(0, queuedCount))) {
-          audio.playList.updatePlaylist(this.soundClips);
-        }
-        await pager.loadAll((page) => {
-          if (pager !== this.pager) {
-            return false;
-          }
-          const queueFollowsSearch = audio.playList.isSamePlaylist(this.soundClips);
-          this.appendClips(page);
-          if (queueFollowsSearch) {
-            audio.playList.updatePlaylist(this.soundClips);
-          }
-          if (this.isSentinelNear()) {
-            this.$nextTick(() => this.showMore());
-          }
-          return true;
-        });
-      } catch {
-        // 読めなかった残りは、読めた分までを再生の順番にしたままにする。
-      } finally {
-        if (this.queueFillingPager === pager) {
-          this.queueFillingPager = null;
-        }
-      }
     },
     soundContext: (soundClip)=>{
       ContextMenu.contextMenu.destoryChildren();
@@ -228,7 +195,8 @@ export default {
       if(!audio.playList.isSamePlaylist(this.soundClips)) {
         audio.playList.updatePlaylist(this.soundClips);
       }
-      this.fillQueue();
+      // 再生の順番を検索結果のすべての曲にするため、残りを読んで足す（画面に出す件数は増やさない）。
+      this.session?.fillQueue();
       if(audioBeforeClip == null) {
         audio.play(soundClip);
         return;

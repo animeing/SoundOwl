@@ -24,10 +24,10 @@ function track(index) {
  * @param {import('@playwright/test').Page} page
  * @param {import('@playwright/test').TestInfo} testInfo
  * @param {number} count 一致する曲の数。
- * @param {{failOffsets?:number[],delayOffsets?:number[]}} [options] 一度だけ失敗させる offset と、応答を1.5秒遅らせる offset。
+ * @param {{failOffsets?:number[],delayOffsets?:number[],failLimit?:number}} [options] 一度だけ失敗させる offset（failLimit を指定したらその件数の要求だけ）と、応答を1.5秒遅らせる offset。
  * @returns {Promise<Array<{offset:number,limit:number}>>} 届いた要求。
  */
-async function openSearch(page, testInfo, count, { failOffsets = [], delayOffsets = [] } = {}) {
+async function openSearch(page, testInfo, count, { failOffsets = [], delayOffsets = [], failLimit } = {}) {
   const requests = [];
   const failures = new Set(failOffsets);
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
@@ -40,7 +40,7 @@ async function openSearch(page, testInfo, count, { failOffsets = [], delayOffset
     if (delayOffsets.includes(offset)) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
-    if (failures.delete(offset)) {
+    if ((failLimit === undefined || failLimit === limit) && failures.delete(offset)) {
       await route.fulfill({ status: 503, headers: JSON_HEADERS, body: JSON.stringify({ status: 'error' }) });
       return;
     }
@@ -118,6 +118,32 @@ test('playing while a list page is still loading also puts that page and the res
   await items(page).nth(1).click();
   await expect.poll(() => requests.length).toBe(4);
   expect(requests.slice(1)).toEqual([{ offset: 100, limit: 100 }, { offset: 200, limit: 200 }, { offset: 400, limit: 200 }]);
+  await expect.poll(() => queueLength(page)).toBe(450);
+});
+
+test('leaving the search screen while playing keeps adding the rest of the result to the play order', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 450, { delayOffsets: [100] });
+  await expect(items(page)).toHaveCount(100);
+  await items(page).first().click();
+  await expect.poll(() => requests.length).toBe(2);
+  // 残りを読んでいる途中で、別の画面へ移る。
+  await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/history_list'), { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests.slice(1)).toEqual([{ offset: 100, limit: 200 }, { offset: 300, limit: 200 }]);
+  await expect.poll(() => queueLength(page)).toBe(450);
+});
+
+test('after the rest fails to load for the play order, reading that page for the list puts the rest back in the play order', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 450, { failOffsets: [100], failLimit: 200 });
+  await expect(items(page)).toHaveCount(100);
+  await items(page).first().click();
+  await expect.poll(() => requests.length).toBe(2);
+  await scrollToEnd(page);
+  await expect(items(page)).toHaveCount(200);
+  await expect.poll(() => requests.length).toBe(5);
+  expect(requests.slice(1)).toEqual([
+    { offset: 100, limit: 200 }, { offset: 100, limit: 100 }, { offset: 200, limit: 200 }, { offset: 400, limit: 200 },
+  ]);
   await expect.poll(() => queueLength(page)).toBe(450);
 });
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SEARCH_PAGE_SIZE, SEARCH_QUEUE_PAGE_SIZE, SearchResultPager } from '../src/utilization/searchPages.js';
+import { SEARCH_PAGE_SIZE, SEARCH_QUEUE_PAGE_SIZE, SearchResultPager, SearchSession } from '../src/utilization/searchPages.js';
 
 /** 0 から count-1 までの数を結果とする検索。呼ばれた offset と limit を記録する。 */
 function fakeSearch(count) {
@@ -67,34 +67,124 @@ test('a failed page leaves the results as they were and is read again next time'
   assert.deepEqual(pager.items, Array.from({ length: 10 }, (_, index) => index));
 });
 
-test('loadAll reads the rest in queue-sized pages and hands each page over', async () => {
-  const search = fakeSearch(450);
-  const pager = new SearchResultPager(search.fetchPage);
-  await pager.loadNext();
-  const pages = [];
-  await pager.loadAll((page) => {
-    pages.push(page.length);
+/** 再生の順番の代わり。isSamePlaylist は今の順番と同じ並びかを比べる。 */
+function fakeQueue() {
+  return {
+    items: [],
+    isSamePlaylist(list) {
+      return list.length === this.items.length && list.every((item, index) => item === this.items[index]);
+    },
+    updatePlaylist(list) {
+      this.items = [...list];
+    },
+  };
+}
+
+function session(count, { fail = () => false, delay = () => 0 } = {}) {
+  const calls = [];
+  const queue = fakeQueue();
+  let appended = 0;
+  const searchSession = new SearchSession({
+    fetchPage: async (offset, limit) => {
+      calls.push([offset, limit]);
+      await new Promise((resolve) => setTimeout(resolve, delay(offset)));
+      if (fail(offset, limit)) {
+        throw new Error('network');
+      }
+      return Array.from({ length: Math.max(0, Math.min(limit, count - offset)) }, (_, index) => offset + index);
+    },
+    toItem: (response, index) => ({ response, index }),
+    queue,
+    onAppend: () => {
+      appended += 1;
+    },
   });
-  assert.deepEqual(pages, [SEARCH_QUEUE_PAGE_SIZE, 150]);
-  assert.deepEqual(search.calls, [[0, 100], [100, 200], [300, 200]]);
-  assert.equal(new Set(pager.items).size, 450);
+  return { calls, queue, searchSession, appended: () => appended };
+}
+
+test('SearchSession adds each page once, numbering items through the whole result', async () => {
+  const { searchSession, appended } = session(150);
+  const [first, second] = await Promise.all([searchSession.load(), searchSession.load()]);
+  assert.equal(first, second);
+  await searchSession.load();
+  assert.equal(searchSession.items.length, 150);
+  assert.deepEqual(searchSession.items[120], { response: 120, index: 120 });
+  assert.equal(searchSession.hasMore, false);
+  assert.equal(appended(), 2);
+  assert.deepEqual(await searchSession.load(), []);
+  assert.equal(appended(), 2);
 });
 
-test('loadAll stops when the page handler returns false', async () => {
-  const search = fakeSearch(1000);
-  const pager = new SearchResultPager(search.fetchPage);
-  await pager.loadAll(() => false);
-  assert.deepEqual(search.calls, [[0, 200]]);
-  assert.equal(pager.hasMore, true);
+test('SearchSession leaves a play order that is not its result alone', async () => {
+  const { searchSession, queue, calls } = session(450);
+  queue.items = ['another', 'list'];
+  await searchSession.load();
+  await searchSession.load();
+  assert.deepEqual(queue.items, ['another', 'list']);
+  // 初めのページの前は結果が空なので、空の再生の順番もこの検索の結果とは見なさない。
+  const empty = session(10);
+  await empty.searchSession.load();
+  assert.deepEqual(empty.queue.items, []);
+  assert.deepEqual(calls, [[0, 100], [100, 100]]);
 });
 
-test('loadAll does nothing when every result is already loaded', async () => {
-  const search = fakeSearch(5);
-  const pager = new SearchResultPager(search.fetchPage);
-  await pager.loadNext();
-  let calls = 0;
-  await pager.loadAll(() => {
-    calls += 1;
+test('fillQueue reads the rest into the play order while it is this result, and never twice at once', async () => {
+  const { searchSession, queue, calls } = session(450);
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items);
+  await Promise.all([searchSession.fillQueue(), searchSession.fillQueue()]);
+  assert.equal(queue.items.length, 450);
+  assert.deepEqual(calls, [[0, 100], [100, 200], [300, 200]]);
+  assert.equal(searchSession.filling, false);
+});
+
+test('fillQueue stops when the play order changes to something else', async () => {
+  const { searchSession, queue, calls } = session(1000);
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items);
+  const filling = searchSession.fillQueue();
+  queue.items = ['changed'];
+  await filling;
+  assert.deepEqual(queue.items, ['changed']);
+  assert.deepEqual(calls, [[0, 100], [100, 200]]);
+});
+
+test('a page loaded for the list while playing goes into the play order too', async () => {
+  const { searchSession, queue } = session(450, { delay: (offset) => (offset === 100 ? 20 : 0) });
+  await searchSession.load();
+  const listPage = searchSession.load();
+  queue.updatePlaylist(searchSession.items);
+  await Promise.all([listPage, searchSession.fillQueue()]);
+  assert.equal(queue.items.length, 450);
+});
+
+test('after a failed fill, a page loaded for the list puts the result back on track and reads the rest', async () => {
+  let failed = false;
+  const { searchSession, queue, calls } = session(450, {
+    fail: (offset, limit) => {
+      if (!failed && limit === SEARCH_QUEUE_PAGE_SIZE) {
+        failed = true;
+        return true;
+      }
+      return false;
+    },
   });
-  assert.equal(calls, 0);
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items);
+  await searchSession.fillQueue();
+  assert.equal(queue.items.length, 100);
+  await searchSession.load();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(queue.items.length, 450);
+  assert.deepEqual(calls, [[0, 100], [100, 200], [100, 100], [200, 200], [400, 200]]);
+});
+
+test('SearchSession works without an onAppend handler or an items array', async () => {
+  const searchSession = new SearchSession({
+    fetchPage: async () => ['a'],
+    toItem: (response) => response,
+    queue: fakeQueue(),
+  });
+  await searchSession.load();
+  assert.deepEqual(searchSession.items, ['a']);
 });
