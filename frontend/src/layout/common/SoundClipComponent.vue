@@ -137,7 +137,7 @@ export default defineComponent({
       updateAction.execute();
     },
     createImageSrc(albumKey) {
-      return `${BASE.HOME}img/album_art.php?media_hash=${albumKey}`;
+      return `${BASE.HOME}img/album_art?media_hash=${albumKey}`;
     },
     addPlayList(item, point = 0) {
       if (audio.currentAudioClip === undefined && point === 0) {

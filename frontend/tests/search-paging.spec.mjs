@@ -32,7 +32,7 @@ async function openSearch(page, testInfo, count, { failOffsets = [], delayOffset
   const failures = new Set(failOffsets);
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
   await installSyntheticFrontendConfigMock(page, testInfo.project.use.baseURL, DEFAULT_SYNTHETIC_BACKEND_URL);
-  await page.route('**/api/sound_search.php', async (route) => {
+  await page.route('**/api/sound_search', async (route) => {
     const params = new URLSearchParams(route.request().postData() || '');
     const offset = Number(params.get('offset'));
     const limit = Number(params.get('limit'));
@@ -203,7 +203,7 @@ test('after Backend Server is changed in the settings, search reads from the new
   }));
   await page.route(`${newBackend}api/**`, (route) => route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({}) }));
   const searchedAt = [];
-  await page.route('**/api/sound_search.php', (route) => {
+  await page.route('**/api/sound_search', (route) => {
     searchedAt.push(new URL(route.request().url()).origin);
     return route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify([track(1)]) });
   });

@@ -14,7 +14,7 @@ export class SoundSearchPageAction {
    */
   async execute(searchWord, offset, limit) {
     const form = new URLSearchParams({ SearchWord: searchWord, offset: String(offset), limit: String(limit) });
-    const response = await new ApiClientClass('sound_search.php', 'post', { baseURL: BASE.API }).execute(form);
+    const response = await new ApiClientClass('sound_search', 'post', { baseURL: BASE.API }).execute(form);
     return Array.isArray(response.data) ? response.data : [];
   }
 }

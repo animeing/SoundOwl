@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: SoundOwl Backend API
   version: 0.1.0
-  description: Contract extracted from the current API backend. Some endpoints return mojibake messages because the existing 既存 files contain those literals. Request bodies are limited to 1 MiB, except /api/audio_pulse_data_upload.php (impulse response files up to 20 MiB). A larger body is refused with 413.
+  description: Contract extracted from the current API backend. Some endpoints return mojibake messages because the existing 既存 files contain those literals. Request bodies are limited to 1 MiB, except /api/audio_pulse_data_upload (impulse response files up to 20 MiB). A larger body is refused with 413. Paths have no extension; the legacy PHP-era paths with a trailing .php (for example /api/get_setting.php) are accepted as aliases of the same endpoints.
 servers:
   - url: /
 tags:
@@ -18,7 +18,7 @@ tags:
   - name: Setup
   - name: WebSocket
 paths:
-  /api/site_status.php:
+  /api/site_status:
     get:
       tags: [Status]
       summary: Get registration status and table counts.
@@ -40,7 +40,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SiteStatus"
-  /api/lock_status.php:
+  /api/lock_status:
     get:
       tags: [Status]
       summary: Get registration lock status.
@@ -62,7 +62,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LockStatus"
-  /api/get_setting.php:
+  /api/get_setting:
     get:
       tags: [Settings]
       summary: Return saved settings, the DB connection in use and the effective Sound Directory.
@@ -95,7 +95,7 @@ paths:
                     type: string
                     enum: [environment, settings, default, unconfigured]
                 additionalProperties: true
-  /api/update_setting.php:
+  /api/update_setting:
     post:
       tags: [Settings]
       summary: Write posted form fields into settings.json.
@@ -180,7 +180,7 @@ paths:
           description: An origin had a path, query, user name or unsupported scheme; nothing was saved.
         "405":
           description: The request was not POST.
-  /api/setup_database_table.php:
+  /api/setup_database_table:
     post:
       tags: [Setup]
       summary: Create the configured database and tables.
@@ -221,7 +221,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorDetailStatus'
-  /api/sound_search.php:
+  /api/sound_search:
     post:
       tags: [Sounds]
       summary: Search sounds by word, one page at a time.
@@ -264,7 +264,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorDetailStatus'
-  /api/sound_data.php:
+  /api/sound_data:
     get:
       tags: [Sounds]
       summary: Get one sound by compressed hash.
@@ -280,7 +280,7 @@ paths:
                   - $ref: "#/components/schemas/SoundDetail"
                   - type: object
                     maxProperties: 0
-  /api/sound_addtime_list.php:
+  /api/sound_addtime_list:
     get:
       tags: [Sounds]
       summary: List sounds by added time descending.
@@ -306,7 +306,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/SoundWithAlbum"
-  /api/play_count_list.php:
+  /api/play_count_list:
     get:
       tags: [Sounds]
       summary: List sounds by play count descending.
@@ -319,7 +319,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/SoundWithAlbum"
-  /api/sound_regist.php:
+  /api/sound_regist:
     get:
       tags: [Sounds]
       summary: Register or refresh sound metadata and enqueue loudness jobs.
@@ -356,7 +356,7 @@ paths:
                 properties:
                   count:
                     type: integer
-  /api/action/sound_played.php:
+  /api/action/sound_played:
     get:
       tags: [Sounds]
       summary: Increment play count and insert play history for a sound.
@@ -369,7 +369,7 @@ paths:
             application/json:
               schema:
                 type: object
-  /api/artist_list.php:
+  /api/artist_list:
     post:
       tags: [Artists]
       summary: List artists in range.
@@ -388,7 +388,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ArtistListItem"
-  /api/artist_sounds.php:
+  /api/artist_sounds:
     post:
       tags: [Artists]
       summary: List sounds for an artist.
@@ -410,7 +410,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/SoundWithAlbum"
-  /api/album_list.php:
+  /api/album_list:
     post:
       tags: [Albums]
       summary: List albums in range.
@@ -429,7 +429,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/AlbumListItem"
-  /api/album_sounds.php:
+  /api/album_sounds:
     get:
       tags: [Albums]
       summary: List sounds for an album.
@@ -448,7 +448,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/SoundWithAlbum"
-  /api/album_count_list.php:
+  /api/album_count_list:
     get:
       tags: [Albums]
       summary: List albums ordered by play count.
@@ -467,7 +467,7 @@ paths:
                       type: string
                     albumKey:
                       type: string
-  /api/history_range_list.php:
+  /api/history_range_list:
     post:
       tags: [History]
       summary: List play history in a JSON body range.
@@ -486,7 +486,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/HistoryItem"
-  /api/playlist_action.php:
+  /api/playlist_action:
     post:
       tags: [Playlists]
       summary: Create, list, read, or delete playlists depending on method.
@@ -518,7 +518,7 @@ paths:
                       $ref: "#/components/schemas/PlaylistSound"
         "400":
           description: Missing method or method-specific required field.
-  /api/audio_pulse_data_list.php:
+  /api/audio_pulse_data_list:
     get:
       tags: [Pulse]
       summary: List uploaded impulse response files.
@@ -531,7 +531,7 @@ paths:
                 type: array
                 items:
                   type: string
-  /api/audio_pulse_data_upload.php:
+  /api/audio_pulse_data_upload:
     post:
       tags: [Pulse]
       summary: Upload an impulse response file.
@@ -560,7 +560,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageStatus"
-  /api/audio_pulse_data_delete.php:
+  /api/audio_pulse_data_delete:
     post:
       tags: [Pulse]
       summary: Delete an uploaded impulse response file.
@@ -580,7 +580,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageStatus"
-  /img/album_art.php:
+  /img/album_art:
     get:
       tags: [Media]
       summary: Return album art by compressed album hash, or blank image fallback.
@@ -607,7 +607,7 @@ paths:
               schema:
                 type: string
                 format: binary
-  /img/playlist_art.php:
+  /img/playlist_art:
     get:
       tags: [Media]
       summary: Return generated playlist art, or blank image fallback.
@@ -625,7 +625,7 @@ paths:
               schema:
                 type: string
                 format: binary
-  /img/fontisto.php:
+  /img/fontisto:
     get:
       tags: [Media]
       summary: Return bundled Fontisto TTF font.
@@ -637,7 +637,7 @@ paths:
               schema:
                 type: string
                 format: binary
-  /sound_create/sound.php:
+  /sound_create/sound:
     get:
       tags: [Media]
       summary: Stream a sound file by compressed sound hash.

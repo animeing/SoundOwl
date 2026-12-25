@@ -67,7 +67,7 @@ async function getFixture() {
 }
 
 async function loadFixture() {
-  const addTime = await fetchJson('/api/sound_addtime_list.php');
+  const addTime = await fetchJson('/api/sound_addtime_list');
   assert.ok(Array.isArray(addTime.json), 'sound_addtime_list should return an array');
   assert.ok(addTime.json.length > 0, 'test deployment should have at least one sound');
 
@@ -352,7 +352,7 @@ test('sound_addtime_list returns sound records ordered by add_time descending', 
 });
 
 test('play_count_list returns sound records ordered by play_count descending', async () => {
-  const { response, json } = await fetchJson('/api/play_count_list.php');
+  const { response, json } = await fetchJson('/api/play_count_list');
   assertJsonContentType(response);
   assert.ok(Array.isArray(json));
   assert.ok(json.length > 0);
@@ -372,7 +372,7 @@ test('play_count_list returns sound records ordered by play_count descending', a
 
 test('sound_data returns detail for a sound discovered from the current list', async () => {
   const { playableSound } = await getFixture();
-  const { response, json } = await fetchJson(`/api/sound_data.php?SoundHash=${encodeHash(playableSound.sound_hash)}`);
+  const { response, json } = await fetchJson(`/api/sound_data?SoundHash=${encodeHash(playableSound.sound_hash)}`);
 
   assertJsonContentType(response);
   assertSoundDetailRecord(json);
@@ -388,19 +388,19 @@ test('sound_data returns detail for a sound discovered from the current list', a
 });
 
 test('sound_data missing SoundHash returns an empty array', async () => {
-  const missing = await fetchJson('/api/sound_data.php');
+  const missing = await fetchJson('/api/sound_data');
   assert.deepEqual(missing.json, []);
 });
 
 test('sound_data malformed SoundHash preserves the current API fatal-error response', async () => {
-  const { response, text } = await fetchText('/api/sound_data.php?SoundHash=not-a-real-sound');
+  const { response, text } = await fetchText('/api/sound_data?SoundHash=not-a-real-sound');
   assert.ok([200, 500].includes(response.status));
 });
 
 test('sound_search finds a current sound by a token derived from live data', async () => {
   const { playableSound } = await getFixture();
   const token = searchTokenFrom(playableSound);
-  const { response, json } = await fetchJson('/api/sound_search.php', formRequest({ SearchWord: token }));
+  const { response, json } = await fetchJson('/api/sound_search', formRequest({ SearchWord: token }));
 
   assertJsonContentType(response);
   assert.ok(Array.isArray(json));
@@ -420,10 +420,10 @@ test('sound_search finds a current sound by a token derived from live data', asy
 });
 
 test('sound_search handles missing and empty SearchWord according to current API behavior', async () => {
-  const missing = await fetchJson('/api/sound_search.php', { method: 'POST' });
+  const missing = await fetchJson('/api/sound_search', { method: 'POST' });
   assert.deepEqual(missing.json, []);
 
-  const empty = await fetchJson('/api/sound_search.php', formRequest({ SearchWord: '' }));
+  const empty = await fetchJson('/api/sound_search', formRequest({ SearchWord: '' }));
   assert.ok(Array.isArray(empty.json));
   assert.ok(empty.json.length > 0);
   assertSoundRecord(empty.json[0]);
@@ -433,12 +433,12 @@ test('sound_search handles missing and empty SearchWord according to current API
 });
 
 test('sound_search returns one page at a time without duplicates or gaps (#477)', async () => {
-  const all = await fetchJson('/api/sound_search.php', formRequest({ SearchWord: '', limit: '200' }));
+  const all = await fetchJson('/api/sound_search', formRequest({ SearchWord: '', limit: '200' }));
   assert.ok(all.json.length > 0);
   assert.ok(all.json.length <= 200);
   const paged = [];
   for (let offset = 0; offset < all.json.length + 3; offset += 3) {
-    const page = await fetchJson('/api/sound_search.php', formRequest({ SearchWord: '', limit: '3', offset: String(offset) }));
+    const page = await fetchJson('/api/sound_search', formRequest({ SearchWord: '', limit: '3', offset: String(offset) }));
     assert.ok(page.json.length <= 3);
     paged.push(...page.json.map((record) => record.sound_hash));
     if (page.json.length < 3) {
@@ -447,26 +447,26 @@ test('sound_search returns one page at a time without duplicates or gaps (#477)'
   }
   assert.deepEqual(paged, all.json.map((record) => record.sound_hash));
 
-  const defaultPage = await fetchJson('/api/sound_search.php', formRequest({ SearchWord: '' }));
+  const defaultPage = await fetchJson('/api/sound_search', formRequest({ SearchWord: '' }));
   assert.ok(defaultPage.json.length <= 100);
   assert.deepEqual(defaultPage.json.map((record) => record.sound_hash), all.json.slice(0, 100).map((record) => record.sound_hash));
 
   for (const body of [{ SearchWord: '', limit: '201' }, { SearchWord: '', limit: '0' }, { SearchWord: '', offset: '-1' }]) {
-    const refused = await fetch(`${BASE_URL}/api/sound_search.php`, formRequest(body));
+    const refused = await fetch(`${BASE_URL}/api/sound_search`, formRequest(body));
     assert.equal(refused.status, 400, JSON.stringify(body));
   }
 });
 
 test('sound_played increments play_count for a discovered sound', async () => {
   const { playableSound } = await getFixture();
-  const before = await fetchJson(`/api/sound_data.php?SoundHash=${encodeHash(playableSound.sound_hash)}`);
+  const before = await fetchJson(`/api/sound_data?SoundHash=${encodeHash(playableSound.sound_hash)}`);
   const beforeCount = numberValue(before.json.play_count, 'play_count before sound_played');
 
-  const { response, text } = await fetchText(`/api/action/sound_played.php?SoundHash=${encodeHash(playableSound.sound_hash)}`);
+  const { response, text } = await fetchText(`/api/action/sound_played?SoundHash=${encodeHash(playableSound.sound_hash)}`);
   assert.equal(response.status, 200);
   assert.equal(text, '');
 
-  const after = await fetchJson(`/api/sound_data.php?SoundHash=${encodeHash(playableSound.sound_hash)}`);
+  const after = await fetchJson(`/api/sound_data?SoundHash=${encodeHash(playableSound.sound_hash)}`);
   const afterCount = numberValue(after.json.play_count, 'play_count after sound_played');
   assert.ok(afterCount >= beforeCount + 1, `play_count should increment from ${beforeCount} to at least ${beforeCount + 1}`);
   if (IS_FIXTURE) {
@@ -475,7 +475,7 @@ test('sound_played increments play_count for a discovered sound', async () => {
 });
 
 test('sound_played missing SoundHash returns an empty array without failing', async () => {
-  const { response, json } = await fetchJson('/api/action/sound_played.php');
+  const { response, json } = await fetchJson('/api/action/sound_played');
   assertJsonContentType(response);
   assert.deepEqual(json, []);
 });
@@ -483,7 +483,7 @@ test('sound_played missing SoundHash returns an empty array without failing', as
 test('sound_played unknown SoundHash returns 404 instead of an orphaned history row', async () => {
   const missingSoundHash = compressedHash('f'.repeat(40));
   const { response, text } = await fetchText(
-    '/api/action/sound_played.php?SoundHash=' + encodeHash(missingSoundHash),
+    '/api/action/sound_played?SoundHash=' + encodeHash(missingSoundHash),
   );
   assert.equal(response.status, 404);
   assert.deepEqual(JSON.parse(text), { status: 'error', detail: 'Sound not found.' });
@@ -491,7 +491,7 @@ test('sound_played unknown SoundHash returns 404 instead of an orphaned history 
 
 test('album_sounds returns sounds for an album discovered from the current list', async () => {
   const { albumSound } = await getFixture();
-  const { json } = await fetchJson(`/api/album_sounds.php?AlbumHash=${encodeHash(albumSound.album_hash)}`);
+  const { json } = await fetchJson(`/api/album_sounds?AlbumHash=${encodeHash(albumSound.album_hash)}`);
 
   assert.ok(Array.isArray(json));
   assert.ok(json.length > 0);
@@ -506,20 +506,20 @@ test('album_sounds returns sounds for an album discovered from the current list'
 });
 
 test('album_sounds handles missing and empty AlbumHash as empty results', async () => {
-  const missing = await fetchJson('/api/album_sounds.php');
+  const missing = await fetchJson('/api/album_sounds');
   assert.deepEqual(missing.json, []);
 
-  const empty = await fetchJson('/api/album_sounds.php?AlbumHash=');
+  const empty = await fetchJson('/api/album_sounds?AlbumHash=');
   assert.deepEqual(empty.json, []);
 });
 
 test('album_sounds malformed AlbumHash preserves the current API fatal-error response', async () => {
-  const { response, text } = await fetchText('/api/album_sounds.php?AlbumHash=not-a-real-album');
+  const { response, text } = await fetchText('/api/album_sounds?AlbumHash=not-a-real-album');
   assert.ok([200, 500].includes(response.status));
 });
 
 test('album_list returns fixture albums with artist data and range boundaries', async () => {
-  const normal = await fetchJson('/api/album_list.php', formRequest({ start: '0', end: '3' }));
+  const normal = await fetchJson('/api/album_list', formRequest({ start: '0', end: '3' }));
   assert.ok(Array.isArray(normal.json));
   for (const album of normal.json) {
     assertAlbumListItem(album);
@@ -540,12 +540,12 @@ test('album_list returns fixture albums with artist data and range boundaries', 
     }
   }
 
-  const zero = await fetchJson('/api/album_list.php', formRequest({ start: '0', end: '0' }));
+  const zero = await fetchJson('/api/album_list', formRequest({ start: '0', end: '0' }));
   assert.deepEqual(zero.json, []);
 });
 
 test('album_count_list returns albums ordered by aggregate play count and skips empty album hashes', async () => {
-  const { response, json } = await fetchJson('/api/album_count_list.php');
+  const { response, json } = await fetchJson('/api/album_count_list');
   assertJsonContentType(response);
   assert.ok(Array.isArray(json));
   assert.ok(json.length > 0);
@@ -565,7 +565,7 @@ test('album_count_list returns albums ordered by aggregate play count and skips 
 });
 
 test('artist_sounds returns artist tracks in track order and handles missing inputs', async () => {
-  const alpha = await fetchJson('/api/artist_sounds.php', formRequest({ ArtistHash: fixtureHash('artistAlpha') }));
+  const alpha = await fetchJson('/api/artist_sounds', formRequest({ ArtistHash: fixtureHash('artistAlpha') }));
   assert.ok(Array.isArray(alpha.json));
   if (IS_FIXTURE) {
     assert.deepEqual(alpha.json.map((record) => record.title), ['Alpha Track One', 'Alpha Track Two', 'Alpha Track Ten']);
@@ -575,17 +575,17 @@ test('artist_sounds returns artist tracks in track order and handles missing inp
     assertSoundRecord(record);
   }
 
-  const missing = await fetchJson('/api/artist_sounds.php', { method: 'POST' });
+  const missing = await fetchJson('/api/artist_sounds', { method: 'POST' });
   assert.deepEqual(missing.json, []);
 });
 
 test('artist_sounds malformed ArtistHash preserves the current API fatal-error response', async () => {
-  const { response, text } = await fetchText('/api/artist_sounds.php', formRequest({ ArtistHash: 'not-a-real-artist' }));
+  const { response, text } = await fetchText('/api/artist_sounds', formRequest({ ArtistHash: 'not-a-real-artist' }));
   assert.ok([200, 500].includes(response.status));
 });
 
 test('artist_list range boundaries return current API range behavior', async () => {
-  const normal = await fetchJson('/api/artist_list.php', formRequest({ start: '0', end: '1' }));
+  const normal = await fetchJson('/api/artist_list', formRequest({ start: '0', end: '1' }));
   assert.ok(Array.isArray(normal.json));
   assert.equal(normal.json.length, 1);
   assertArtistListItem(normal.json[0]);
@@ -594,18 +594,18 @@ test('artist_list range boundaries return current API range behavior', async () 
     assert.equal(normal.json[0].album.title, 'Fixture Album One');
   }
 
-  const upperBoundary = await fetchJson('/api/artist_list.php', formRequest({ start: '0', end: '0' }));
+  const upperBoundary = await fetchJson('/api/artist_list', formRequest({ start: '0', end: '0' }));
   assert.deepEqual(upperBoundary.json, []);
 
-  const lowerBoundary = await fetchJson('/api/artist_list.php', formRequest({ start: '-1', end: '1' }));
+  const lowerBoundary = await fetchJson('/api/artist_list', formRequest({ start: '-1', end: '1' }));
   assert.deepEqual(lowerBoundary.json, []);
 
-  const missingRange = await fetchJson('/api/artist_list.php', { method: 'POST' });
+  const missingRange = await fetchJson('/api/artist_list', { method: 'POST' });
   assert.deepEqual(missingRange.json, []);
 });
 
 test('history_range_list returns fixture history in descending play_date order', async () => {
-  const { response, json } = await fetchJson('/api/history_range_list.php', {
+  const { response, json } = await fetchJson('/api/history_range_list', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ start: 0, end: 2 }),
@@ -627,22 +627,22 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
     return;
   }
 
-  const missingMethod = await fetch(`${BASE_URL}/api/playlist_action.php`, { method: 'POST' });
+  const missingMethod = await fetch(`${BASE_URL}/api/playlist_action`, { method: 'POST' });
   assert.equal(missingMethod.status, 400);
 
-  const names = await fetchJson('/api/playlist_action.php', formRequest({ method: 'names' }));
+  const names = await fetchJson('/api/playlist_action', formRequest({ method: 'names' }));
   assert.ok(Array.isArray(names.json));
   assert.ok(names.json.some((item) => item.play_list === 'fixture-list'));
 
-  const sounds = await fetchJson('/api/playlist_action.php', formRequest({ method: 'sounds', name: 'fixture-list' }));
+  const sounds = await fetchJson('/api/playlist_action', formRequest({ method: 'sounds', name: 'fixture-list' }));
   assert.deepEqual(sounds.json.map((record) => record.title), ['Alpha Track Two', 'Needle Song One']);
   assert.deepEqual(sounds.json.map((record) => record.sound_hash), [fixtureHash('h02'), fixtureHash('h05')]);
   assert.ok(sounds.json.every((record) => !Object.hasOwn(record, 'data_link')), 'playlist sounds must not expose data_link');
 
-  const missingName = await fetch(`${BASE_URL}/api/playlist_action.php`, formRequest({ method: 'sounds' }));
+  const missingName = await fetch(`${BASE_URL}/api/playlist_action`, formRequest({ method: 'sounds' }));
   assert.equal(missingName.status, 400);
 
-  const createMissingSounds = await fetch(`${BASE_URL}/api/playlist_action.php`, formRequest({
+  const createMissingSounds = await fetch(`${BASE_URL}/api/playlist_action`, formRequest({
     method: 'create',
     playlist_name: 'contract-created',
   }));
@@ -652,7 +652,7 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
     detail: 'Enter a playlist name and add at least one song.',
   });
 
-  const createMissingName = await fetch(`${BASE_URL}/api/playlist_action.php`, playlistCreateRequest(
+  const createMissingName = await fetch(`${BASE_URL}/api/playlist_action`, playlistCreateRequest(
     '',
     [fixtureHash('h01')],
   ));
@@ -662,24 +662,24 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
     detail: 'Enter a playlist name and add at least one song.',
   });
 
-  const created = await fetchJson('/api/playlist_action.php', playlistCreateRequest(
+  const created = await fetchJson('/api/playlist_action', playlistCreateRequest(
     'contract-created',
     [fixtureHash('h01'), fixtureHash('h05')],
   ));
   assert.deepEqual(created.json, { status: 'success', detail: 'playlist created.' });
 
-  const createdSounds = await fetchJson('/api/playlist_action.php', formRequest({ method: 'sounds', name: 'contract-created' }));
+  const createdSounds = await fetchJson('/api/playlist_action', formRequest({ method: 'sounds', name: 'contract-created' }));
   assert.deepEqual(createdSounds.json.map((record) => record.sound_hash), [fixtureHash('h01'), fixtureHash('h05')]);
 
   // PHP版と同じく、作成時に200x200の代表画像を作って保存する。
-  const createdArt = await fetch(`${BASE_URL}/img/playlist_art.php?playlist=contract-created`);
+  const createdArt = await fetch(`${BASE_URL}/img/playlist_art?playlist=contract-created`);
   const createdArtBuffer = Buffer.from(await createdArt.arrayBuffer());
   assert.equal(createdArt.status, 200);
   assertPngResponse(createdArt, createdArtBuffer);
   assert.equal(createdArtBuffer.readUInt32BE(16), 200, 'playlist art width');
   assert.equal(createdArtBuffer.readUInt32BE(20), 200, 'playlist art height');
 
-  const duplicate = await fetchText('/api/playlist_action.php', playlistCreateRequest(
+  const duplicate = await fetchText('/api/playlist_action', playlistCreateRequest(
     'contract-created',
     [fixtureHash('h02')],
   ));
@@ -688,7 +688,7 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
     status: 'error',
     detail: 'This playlist name is already in use. Choose another name.',
   });
-  const soundsAfterDuplicate = await fetchJson('/api/playlist_action.php', formRequest({ method: 'sounds', name: 'contract-created' }));
+  const soundsAfterDuplicate = await fetchJson('/api/playlist_action', formRequest({ method: 'sounds', name: 'contract-created' }));
   assert.deepEqual(soundsAfterDuplicate.json.map((record) => record.sound_hash), [fixtureHash('h01'), fixtureHash('h05')]);
 
   const missingSoundHash = compressedHash('f'.repeat(40));
@@ -696,28 +696,28 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
     ['contract-invalid-first', [missingSoundHash]],
     ['contract-invalid-later', [fixtureHash('h01'), missingSoundHash]],
   ]) {
-    const failed = await fetchText('/api/playlist_action.php', playlistCreateRequest(name, hashes));
+    const failed = await fetchText('/api/playlist_action', playlistCreateRequest(name, hashes));
     assert.equal(failed.response.status, 422, name + ' should fail on the sound foreign key');
     assert.deepEqual(JSON.parse(failed.text), {
       status: 'error',
       detail: 'A song is no longer available. Refresh the playlist and try again.',
     });
-    const namesAfterFailure = await fetchJson('/api/playlist_action.php', formRequest({ method: 'names' }));
+    const namesAfterFailure = await fetchJson('/api/playlist_action', formRequest({ method: 'names' }));
     assert.ok(!namesAfterFailure.json.some((item) => item.play_list === name), name + ' parent must roll back');
-    const soundsAfterFailure = await fetchJson('/api/playlist_action.php', formRequest({ method: 'sounds', name }));
+    const soundsAfterFailure = await fetchJson('/api/playlist_action', formRequest({ method: 'sounds', name }));
     assert.deepEqual(soundsAfterFailure.json, [], name + ' details must roll back');
   }
 
-  const deleteResponse = await fetchText('/api/playlist_action.php', formRequest({ method: 'delete', name: 'contract-created' }));
+  const deleteResponse = await fetchText('/api/playlist_action', formRequest({ method: 'delete', name: 'contract-created' }));
   assert.equal(deleteResponse.response.status, 200);
   assert.equal(deleteResponse.text, '');
 });
 
 test('site_status and lock_status return registration state and fixture counts', async () => {
-  const site = await fetchJson('/api/site_status.php');
+  const site = await fetchJson('/api/site_status');
   assertStatusPayload(site.json, true);
 
-  const lock = await fetchJson('/api/lock_status.php');
+  const lock = await fetchJson('/api/lock_status');
   assertStatusPayload(lock.json, false);
   assert.equal(lock.json.regist_status, site.json.regist_status);
   assert.equal(lock.json.regist_status_step1, site.json.regist_status_step1);
@@ -725,7 +725,7 @@ test('site_status and lock_status return registration state and fixture counts',
 });
 
 test('get_setting returns required runtime configuration keys', async () => {
-  const { response, json } = await fetchJson('/api/get_setting.php');
+  const { response, json } = await fetchJson('/api/get_setting');
   assertJsonContentType(response);
   for (const key of ['db_ip_address', 'db_name', 'db_user', 'db_pass', 'redis_ip_address', 'sound_directory']) {
     assert.ok(Object.hasOwn(json, key), `missing setting: ${key}`);
@@ -745,7 +745,7 @@ test('get_setting returns required runtime configuration keys', async () => {
 });
 
 test('audio_pulse_data_list returns an array of supported uploaded pulse filenames', async () => {
-  const { response, json } = await fetchJson('/api/audio_pulse_data_list.php');
+  const { response, json } = await fetchJson('/api/audio_pulse_data_list');
   assertJsonContentType(response);
   assert.ok(Array.isArray(json));
   for (const fileName of json) {
@@ -761,41 +761,41 @@ test('audio_pulse upload, list, and delete cover success and error branches', as
     return;
   }
 
-  const missingUpload = await fetchJson('/api/audio_pulse_data_upload.php', { method: 'POST' });
+  const missingUpload = await fetchJson('/api/audio_pulse_data_upload', { method: 'POST' });
   assert.equal(missingUpload.json.status, 'error');
   assert.equal(typeof missingUpload.json.message, 'string');
   assert.ok(missingUpload.json.message.length > 0);
 
   const badForm = new FormData();
   badForm.append('impulseResponse', new Blob(['not audio'], { type: 'text/plain' }), 'bad.txt');
-  const badUpload = await fetchJson('/api/audio_pulse_data_upload.php', { method: 'POST', body: badForm });
+  const badUpload = await fetchJson('/api/audio_pulse_data_upload', { method: 'POST', body: badForm });
   assert.equal(badUpload.json.status, 'error');
 
-  const wavResponse = await fetch(`${BASE_URL}/sound_create/sound.php?media_hash=${encodeHash(fixtureHash('h01'))}`);
+  const wavResponse = await fetch(`${BASE_URL}/sound_create/sound?media_hash=${encodeHash(fixtureHash('h01'))}`);
   const wavBytes = Buffer.from(await wavResponse.arrayBuffer());
   const goodForm = new FormData();
   goodForm.append('impulseResponse', new Blob([wavBytes], { type: 'audio/wav' }), 'contract-pulse.wav');
-  const goodUpload = await fetchJson('/api/audio_pulse_data_upload.php', { method: 'POST', body: goodForm });
+  const goodUpload = await fetchJson('/api/audio_pulse_data_upload', { method: 'POST', body: goodForm });
   assert.equal(goodUpload.json.status, 'success');
 
-  const listAfterUpload = await fetchJson('/api/audio_pulse_data_list.php');
+  const listAfterUpload = await fetchJson('/api/audio_pulse_data_list');
   assert.ok(Array.isArray(listAfterUpload.json));
 
-  const missingDelete = await fetchJson('/api/audio_pulse_data_delete.php', { method: 'POST' });
+  const missingDelete = await fetchJson('/api/audio_pulse_data_delete', { method: 'POST' });
   assert.equal(missingDelete.json.status, 'error');
 
-  const notFoundDeleteRaw = await fetchText('/api/audio_pulse_data_delete.php', formRequest({ preset: 'missing-contract-pulse.wav' }));
+  const notFoundDeleteRaw = await fetchText('/api/audio_pulse_data_delete', formRequest({ preset: 'missing-contract-pulse.wav' }));
   const notFoundDelete = parseJsonSuffix(notFoundDeleteRaw.text);
   assert.equal(notFoundDelete.status, 'error');
 
-  const deleteRaw = await fetchText('/api/audio_pulse_data_delete.php', formRequest({ preset: 'contract-pulse.wav' }));
+  const deleteRaw = await fetchText('/api/audio_pulse_data_delete', formRequest({ preset: 'contract-pulse.wav' }));
   const deleteJson = parseJsonSuffix(deleteRaw.text);
   assert.equal(deleteJson.status, 'success');
 });
 
 test('request bodies are limited to 1 MiB except the impulse response upload (20 MiB file)', { timeout: 30000 }, async () => {
   // #544: IR のアップロード以外は 1MiB を超える本文を 413 で断る。
-  const tooLargeSetting = await fetch(`${BASE_URL}/api/update_setting.php`, {
+  const tooLargeSetting = await fetch(`${BASE_URL}/api/update_setting`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ padding: 'x'.repeat(1024 * 1024) }),
@@ -808,19 +808,19 @@ test('request bodies are limited to 1 MiB except the impulse response upload (20
   // 1MiB を超える IR は受け付ける（上限は 20MiB）。
   const largeForm = new FormData();
   largeForm.append('impulseResponse', new Blob([Buffer.alloc(2 * 1024 * 1024)], { type: 'audio/wav' }), 'contract-large-pulse.wav');
-  const largeUpload = await fetchJson('/api/audio_pulse_data_upload.php', { method: 'POST', body: largeForm });
+  const largeUpload = await fetchJson('/api/audio_pulse_data_upload', { method: 'POST', body: largeForm });
   assert.equal(largeUpload.response.status, 200);
   assert.equal(largeUpload.json.status, 'success');
-  const deleteRaw = await fetchText('/api/audio_pulse_data_delete.php', formRequest({ preset: 'contract-large-pulse.wav' }));
+  const deleteRaw = await fetchText('/api/audio_pulse_data_delete', formRequest({ preset: 'contract-large-pulse.wav' }));
   assert.equal(parseJsonSuffix(deleteRaw.text).status, 'success');
 
   // 20MiB を1バイトでも超える IR は保存せず 413 で断る。
   const tooLargeForm = new FormData();
   tooLargeForm.append('impulseResponse', new Blob([Buffer.alloc(20 * 1024 * 1024 + 1)], { type: 'audio/wav' }), 'contract-too-large-pulse.wav');
-  const tooLargeUpload = await fetchText('/api/audio_pulse_data_upload.php', { method: 'POST', body: tooLargeForm });
+  const tooLargeUpload = await fetchText('/api/audio_pulse_data_upload', { method: 'POST', body: tooLargeForm });
   assert.equal(tooLargeUpload.response.status, 413);
   assert.equal(JSON.parse(tooLargeUpload.text).status, 'error');
-  const { json: pulseList } = await fetchJson('/api/audio_pulse_data_list.php');
+  const { json: pulseList } = await fetchJson('/api/audio_pulse_data_list');
   assert.equal(pulseList.includes('contract-too-large-pulse.wav'), false);
 });
 
@@ -849,17 +849,17 @@ test('album_art returns album art and blank fallback as PNG', async () => {
     return;
   }
 
-  const found = await fetch(`${BASE_URL}/img/album_art.php?media_hash=${encodeHash(fixtureHash('album1'))}`);
+  const found = await fetch(`${BASE_URL}/img/album_art?media_hash=${encodeHash(fixtureHash('album1'))}`);
   const foundBuffer = Buffer.from(await found.arrayBuffer());
   assert.equal(found.status, 200);
   assertPngResponse(found, foundBuffer);
 
-  const noParam = await fetch(`${BASE_URL}/img/album_art.php`);
+  const noParam = await fetch(`${BASE_URL}/img/album_art`);
   const noParamBuffer = Buffer.from(await noParam.arrayBuffer());
   assert.equal(noParam.status, 200);
   assertPngResponse(noParam, noParamBuffer);
 
-  const noArt = await fetch(`${BASE_URL}/img/album_art.php?media_hash=${encodeHash(fixtureHash('album2'))}`);
+  const noArt = await fetch(`${BASE_URL}/img/album_art?media_hash=${encodeHash(fixtureHash('album2'))}`);
   const noArtBuffer = Buffer.from(await noArt.arrayBuffer());
   assert.equal(noArt.status, 200);
   assertPngResponse(noArt, noArtBuffer);
@@ -870,19 +870,19 @@ test('playlist_art returns playlist art and blank fallback as PNG', async () => 
     return;
   }
 
-  const found = await fetch(`${BASE_URL}/img/playlist_art.php?playlist=fixture-list`);
+  const found = await fetch(`${BASE_URL}/img/playlist_art?playlist=fixture-list`);
   const foundBuffer = Buffer.from(await found.arrayBuffer());
   assert.equal(found.status, 200);
   assertPngResponse(found, foundBuffer);
 
-  const missing = await fetch(`${BASE_URL}/img/playlist_art.php?playlist=missing-list`);
+  const missing = await fetch(`${BASE_URL}/img/playlist_art?playlist=missing-list`);
   const missingBuffer = Buffer.from(await missing.arrayBuffer());
   assert.equal(missing.status, 200);
   assertPngResponse(missing, missingBuffer);
 });
 
 test('fontisto endpoint returns font bytes', async () => {
-  const response = await fetch(`${BASE_URL}/img/fontisto.php`);
+  const response = await fetch(`${BASE_URL}/img/fontisto`);
   const buffer = Buffer.from(await response.arrayBuffer());
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type') || '', /font\/ttf|application\/octet-stream/i);
@@ -891,7 +891,7 @@ test('fontisto endpoint returns font bytes', async () => {
 
 test('sound stream supports byte-range boundary requests for a discovered sound', async () => {
   const { playableSound } = await getFixture();
-  const path = `${BASE_URL}/sound_create/sound.php?media_hash=${encodeHash(playableSound.sound_hash)}`;
+  const path = `${BASE_URL}/sound_create/sound?media_hash=${encodeHash(playableSound.sound_hash)}`;
 
   const firstByte = await fetch(path, { headers: { Range: 'bytes=0-0' } });
   const firstBuffer = Buffer.from(await firstByte.arrayBuffer());
@@ -910,12 +910,12 @@ test('sound stream supports byte-range boundary requests for a discovered sound'
 });
 
 test('sound stream returns 404 when media_hash is omitted', async () => {
-  const response = await fetch(`${BASE_URL}/sound_create/sound.php`);
+  const response = await fetch(`${BASE_URL}/sound_create/sound`);
   assert.equal(response.status, 404);
 });
 
 test('sound stream malformed media_hash preserves the current API fatal-error response', async () => {
-  const response = await fetch(`${BASE_URL}/sound_create/sound.php?media_hash=not-a-real-sound`);
+  const response = await fetch(`${BASE_URL}/sound_create/sound?media_hash=not-a-real-sound`);
   const text = await response.text();
   assert.ok([200, 500].includes(response.status));
 });
@@ -925,14 +925,14 @@ test('sound_regist reports scan failures and returns current count for successfu
     return;
   }
 
-  const fullScan = await fetchJson('/api/sound_regist.php');
+  const fullScan = await fetchJson('/api/sound_regist');
   assert.deepEqual(fullScan.json, { count: 8, failedCount: 0, failures: [] });
 
-  const single = await fetchJson(`/api/sound_regist.php?soundhash=${encodeHash(fixtureHash('h01'))}`);
+  const single = await fetchJson(`/api/sound_regist?soundhash=${encodeHash(fixtureHash('h01'))}`);
   assert.deepEqual(single.json, { count: 8 });
 
   const missingHash = 'f'.repeat(40);
-  const missing = await fetchText(`/api/sound_regist.php?soundhash=${encodeURIComponent(compressedHash(missingHash))}`);
+  const missing = await fetchText(`/api/sound_regist?soundhash=${encodeURIComponent(compressedHash(missingHash))}`);
   assert.equal(missing.response.status, 404);
   assert.deepEqual(JSON.parse(missing.text).failure, {
     target: missingHash,
@@ -942,7 +942,7 @@ test('sound_regist reports scan failures and returns current count for successfu
 });
 
 test('registration failure API serves bounded Step1 and Step2 pages from the deployed database', async () => {
-  const { json: all } = await fetchJson('/api/registration_failures.php?step=all&limit=2&offset=0');
+  const { json: all } = await fetchJson('/api/registration_failures?step=all&limit=2&offset=0');
   assert.equal(Number.isInteger(all.counts.step1), true);
   assert.equal(Number.isInteger(all.counts.step2), true);
   assert.equal(all.total, all.counts.step1 + all.counts.step2);
@@ -953,16 +953,16 @@ test('registration failure API serves bounded Step1 and Step2 pages from the dep
     assert.equal(typeof failure.target, 'string');
     assert.equal(typeof failure.reason, 'string');
   }
-  const { json: step1 } = await fetchJson('/api/registration_failures.php?step=step1&limit=2&offset=0');
+  const { json: step1 } = await fetchJson('/api/registration_failures?step=step1&limit=2&offset=0');
   assert.equal(step1.total, step1.counts.step1);
   assert.ok(step1.failures.every((failure) => failure.step === 1));
-  const invalid = await fetch(`${BASE_URL}/api/registration_failures.php?limit=51`);
+  const invalid = await fetch(`${BASE_URL}/api/registration_failures?limit=51`);
   assert.equal(invalid.status, 400);
 });
 
 test('unanalysed sound API explains the Analysis/Sound Count gap with bounded DB rows', async () => {
-  const { json: site } = await fetchJson('/api/site_status.php');
-  const { json: firstPage } = await fetchJson('/api/unanalysed_sounds.php?limit=1&offset=0');
+  const { json: site } = await fetchJson('/api/site_status');
+  const { json: firstPage } = await fetchJson('/api/unanalysed_sounds?limit=1&offset=0');
   assert.ok(Number.isInteger(firstPage.total) && firstPage.total >= 0);
   assert.equal(firstPage.sounds.length, Math.min(1, firstPage.total));
   for (const sound of firstPage.sounds) {
@@ -973,19 +973,19 @@ test('unanalysed sound API explains the Analysis/Sound Count gap with bounded DB
   if (IS_FIXTURE) {
     assert.equal(firstPage.total, site.regist_data_count.sound - site.regist_data_count.analysis_sound);
     assert.equal(firstPage.total, 2);
-    const { json: secondPage } = await fetchJson('/api/unanalysed_sounds.php?limit=1&offset=1');
+    const { json: secondPage } = await fetchJson('/api/unanalysed_sounds?limit=1&offset=1');
     assert.deepEqual([firstPage.sounds[0].title, secondPage.sounds[0].title], ['No Album Song', 'Alpha Track Ten']);
-    const { json: byTitle } = await fetchJson('/api/unanalysed_sounds.php?search=No%20Album');
+    const { json: byTitle } = await fetchJson('/api/unanalysed_sounds?search=No%20Album');
     assert.deepEqual(byTitle.sounds.map((sound) => sound.title), ['No Album Song']);
-    const { json: byPath } = await fetchJson('/api/unanalysed_sounds.php?search=track-03');
+    const { json: byPath } = await fetchJson('/api/unanalysed_sounds?search=track-03');
     assert.deepEqual(byPath.sounds.map((sound) => sound.title), ['Alpha Track Ten']);
-    const { json: literalPercent } = await fetchJson('/api/unanalysed_sounds.php?search=%25');
+    const { json: literalPercent } = await fetchJson('/api/unanalysed_sounds?search=%25');
     assert.equal(literalPercent.total, 0);
   }
-  const { json: countOnly } = await fetchJson('/api/unanalysed_sounds.php?limit=0');
+  const { json: countOnly } = await fetchJson('/api/unanalysed_sounds?limit=0');
   assert.equal(countOnly.total, firstPage.total);
   assert.deepEqual(countOnly.sounds, []);
-  assert.equal((await fetch(`${BASE_URL}/api/unanalysed_sounds.php?limit=51`)).status, 400);
+  assert.equal((await fetch(`${BASE_URL}/api/unanalysed_sounds?limit=51`)).status, 400);
 });
 
 test('websocket sends status on open and does not relay client messages', { timeout: 10000 }, async () => {
@@ -1057,15 +1057,15 @@ test('setup_database_table asks for confirmation and keeps data when the databas
     return;
   }
 
-  const { json: before } = await fetchJson('/api/sound_addtime_list.php');
+  const { json: before } = await fetchJson('/api/sound_addtime_list');
   assert.ok(before.length > 0, 'fixture data should be present before setup');
-  const { response, json } = await fetchJson('/api/setup_database_table.php', { method: 'POST' });
+  const { response, json } = await fetchJson('/api/setup_database_table', { method: 'POST' });
   assertJsonContentType(response);
   assert.equal(json.status, 'confirm_required');
-  const { json: after } = await fetchJson('/api/sound_addtime_list.php');
+  const { json: after } = await fetchJson('/api/sound_addtime_list');
   assert.equal(after.length, before.length);
 
-  const getResponse = await fetch(`${BASE_URL}/api/setup_database_table.php`);
+  const getResponse = await fetch(`${BASE_URL}/api/setup_database_table`);
   assert.equal(getResponse.status, 405);
 });
 
@@ -1075,10 +1075,10 @@ test('setup_database_table recreates schema successfully after confirmation in f
   }
 
   // The confirmation names the DB it was shown for; a bare confirmation is asked again.
-  const { json: asked } = await fetchJson('/api/setup_database_table.php', formRequest({ confirm_rebuild: '1' }));
+  const { json: asked } = await fetchJson('/api/setup_database_table', formRequest({ confirm_rebuild: '1' }));
   assert.equal(asked.status, 'confirm_required');
   assert.equal(typeof asked.database_id, 'string');
-  const { response, json } = await fetchJson('/api/setup_database_table.php', formRequest({
+  const { response, json } = await fetchJson('/api/setup_database_table', formRequest({
     confirm_rebuild: '1',
     confirm_database: asked.database_id,
   }));
@@ -1091,7 +1091,7 @@ test('update_setting rewrites settings.json with posted values', async () => {
     return;
   }
 
-  const update = await fetchText('/api/update_setting.php', formRequest({
+  const update = await fetchText('/api/update_setting', formRequest({
     db_ip_address: 'soundowl-db',
     db_name: 'sound',
     db_user: 'root',
@@ -1105,7 +1105,7 @@ test('update_setting rewrites settings.json with posted values', async () => {
   assert.equal(update.response.status, 200);
   assert.equal(update.text, '');
 
-  const setting = await fetchJson('/api/get_setting.php');
+  const setting = await fetchJson('/api/get_setting');
   assert.equal(setting.json.websocket_retry_count, '9');
   assert.equal(setting.json.websocket_retry_interval, '4321');
   assert.equal(setting.json.effective_sound_directory, '/music');
@@ -1124,7 +1124,7 @@ test('update_setting switches the running backend to the DB fields saved on the 
     websocket_retry_count: '9',
     websocket_retry_interval: '4321',
   };
-  const before = (await fetchJson('/api/site_status.php')).json.regist_data_count.sound;
+  const before = (await fetchJson('/api/site_status')).json.regist_data_count.sound;
   try {
     // The MariaDB image creates the sound user with full rights on the sound database.
     // Analysis jobs queued by earlier registration tests keep the DB from switching until the worker finishes them.
@@ -1132,18 +1132,18 @@ test('update_setting switches the running backend to the DB fields saved on the 
       ...fields, db_ip_address: 'soundowl-db', db_name: 'sound', db_user: 'sound', db_pass: 'sound',
     });
     assert.equal(switched.response.status, 200, switched.text);
-    const setting = (await fetchJson('/api/get_setting.php')).json;
+    const setting = (await fetchJson('/api/get_setting')).json;
     assert.equal(setting.db_user, 'sound');
     assert.equal(setting.db_source, 'settings');
-    assert.equal((await fetchJson('/api/site_status.php')).json.regist_data_count.sound, before);
+    assert.equal((await fetchJson('/api/site_status')).json.regist_data_count.sound, before);
 
-    const refused = await fetchText('/api/update_setting.php', formRequest({
+    const refused = await fetchText('/api/update_setting', formRequest({
       ...fields, db_ip_address: 'unreachable.invalid', db_name: 'sound', db_user: 'sound', db_pass: 'sound',
     }));
     assert.equal(refused.response.status, 400);
     assert.equal(JSON.parse(refused.text).status, 'error');
-    assert.equal((await fetchJson('/api/get_setting.php')).json.db_ip_address, 'soundowl-db');
-    assert.equal((await fetchJson('/api/site_status.php')).json.regist_data_count.sound, before);
+    assert.equal((await fetchJson('/api/get_setting')).json.db_ip_address, 'soundowl-db');
+    assert.equal((await fetchJson('/api/site_status')).json.regist_data_count.sound, before);
   } finally {
     // Later steps reset the schema, which needs the root user.
     const restored = await updateSettingWhenIdle({
@@ -1151,14 +1151,14 @@ test('update_setting switches the running backend to the DB fields saved on the 
     });
     assert.equal(restored.response.status, 200, restored.text);
   }
-  assert.equal((await fetchJson('/api/get_setting.php')).json.db_user, 'root');
+  assert.equal((await fetchJson('/api/get_setting')).json.db_user, 'root');
 });
 
 /** Save settings, retrying while the backend refuses a DB change because registration or analysis is still running. */
 async function updateSettingWhenIdle(data, timeoutMs = 60000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const result = await fetchText('/api/update_setting.php', formRequest(data));
+    const result = await fetchText('/api/update_setting', formRequest(data));
     if (result.response.status !== 409 || Date.now() >= deadline) {
       return result;
     }
