@@ -1,19 +1,28 @@
 import assert from 'node:assert/strict';
 import { ensureQueryIndexes, QUERY_INDEX_CHANGES } from '../src/db/queryIndexes.js';
 
+/** schema SQL で重複していた形の索引（UNIQUE でない play_list だけの1列）。 */
+const PLAIN_PLAY_LIST = [{ column: 'play_list', nonUnique: 1, subPart: null }];
+
 /**
  * information_schema に見せる DB の形を決め、投げられた SQL を記録する DB の代役。
- * tables: 存在するテーブル。indexes: 「テーブル.索引」の一覧。leading: 「テーブル.索引.先頭列」の一覧。
- * ddlErrors: DDL ごとに投げるエラー。
+ * tables: 存在するテーブル。indexes: 「テーブル.索引」から、その索引の列（順番どおり）への対応。
+ * ddlErrors: DDL ごとに投げるエラー。emptyRows: すべての問い合わせが行を返さない。
+ * emptyShapeRows: 消す索引の形を調べる問い合わせだけが行を返さない。
  */
 function fakeDb({
   tables = ['sound_link', 'sound_play_history', 'playlist'],
-  indexes = ['playlist.play_list', 'playlist.idx_playlist_play_list', 'playlist.Uni_Playlist'],
-  leading = ['playlist.Uni_Playlist.play_list'],
+  indexes = {
+    'playlist.play_list': PLAIN_PLAY_LIST,
+    'playlist.idx_playlist_play_list': PLAIN_PLAY_LIST,
+    'playlist.Uni_Playlist': [{ column: 'play_list', nonUnique: 0, subPart: null }, { column: 'sound_point', nonUnique: 0, subPart: null }],
+  },
   ddlErrors = {},
   emptyRows = false,
+  emptyShapeRows = false,
 } = {}) {
   const ddl = [];
+  const columnsOf = (table, index) => indexes[`${table}.${index}`] ?? [];
   return {
     ddl,
     async query(sql, params) {
@@ -21,11 +30,20 @@ function fakeDb({
       if (sql.includes('information_schema.TABLES')) {
         return [[{ count: tables.includes(params[0]) ? 1 : 0 }]];
       }
+      if (sql.includes('SUM(NON_UNIQUE = 1')) {
+        if (emptyShapeRows) return [[]];
+        const [column, table, index] = params;
+        const columns = columnsOf(table, index);
+        const matching = columns.filter((c, i) => c.nonUnique === 1 && i === 0 && c.column === column && c.subPart === null).length;
+        return [[{ count: columns.length, matching }]];
+      }
       if (sql.includes('SEQ_IN_INDEX = 1')) {
-        return [[{ count: leading.includes(params.join('.')) ? 1 : 0 }]];
+        const [table, index, column] = params;
+        return [[{ count: columnsOf(table, index)[0]?.column === column ? 1 : 0 }]];
       }
       if (sql.includes('information_schema.STATISTICS')) {
-        return [[{ count: indexes.includes(params.join('.')) ? 1 : 0 }]];
+        const [table, index] = params;
+        return [[{ count: columnsOf(table, index).length }]];
       }
       ddl.push(sql);
       if (ddlErrors[sql]) throw ddlErrors[sql];
@@ -60,8 +78,14 @@ test('a database from before #475 gets the three indexes and loses both duplicat
 });
 
 test('a database already in the new shape is not changed', async () => {
+  const one = (column) => [{ column, nonUnique: 1, subPart: null }];
   const db = fakeDb({
-    indexes: ['sound_link.add_time', 'sound_link.artist_id', 'sound_play_history.play_date', 'playlist.Uni_Playlist'],
+    indexes: {
+      'sound_link.add_time': one('add_time'),
+      'sound_link.artist_id': [{ column: 'artist_id', nonUnique: 1, subPart: 64 }],
+      'sound_play_history.play_date': one('play_date'),
+      'playlist.Uni_Playlist': [{ column: 'play_list', nonUnique: 0, subPart: null }, { column: 'sound_point', nonUnique: 0, subPart: null }],
+    },
   });
   assert.deepEqual(await ensureQueryIndexes(db, { log: silentLog() }), []);
   assert.deepEqual(db.ddl, []);
@@ -79,9 +103,39 @@ test('an information_schema answer without rows counts as nothing there', async 
 });
 
 test('a duplicate playlist index is kept when no index starting with play_list would remain for the foreign key', async () => {
-  const db = fakeDb({ leading: [] });
+  const db = fakeDb({
+    indexes: { 'playlist.play_list': PLAIN_PLAY_LIST, 'playlist.idx_playlist_play_list': PLAIN_PLAY_LIST },
+  });
   const changed = await ensureQueryIndexes(db, { log: silentLog() });
   assert.deepEqual(changed, ['sound_link.add_time', 'sound_link.artist_id', 'sound_play_history.play_date']);
+  assert.deepEqual(db.ddl, ADDS);
+});
+
+for (const [shape, columns] of [
+  ['a UNIQUE index on (play_list, sound_hash)', [{ column: 'play_list', nonUnique: 0, subPart: null }, { column: 'sound_hash', nonUnique: 0, subPart: null }]],
+  ['a non-unique index on (play_list, sound_hash)', [{ column: 'play_list', nonUnique: 1, subPart: null }, { column: 'sound_hash', nonUnique: 1, subPart: null }]],
+  ['a UNIQUE index on play_list alone', [{ column: 'play_list', nonUnique: 0, subPart: null }]],
+  ['an index on another column', [{ column: 'sound_hash', nonUnique: 1, subPart: null }]],
+  ['an index on the first characters of play_list only', [{ column: 'play_list', nonUnique: 1, subPart: 32 }]],
+]) {
+  test(`idx_playlist_play_list changed to ${shape} is kept, and the plain duplicate is still dropped`, async () => {
+    const db = fakeDb({
+      indexes: {
+        'playlist.play_list': PLAIN_PLAY_LIST,
+        'playlist.idx_playlist_play_list': columns,
+        'playlist.Uni_Playlist': [{ column: 'play_list', nonUnique: 0, subPart: null }, { column: 'sound_point', nonUnique: 0, subPart: null }],
+      },
+    });
+    const changed = await ensureQueryIndexes(db, { log: silentLog() });
+    assert.ok(changed.includes('playlist.play_list'));
+    assert.ok(!changed.includes('playlist.idx_playlist_play_list'));
+    assert.deepEqual(db.ddl, [...ADDS, DROPS[0]]);
+  });
+}
+
+test('a duplicate index whose shape cannot be read is kept', async () => {
+  const db = fakeDb({ emptyShapeRows: true });
+  assert.deepEqual(await ensureQueryIndexes(db, { log: silentLog() }), ['sound_link.add_time', 'sound_link.artist_id', 'sound_play_history.play_date']);
   assert.deepEqual(db.ddl, ADDS);
 });
 

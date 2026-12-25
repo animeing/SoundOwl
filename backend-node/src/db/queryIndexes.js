@@ -6,8 +6,11 @@ const ER_CANT_DROP_FIELD_OR_KEY = 1091;
  * 新規の DB は schema SQL（parts/setup/db/soundowl_table_mysql.sql）で同じ形に作るため、
  * ここでは今の形と違う時だけ変えます。
  * - add: 索引が無い時だけ足す。
- * - drop: 索引があり、代わりに同じ列を先頭に持つ索引（coveredBy）がある時だけ消す。
- *   外部キーは先頭列が同じ索引があれば満たされるため、coveredBy が無い DB では消さない。
+ * - drop: 索引が schema SQL どおりの形（UNIQUE でない、column だけの1列、先頭だけの索引でもない）で、
+ *   代わりに同じ列を先頭に持つ索引（coveredBy）がある時だけ消す。
+ *   同じ名前でも複合索引や UNIQUE 索引に変えてある DB では、一意性や別の絞り込みを支えている
+ *   かもしれないため消さない。外部キーは先頭列が同じ索引があれば満たされるため、coveredBy が
+ *   無い DB でも消さない。
  */
 const QUERY_INDEX_CHANGES = Object.freeze([
   {
@@ -36,6 +39,7 @@ const QUERY_INDEX_CHANGES = Object.freeze([
     action: 'drop',
     table: 'playlist',
     index: 'play_list',
+    column: 'play_list',
     coveredBy: { index: 'Uni_Playlist', column: 'play_list' },
     ddl: 'ALTER TABLE playlist DROP INDEX play_list',
   },
@@ -43,6 +47,7 @@ const QUERY_INDEX_CHANGES = Object.freeze([
     action: 'drop',
     table: 'playlist',
     index: 'idx_playlist_play_list',
+    column: 'play_list',
     coveredBy: { index: 'Uni_Playlist', column: 'play_list' },
     ddl: 'ALTER TABLE playlist DROP INDEX idx_playlist_play_list',
   },
@@ -84,6 +89,19 @@ async function leadingColumnIndexExists(db, table, { index, column }) {
 }
 
 /**
+ * 消す索引が、schema SQL で重複していた形（UNIQUE でない、column だけの1列、列全体）のままかを確かめます。
+ * @returns {Promise<boolean>} その形のままなら true。
+ */
+async function isPlainSingleColumnIndex(db, table, index, column) {
+  const [rows] = await db.query(
+    'SELECT COUNT(*) AS count, SUM(NON_UNIQUE = 1 AND SEQ_IN_INDEX = 1 AND COLUMN_NAME = ? AND SUB_PART IS NULL) AS matching ' +
+    'FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?',
+    [column, table, index],
+  );
+  return Number(rows?.[0]?.count) === 1 && Number(rows?.[0]?.matching) === 1;
+}
+
+/**
  * 1つの変更を、今の DB の形を見てから当てます。
  * @returns {Promise<boolean>} DB を変えた時は true。
  */
@@ -96,8 +114,14 @@ async function applyChange(db, change) {
   if (change.action === 'add' ? exists : !exists) {
     return false;
   }
-  if (change.action === 'drop' && !await leadingColumnIndexExists(db, change.table, change.coveredBy)) {
-    return false;
+  if (change.action === 'drop') {
+    // 同じ名前でも形を変えてある索引や、外部キーを代わりに支える索引が無い DB では消さない。
+    if (!await isPlainSingleColumnIndex(db, change.table, change.index, change.column)) {
+      return false;
+    }
+    if (!await leadingColumnIndexExists(db, change.table, change.coveredBy)) {
+      return false;
+    }
   }
   try {
     await db.query(change.ddl);
