@@ -47,7 +47,7 @@
   "rationale": "所有者が #561 の対応を依頼し、WebSocket も合わせて塞ぐよう求めた。下書きの3案のうち、普段の使い方を設定不要のまま保てる『家庭内の名前に限る』案を採った。IP・localhost・設定した名前だけに絞る案は soundowl.lan などで開いている人に必ず設定を求めるため採らなかった。",
   "comparison_result": "変更前は、あて先の名前が公開のドメイン名でも、送信元と同じホスト名なら HTTP API と WebSocket が要求を処理し、フロントエンドのサーバーは確認をしていなかった。変更後は3か所とも、家庭内の名前と許可一覧の名前以外をあて先にした要求を 403 で断る。バックエンドの全単体試験と origin の網羅率（C0/C1 100%）、フロントエンドのサーバーの試験（100%）が手元で通った。",
   "unresolved": [],
-  "next_check": "CI の契約テスト・実DBの画面試験（別ホスト名のページは .test の名前で開く）・レイアウト回帰が、あて先の名前の確認を足しても通ることを PR で確認する。",
+  "next_check": "本PRの確認は completion に記録した。受け付ける名前の規則を変えるときは、originPolicy.js と frontend/hostPolicy.js の両方と README を合わせて直す。",
   "evidence": [
     {
       "kind": "code",
@@ -69,5 +69,41 @@
       "reference": "frontend/tests/host-policy.unit.mjs",
       "finding": "フロントエンドのサーバーが同じ規則で受け付け・断ること、CORS_ALLOW_ORIGINS のホスト名を受け付けることを確認する。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "#561 の対応（あて先の名前を確かめ、家庭内の名前と許可一覧の名前だけを受け付ける）",
+        "delivered": "originPolicy.js に isAllowedHost を足して送信元確認の最初に行い、HTTP API の入口で、家庭内の名前でも許可一覧の名前でもないあて先への要求を 403 で断るようにした。",
+        "evidence": "origin-policy.test.js で受け付ける名前・断る名前と、実サーバーが公開のドメイン名あての要求を handler を呼ばずに 403 で断ることを確認した。CI の Backend Contract の contract ジョブ（run 51780719304 job 160079303692）で origin の網羅率 C0/C1 100% と全単体試験 227 件の成功を確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "#566 の WebSocket の送信元確認も同じ手口で塞ぐ（コーディネーター経由の所有者の依頼）",
+        "delivered": "WebSocket の接続時の確認は同じ isAllowedOrigin を使うため、あて先の名前の確認も効く。",
+        "evidence": "websocket-origin.test.js で、公開のドメイン名あての接続を Origin の有無にかかわらず 403 で断ることを確認した。実DB・実ブラウザの E2E（同じジョブ）で、同じホストからは WebSocket が開き、別ホスト名からは断られることも成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "フロントエンドのサーバー（Backend Server の向き先の保存など）も同じ対象として塞ぐ",
+        "delivered": "frontend/hostPolicy.js を足し、server.js の入口で同じ規則であて先の名前を確かめる。公開のドメイン名で開く場合のため、docker-compose で CORS_ALLOW_ORIGINS をフロントエンドにも渡す。",
+        "evidence": "host-policy.unit.mjs で規則と実サーバーの 403／200 を確認し、CI の webpack ジョブ（run 51780719301 job 160079304194）で hostPolicy.js の C0/C1 100% を確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "普段の使い方（IP や家庭内の名前で開く、同じホストのポート違い）を壊さない",
+        "delivered": "IP アドレス・localhost・ドットの無い名前・家庭内向けの接尾辞は設定なしで受け付ける。CI の別ホスト名の試験が使う .test も予約名として受け付ける。",
+        "evidence": "実DB・実ブラウザの E2E 10 件（origin-check-real-db.e2e.mjs 6 件を含む）がすべて成功し、レイアウト回帰（Windows Chromium・Ubuntu Firefox）も基準画像の変更なしで成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "公開の名前に見えるが家庭内の接尾辞を含む名前（lan.example.com など）や末尾のドット、IPv6、Host ヘッダーの無い要求・読めない Host、許可一覧の名前、CORS の判定や E2E の別ホスト名への影響を反証した。",
+      "finding": "接尾辞は末尾一致で判定するため lan.example.com や local. で終わる名前は断られた。末尾のドット付きの家庭内の名前と角かっこ付きの IPv6 は受け付けた。Host の無い要求は判定せず、読めない Host は断った。E2E の別ホスト名は .test を予約名として受け付けないと画面自体が開けなかった。",
+      "response": ".test を受け付ける接尾辞に加え、理由をコメントに書いた。それ以外の反証は単体テストに入れて固定した。",
+      "verified_against_source": "originPolicy.js・httpServer.js・statusWebSocket.js・frontend/server.js・hostPolicy.js の差分、origin-check-real-db.e2e.mjs の別ホスト名の設定、CI の contract・webpack・layout-regression のログを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
