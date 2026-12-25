@@ -5,13 +5,19 @@ name: Frontend Layout Regression
 # マージ条件には frontend-layout-regression だけを指定する。
 # 必須チェックとして毎回結果が出るように、対象ファイルの判定はワークフローの
 # paths ではなく plan ジョブで行い、対象外の PR では比較ジョブを飛ばして成功にする。
+# 判定の中身は frontend/tests/scripts/layout-ci-jobs.mjs にあり、layout-unit ジョブで単体テストする。
 on:
   pull_request:
     branches: ["main"]
 
+# 同じPRに新しい commit を push したら、古い実行を止めてランナーを空ける。
+# 止めた実行でも集約ジョブは if: always() で動き、失敗として残る（スキップ扱いで成功にならない）。
+concurrency:
+  group: frontend-layout-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   plan:
@@ -19,8 +25,13 @@ jobs:
     outputs:
       run: ${{ steps.changes.outputs.run }}
       viewports: ${{ steps.viewports.outputs.viewports }}
+      targets: ${{ steps.targets.outputs.targets }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # 変更ファイルの判定を、この実行が検査するコミットで行うため履歴を取得する（ファイル本体は取らない）。
+          fetch-depth: 0
+          filter: blob:none
 
       - uses: actions/setup-node@v7
         with:
@@ -29,63 +40,40 @@ jobs:
       - name: Detect layout-related changes
         id: changes
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # 以前のワークフローの paths と同じ対象。
-          is_layout_path() {
-            case "$1" in
-              frontend/*|css/*|img/*|index.html|manifest.json|.github/workflows/frontend-layout.yml) return 0 ;;
-            esac
-            return 1
-          }
-          run=false
-          if [ "${CHANGED_FILES:-0}" -ge 3000 ]; then
-            # 一覧APIで全件を取れない大きさなので、比較を省かない。
-            run=true
-          else
-            page=1
-            while :; do
-              json=$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}")
-              while IFS= read -r file; do
-                if [ -n "$file" ] && is_layout_path "$file"; then
-                  run=true
-                fi
-              done < <(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$json")
-              if [ "$(jq length <<<"$json")" -lt 100 ]; then
-                break
-              fi
-              page=$((page + 1))
-            done
-          fi
-          echo "run=${run}" >> "$GITHUB_OUTPUT"
-          echo "Layout-related changes: ${run}"
+          # イベント時点の base と head の差分で判定する。後から push された commit の一覧を見ないようにするため。
+          git diff --no-renames --name-only -z "${BASE_SHA}...${HEAD_SHA}" \
+            | node frontend/tests/scripts/layout-ci-jobs-cli.mjs changes
+          cat "$GITHUB_OUTPUT"
 
       - name: List viewports to run in parallel
         id: viewports
-        run: |
-          node --input-type=module -e '
-            import fs from "node:fs";
-            import { VIEWPORTS, selectViewports } from "./frontend/tests/layout-regression-config.mjs";
-            const sizes = VIEWPORTS.map((viewport) => `${viewport.width}x${viewport.height}`);
-            // 各ジョブの絞り込みがちょうど1サイズを選び、全サイズを漏れなく覆うことを確かめる。
-            const covered = new Set();
-            for (const size of sizes) {
-              const selected = selectViewports(size);
-              if (selected.length !== 1) {
-                throw new Error(`Viewport filter ${size} selects ${selected.length} viewports`);
+        run: node frontend/tests/scripts/layout-ci-jobs-cli.mjs viewports
+
+      - name: List browsers to run in parallel
+        id: targets
+        env:
+          LAYOUT_TARGETS: |
+            [
+              {
+                "os": "windows-latest",
+                "browser": "chromium",
+                "label": "windows-chromium",
+                "baseline_dir": "frontend/tests/layout-baselines",
+                "exclude_routes": ""
+              },
+              {
+                "os": "ubuntu-24.04",
+                "browser": "firefox",
+                "label": "ubuntu-firefox",
+                "baseline_dir": "frontend/tests/layout-baselines/ubuntu-firefox",
+                "exclude_routes": "sound-sculpt-debug"
               }
-              covered.add(selected[0].name);
-            }
-            if (covered.size !== VIEWPORTS.length) {
-              throw new Error("Viewport filters do not cover every configured viewport");
-            }
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `viewports=${JSON.stringify(sizes)}\n`);
-            console.log(`Viewports: ${sizes.join(", ")}`);
-          '
+            ]
+        run: echo "targets=$(jq -c . <<<"$LAYOUT_TARGETS")" >> "$GITHUB_OUTPUT"
 
   layout-unit:
     needs: plan
@@ -117,6 +105,9 @@ jobs:
       - name: Test equalizer state and gain restoration
         run: node --test tests/equalizer.unit.mjs
 
+      - name: Test layout CI job planning and result checks
+        run: npm run test:layout-ci-jobs
+
   layout-regression:
     name: layout-regression (${{ matrix.target.label }}, ${{ matrix.viewport }})
     needs: plan
@@ -125,17 +116,7 @@ jobs:
       fail-fast: false
       matrix:
         viewport: ${{ fromJSON(needs.plan.outputs.viewports) }}
-        target:
-          - os: windows-latest
-            browser: chromium
-            label: windows-chromium
-            baseline_dir: frontend/tests/layout-baselines
-            exclude_routes: ""
-          - os: ubuntu-24.04
-            browser: firefox
-            label: ubuntu-firefox
-            baseline_dir: frontend/tests/layout-baselines/ubuntu-firefox
-            exclude_routes: sound-sculpt-debug
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: ${{ matrix.target.os }}
     timeout-minutes: 60
     defaults:
@@ -210,68 +191,52 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        if: needs.plan.outputs.run == 'true'
 
       - uses: actions/setup-node@v7
-        if: needs.plan.outputs.run == 'true'
         with:
           node-version: "26"
 
       - name: Download layout summaries
         if: needs.plan.outputs.run == 'true'
-        # 表を作るためだけの取得。合否は最後のステップで各ジョブの結果から決める。
+        # 取得に失敗しても、次のステップが届かなかった結果として数えて失敗にする。
         continue-on-error: true
         uses: actions/download-artifact@v7
         with:
           pattern: frontend-layout-summary-*
           path: layout-summaries
 
+      - name: Count layout results that were not received
+        id: missing
+        if: needs.plan.outputs.run == 'true'
+        env:
+          LAYOUT_TARGETS: ${{ needs.plan.outputs.targets }}
+          LAYOUT_VIEWPORTS: ${{ needs.plan.outputs.viewports }}
+        run: node frontend/tests/scripts/layout-ci-jobs-cli.mjs missing layout-summaries
+
       - name: Publish combined layout difference tables
         if: needs.plan.outputs.run == 'true'
+        env:
+          LAYOUT_TARGETS: ${{ needs.plan.outputs.targets }}
         run: |
           set -euo pipefail
-          mkdir -p layout-summaries
-          labels=$(find layout-summaries -mindepth 1 -maxdepth 1 -type d -name 'frontend-layout-summary-*' -printf '%f\n' \
-            | sed -E 's/^frontend-layout-summary-//; s/-[0-9]+x[0-9]+$//' | sort -u)
-          if [ -z "$labels" ]; then
-            echo "No layout summaries were uploaded."
-            exit 0
-          fi
-          for label in $labels; do
+          for label in $(jq -r '.[].label' <<<"$LAYOUT_TARGETS"); do
             dir="layout-combined/${label}"
             mkdir -p "$dir"
             for source in layout-summaries/frontend-layout-summary-"${label}"-*; do
-              cp -r "$source" "$dir/"
+              if [ -d "$source" ]; then
+                cp -r "$source" "$dir/"
+              fi
             done
-            SOUNDOWL_LAYOUT_LABEL="$label" node frontend/tests/scripts/publish-layout-summary.mjs "$dir" "layout-combined/${label}.md"
+            # 表は一度ファイルに書き、成果物名の案内を表示サイズ付きに直してから Step Summary に載せる。
+            env -u GITHUB_STEP_SUMMARY SOUNDOWL_LAYOUT_LABEL="$label" \
+              node frontend/tests/scripts/publish-layout-summary.mjs "$dir" "layout-combined/${label}.md"
+            node frontend/tests/scripts/layout-ci-jobs-cli.mjs fix-artifact-hint "$label" "layout-combined/${label}.md"
+            cat "layout-combined/${label}.md" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Require every layout job to pass
+        if: always()
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          plan=$(jq -r '.plan.result' <<<"$NEEDS")
-          run=$(jq -r '.plan.outputs.run // ""' <<<"$NEEDS")
-          unit=$(jq -r '."layout-unit".result' <<<"$NEEDS")
-          regression=$(jq -r '."layout-regression".result' <<<"$NEEDS")
-          echo "plan=${plan} run=${run} layout-unit=${unit} layout-regression=${regression}"
-          if [ "$plan" != "success" ]; then
-            echo "::error::The plan job did not succeed."
-            exit 1
-          fi
-          if [ "$run" = "true" ]; then
-            if [ "$unit" != "success" ] || [ "$regression" != "success" ]; then
-              echo "::error::At least one layout job did not succeed."
-              exit 1
-            fi
-          elif [ "$run" = "false" ]; then
-            if [ "$unit" != "skipped" ] || [ "$regression" != "skipped" ]; then
-              echo "::error::Layout jobs ran although no layout-related files changed."
-              exit 1
-            fi
-            echo "No layout-related files changed, so the layout comparison was not needed."
-          else
-            echo "::error::The plan job did not decide whether to run the layout comparison."
-            exit 1
-          fi
+          MISSING: ${{ steps.missing.outputs.missing }}
+        run: node frontend/tests/scripts/layout-ci-jobs-cli.mjs verdict
