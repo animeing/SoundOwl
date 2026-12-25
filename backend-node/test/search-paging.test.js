@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 import { createApiHandlers } from '../src/api/handlers.js';
 import { SEARCH_PAGE_SIZE_DEFAULT, SEARCH_PAGE_SIZE_MAX, parseSearchPage } from '../src/api/searchPaging.js';
 import { SoundCatalogRepository } from '../src/db/repositories/soundCatalogRepository.js';
+import { SoundOwlRepository } from '../src/db/soundOwlRepository.js';
 
 // #477: 検索 API は1回に決まった件数までしか返さず、limit・offset で続きを読む。
 
@@ -55,4 +56,10 @@ test('searchSounds asks the DB for one page in an order that does not change bet
   const [sql, params] = query.mock.calls[0];
   assert.match(sql, /CHAR_LENGTH\(album_title\), sound_hash\s+LIMIT \? OFFSET \?/);
   assert.deepEqual(params, ['%word%', '%word%', '%word%', 'word', 'word', 'word', 100, 200]);
+});
+
+test('SoundOwlRepository passes the page through to the sound catalog', async () => {
+  const query = vi.fn(async () => [[]]);
+  await new SoundOwlRepository({ query }).searchSounds('word', { limit: 5, offset: 10 });
+  assert.deepEqual(query.mock.calls[0][1].slice(-2), [5, 10]);
 });
