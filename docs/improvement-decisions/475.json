@@ -1,0 +1,97 @@
+{
+  "title": "#475 新着・アーティストの曲・再生履歴の一覧で使う索引を足し、playlist の重複した索引を消す",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#475（要検討）の採否を、合成データでの実測をもとに採用へ進めた理由を残す。実行時には読み込まない。",
+  "baseline": "main / 0318e8615b716072b718352004108de6e5ec3af9",
+  "concern": "新着の曲（sound_link を add_time の新しい順）、アーティストの曲一覧（sound_link を artist_id で絞る）、再生履歴の一覧（v_history を play_date の新しい順に1ページずつ）は、対応する索引が無いため、開くたびに曲や再生履歴の全件を読んで並べ替える。曲数と再生回数が増えるほど一覧を開く待ち時間が延びる。playlist には play_list だけの索引が2つあり、どちらも Uni_Playlist (play_list, sound_point) の先頭列と同じため、プレイリストを書き換えるたびに使われない索引を2つ更新している。",
+  "existing": {
+    "behavior": "sound_link の索引は sound_hash（一意）、play_count、album_hash(64)、album_title・artist_name・lyrics・data_link の先頭768文字。sound_play_history は日別のパーティションで、索引は主キー (id, play_date) と sound_hash。playlist は主キー、Uni_Playlist、play_list、sound_hash、idx_playlist_play_list。album_hash(64) は #534 の作業で、新規 DB は schema SQL、既存 DB は起動時の ensureSoundLinkAlbumIndex で足している。",
+    "reason_checked": "parts/setup/db/soundowl_table_mysql.sql、backend-node/src/db/repositories の各クエリ（soundCatalogRepository・albumRepository・artistRepository・historyRepository・playlistRepository・metricsRepository）、soundLinkIndexes.js とその単体テスト、playHistoryPartitions.js、server.js の起動時保守、CI の mariadb.yml と backend-contract.yml を確認した。",
+    "intent": "play_list の索引が2つある理由を示すコメントや履歴は無く、外部キー playlist_ibfk_2 のために足したものが重なったと推定する（意図は未確認）。外部キーは Uni_Playlist の先頭列で満たされることを実 DB で確かめた。sound_play_history の主キーが (id, play_date) なのは日別パーティションの条件のためで、play_date の順に読む索引の役は持たない。"
+  },
+  "keep_current": "変更しなければ索引の容量と登録時の書き込みは増えない。曲が数千曲・履歴が数万件の規模なら一覧の待ちは数十ミリ秒で、体感しにくい可能性がある。",
+  "scenarios": {
+    "used": {
+      "current": "新着・アーティストの曲・再生履歴の一覧は、開くたびに全件を読んで並べ替える。",
+      "proposed": "sound_link に add_time と artist_id(64)、sound_play_history に play_date の索引を足し、必要な行だけを索引の順に読む。playlist の重複した索引2つを消す。",
+      "tradeoff": "曲の登録時に sound_link の索引2つ、再生のたびに履歴の索引1つの更新が増える。合成データで3万曲の一括登録が 0.64 秒から 0.86 秒になり、容量は3万曲あたり約4MB増えた。playlist の書き込みは索引2つ分減る。"
+    },
+    "unused": {
+      "current": "一覧を開かなければ読み込みは起きない。",
+      "proposed": "読み込みは変わらない。",
+      "tradeoff": "一覧を使わない利用でも、曲の登録と再生のたびに索引の更新と容量の負担は残る。"
+    },
+    "first": {
+      "current": "既存の DB は今の索引のまま起動する。",
+      "proposed": "新規の DB は schema SQL で索引を作る。既存の DB は起動時に ensureQueryIndexes が information_schema を見て、無い索引を足し、Uni_Playlist がある時だけ重複を消す。",
+      "tradeoff": "既存の DB では更新後の最初の起動で索引を作る時間がかかる。合成データ（3万曲・履歴15万件・パーティション約400）で3つの追加と2つの削除が計約1.3秒だった。InnoDB の索引追加は表を作り直さないため、その間も曲の再生・登録は止まらない。"
+    },
+    "reuse": {
+      "current": "毎回全件を読む。",
+      "proposed": "2回目以降の起動では information_schema を読むだけで何もしない。一覧は毎回索引で読む。",
+      "tradeoff": "起動のたびに information_schema への問い合わせが最大11本増える。"
+    },
+    "failure": {
+      "current": "索引が無いので索引の失敗は起きない。",
+      "proposed": "1つの変更が失敗しても、警告を記録して残りの変更を続け、起動は止めない。索引が無いままでもクエリの結果は変わらず、速さだけが今と同じになる。Uni_Playlist が無い DB では外部キーを壊さないよう重複を消さない。",
+      "tradeoff": "失敗はサーバーのログにしか出ず、画面では分からない。次の起動でもう一度試す。"
+    },
+    "concurrent": {
+      "current": "該当しない。",
+      "proposed": "同時に起動した別の backend が先に足した・消した場合は、重複名（1061）・消せない（1091）のエラーを成功として扱う。実 DB で2つ同時に呼び、一方だけが変更してエラーが出ないことを確かめた。日別パーティションの追加とは DB のメタデータロックで順番になる。",
+      "tradeoff": "索引の追加中に同じ表へ ALTER を出す処理（日別パーティションの追加、保持期間のイベント）は、追加が終わるまで待つ。"
+    }
+  },
+  "costs": "起動時保守のモジュール1つ（変更の一覧と当て方）、その単体テスト11件と C0/C1 100% の確認、schema SQL の索引4行、CI の初期 SQL 検査と既存 DB の再現・修復の検査を保守する。索引の分だけ曲の登録と再生時の書き込み、容量が増える。",
+  "decision": "adopt",
+  "performance_claim": true,
+  "rationale": "MariaDB 11.8 の合成データ（曲3万・アルバム3千・アーティスト1500・再生履歴15万件を日別パーティション約400に分割）で、新着 17.7ms→0.5ms、アーティストの曲 27.6ms→0.3ms、再生履歴の1ページ目 55ms→3.1ms、OFFSET 5000 のページ 118ms→27ms になった。書き込みの増加は曲の一括登録で3万曲あたり約0.2〜0.4秒で、曲の登録に含まれるファイル読み込みや解析より小さい。重複した索引の削除は結果も使う索引（Uni_Playlist）も変わらない。",
+  "comparison_result": "変更前は3つの一覧が全件読み込みと並べ替え（EXPLAIN の type=ALL または index、filesort）だった。変更後は EXPLAIN で新着が add_time の順読み（rows=100）、アーティストの曲が ref（rows=20）、再生履歴が play_date の順読み（rows=50）になった。プレイリストの読み込みは重複削除の前後とも Uni_Playlist を使う。検索の部分一致（LIKE '%語%'）とアルバムの再生数順の集計は索引では速くならないため対象外にした（検索は #477 と重なる）。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "parts/setup/db/soundowl_table_mysql.sql、backend-node/src/db/repositories/*.js @ 0318e86",
+      "finding": "add_time・sound_link.artist_id・play_date に索引が無く、playlist の play_list の索引が2つ重複している。lyrics・album_title・artist_name の先頭768文字の索引を使うクエリは見当たらないが、今回は消さない。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "MariaDB 11.8 を docker で起動し、合成データで ANALYZE FORMAT=JSON の r_total_time_ms を3回測った中央値（作業者の手元、実データではない）",
+      "finding": "新着 17.7→0.5ms、アーティストの曲 27.6→0.3ms、再生履歴1ページ目 55→3.1ms、OFFSET 5000 118→27ms。3万曲の一括 INSERT は 0.64→0.86 秒、索引の容量は3万曲で約4MB増。索引の追加と削除は計約1.3秒。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/query-indexes.test.js（ローカル vitest、C0/C1 100%）",
+      "finding": "既存 DB への追加と削除、変更不要の DB、初期設定前の DB、外部キーを支える索引が無い時に消さないこと、同時起動のエラー、1つの失敗で残りを続けること、schema SQL との一致を確認した。"
+    },
+    {
+      "kind": "test",
+      "reference": "手元の MariaDB 11.8 と 10.5",
+      "finding": "11.8 で以前の形の DB に ensureQueryIndexes を2つ同時に当て、片方だけが変更し、外部キーが残ることを確かめた。10.5 で schema SQL を流し、新しい索引があり重複が無いことを確かめた。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "#475 の案A：新着・アーティストの曲・再生履歴の一覧で使う索引3つを足し、playlist の重複した索引2つを消す",
+        "delivered": "schema SQL に add_time・artist_id(64)・play_date の索引を足して重複2つを消し、既存の DB には起動時の ensureQueryIndexes で同じ形にするようにした。",
+        "evidence": "query-indexes.test.js がローカルで成功（C0/C1 100%）。手元の MariaDB 11.8 で既存 DB の修復、10.5 で schema SQL を確認した。CI の契約テストと MariaDB 初期 SQL テストで同じ確認を行う。",
+        "status": "met"
+      },
+      {
+        "requested": "テストは既存 CI に組み込み、実装箇所の C0/C1 100% を目指す",
+        "delivered": "test:coverage:query-index を backend-contract.yml に足し、既存 DB の再現・修復の検査を契約テストに、初期 SQL の索引の検査を mariadb.yml に足した。",
+        "evidence": "ローカルで npm run test:coverage:query-index が Statements・Branches・Functions・Lines すべて 100%。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "重複した索引を消すと外部キーが壊れないか、Uni_Playlist が無い古い DB で消してしまわないか、パーティション表への索引追加が日別パーティションの追加や保持期間のイベントと衝突しないか、同時起動で失敗しないか、索引が書き込みを遅くしすぎないか、検索や集計まで速くなると誤って言っていないかを反証した。",
+      "finding": "外部キーは Uni_Playlist の先頭列で満たされ、実 DB で消した後も残った。Uni_Playlist が無ければ消さない分岐を入れた。パーティション表への ALTER はメタデータロックで順番になる。同時に2つ当てても一方だけが変更した。書き込み増は一括登録で3万曲あたり 0.2〜0.4 秒。検索の部分一致とアルバム再生数順の集計は合成データでも索引を使わないことを確認した。",
+      "response": "削除は coveredBy の先頭列を確かめてから行うようにし、その分岐を単体テストした。検索と集計は対象外と明記した。使われていない先頭768文字の索引の削除は案Bとして今回は行わない。",
+      "verified_against_source": "schema SQL、各リポジトリのクエリ、server.js の起動時保守、CI の2つのワークフローを照合し、手元の MariaDB 11.8・10.5 と vitest で確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
