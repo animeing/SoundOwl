@@ -3,31 +3,31 @@
     <v-card class="allowed-origins-card box" style="background: inherit;" role="group" aria-label="Allowed Origins">
       <v-card-title>Allowed Origins</v-card-title>
       <v-card-text class="pt-0">
-        <v-divider class="mb-4" />
-        <p class="text-caption mb-4">
+        <v-divider class="allowed-origins-divider" />
+        <p class="text-caption allowed-origins-caption">
           The backend accepts requests from pages at these origins. With * in CORS_ALLOW_ORIGINS, pages on the same host name as the backend are also accepted.
         </p>
-        <p class="text-caption mb-4 allowed-origins-page">This page: {{ pageOrigin }}</p>
+        <p class="text-caption allowed-origins-caption allowed-origins-page">This page: {{ pageOrigin }}</p>
 
-        <p v-if="loadFailed" class="text-caption text-error mb-4 allowed-origins-load-error" role="alert">
+        <p v-if="loadFailed" class="text-caption text-error allowed-origins-caption allowed-origins-load-error" role="alert">
           Could not load the allowed origins. If this page and the backend use different host names, add {{ pageOrigin }} to CORS_ALLOW_ORIGINS in .env and restart the backend.
         </p>
 
         <template v-else>
-          <div class="text-subtitle-1">From CORS_ALLOW_ORIGINS</div>
-          <div class="d-flex flex-wrap ga-2 mt-2 mb-4 allowed-origins-environment">
+          <div class="text-subtitle-1 allowed-origins-heading">From CORS_ALLOW_ORIGINS</div>
+          <div class="d-flex flex-wrap allowed-origins-environment">
             <v-chip v-for="origin in environment" :key="origin" size="small" label>
               {{ origin === '*' ? '* (same host name)' : origin }}
             </v-chip>
             <span v-if="environment.length === 0" class="text-caption">None</span>
           </div>
 
-          <div class="text-subtitle-1">Added here</div>
-          <p class="text-caption mb-2">Saved by the backend in allowed-origins.json and kept after a restart.</p>
+          <div class="text-subtitle-1 allowed-origins-heading">Added here</div>
+          <p class="text-caption allowed-origins-note">Saved by the backend in allowed-origins.json and kept after a restart.</p>
           <div
             v-for="entry in entries"
             :key="entry.id"
-            class="d-flex align-start ga-2 allowed-origins-entry"
+            class="d-flex align-start allowed-origins-entry"
           >
             <v-text-field
               v-model="entry.origin"
@@ -42,15 +42,15 @@
             <v-btn
               icon="mdi-delete"
               variant="text"
-              class="mt-2"
+              class="allowed-origin-remove"
               :aria-label="`Remove ${entry.origin || 'empty origin'}`"
               :disabled="locked"
               @click="removeEntry(entry.id)"
             />
           </div>
-          <p v-if="entries.length === 0" class="text-caption mb-2 allowed-origins-empty">No origins added here.</p>
+          <p v-if="entries.length === 0" class="text-caption allowed-origins-note allowed-origins-empty">No origins added here.</p>
 
-          <div class="d-flex flex-wrap ga-2 mt-2">
+          <div class="d-flex flex-wrap allowed-origins-actions">
             <v-btn
               color="fixed-dark-surface"
               style="color: rgb(var(--v-theme-on-fixed-dark-surface));"
@@ -235,8 +235,52 @@ function showMessage(text) {
 </script>
 
 <style scoped>
+/*
+ * 余白は scoped CSS で付ける。css/style.css の古いリセットがレイヤーの外で margin・padding を 0 にするため、
+ * Vuetify の余白のクラス（mb-4・ga-2 など）が効かない（除外パスの欄と同じ扱い）。
+ */
+.allowed-origins-divider {
+  margin-bottom: 16px;
+}
+
+.allowed-origins-caption {
+  margin-bottom: 8px;
+}
+
+.allowed-origins-heading {
+  margin-top: 8px;
+}
+
+.allowed-origins-environment {
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+
+.allowed-origins-note {
+  margin-bottom: 8px;
+}
+
+.allowed-origins-entry {
+  gap: 8px;
+}
+
 /* 欄の長い入力で削除ボタンが押し出されないよう、入力欄を縮められるようにする（Vuetify に min-width のクラスが無いため）。 */
 .allowed-origin-input {
   min-width: 0;
+}
+
+/* 他の設定欄（SettingFormComponent の .settings-field）と同じく、ラベルと入力が重ならないよう入力の上を空ける。 */
+.allowed-origin-input :deep(.v-field--variant-filled.v-field--active .v-field__input) {
+  padding-top: 24px;
+}
+
+/* 削除ボタンを入力欄の高さの中ほどにそろえる。 */
+.allowed-origin-remove {
+  margin-top: 8px;
+}
+
+.allowed-origins-actions {
+  gap: 8px;
+  margin-top: 8px;
 }
 </style>
