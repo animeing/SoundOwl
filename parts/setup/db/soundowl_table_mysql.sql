@@ -64,9 +64,7 @@ CREATE TABLE `playlist` (
   `sound_hash` varchar(255) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `Uni_Playlist` (`play_list`,`sound_point`),
-  KEY `play_list` (`play_list`),
   KEY `sound_hash` (`sound_hash`),
-  KEY `idx_playlist_play_list` (`play_list`),
   CONSTRAINT `playlist_ibfk_1` FOREIGN KEY (`sound_hash`) REFERENCES `sound_link` (`sound_hash`) ON DELETE CASCADE,
   CONSTRAINT `playlist_ibfk_2` FOREIGN KEY (`play_list`) REFERENCES `playlist_data` (`play_list`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=1743 DEFAULT CHARSET=utf8mb4;
@@ -112,7 +110,9 @@ CREATE TABLE `sound_link` (
   `bpm` decimal(5,1) DEFAULT NULL,
   UNIQUE KEY `sound_hash` (`sound_hash`),
   KEY `play_count` (`play_count`),
+  KEY `add_time` (`add_time`),
   KEY `album_hash` (`album_hash`(64)),
+  KEY `artist_id` (`artist_id`(64)),
   KEY `album_title` (`album_title`(768)),
   KEY `artist_name` (`artist_name`(768)),
   KEY `lyrics` (`lyrics`(768)),
@@ -130,7 +130,8 @@ CREATE TABLE `sound_play_history` (
   `sound_hash` varchar(255) NOT NULL,
   `play_date` datetime NOT NULL,
   PRIMARY KEY (`id`, `play_date`),
-  KEY `sound_hash` (`sound_hash`)
+  KEY `sound_hash` (`sound_hash`),
+  KEY `play_date` (`play_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 PARTITION BY RANGE (TO_DAYS(`play_date`)) (
   PARTITION p_initial VALUES LESS THAN (TO_DAYS('2023-01-01')) ENGINE = InnoDB
