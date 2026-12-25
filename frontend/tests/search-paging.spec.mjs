@@ -176,7 +176,9 @@ test('a song added with Play Next while waiting at the end of the loaded songs p
   await expect.poll(() => requests.length).toBe(2);
   await page.locator('.audio-controller-bar .control-button[data-hint="Next"]').click();
   // 続きを待つ間に、ほかの曲を今の曲の次に足す（再生の順番の曲数は増えるが、今の曲は止まった曲のまま）。
+  // 「Play Next」は「Add to PlayList」の下の一覧にあり、Firefox では「Add to PlayList」に乗せないと出ない。
   await items(page).nth(5).locator('.audio-title').click({ button: 'right' });
+  await page.locator('.custom-context-menu:visible').getByText('Add to PlayList', { exact: true }).hover();
   await page.getByText('Play Next', { exact: true }).locator('visible=true').first().click();
   await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
   // 続きが届いたら、今の曲の次（足した曲）へ進む。
