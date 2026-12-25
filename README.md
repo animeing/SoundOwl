@@ -58,9 +58,10 @@ curl -X POST http://<server-ip>:3000/api/update_allowed_origins --data-urlencode
 
 - IP アドレス、`localhost`、`nas` のようなドットの無い名前
 - `.local` `.lan` `.home.arpa` `.internal` `.localhost` `.test` で終わる名前
-- `CORS_ALLOW_ORIGINS` と、設定画面や API で追加した送信元に書いたホスト名（フロントエンドのサーバーは `.env` の `CORS_ALLOW_ORIGINS` だけを読みます）
+- `CORS_ALLOW_ORIGINS` と、設定画面や API で追加した送信元に書いたホスト名（フロントエンドのサーバーは環境変数 `CORS_ALLOW_ORIGINS` だけを読みます。Docker Compose では `.env` の値が渡されます）
 
 `soundowl.example.com` のような公開のドメイン名で開く場合は、`.env` に `CORS_ALLOW_ORIGINS=*,http://soundowl.example.com` のように書いて起動し直してください。フロントエンドとバックエンドを別のドメイン名で開く場合は、両方の URL を書きます。
+Docker Compose を使わずに起動する場合（`npm start` など）は `.env` が読まれないので、フロントエンドとバックエンドの両方を起動する環境に、環境変数 `CORS_ALLOW_ORIGINS` を同じ値で設定してください。
 
 MariaDB（3306）と Redis（6379）は、サーバー自身からの管理・診断用に `127.0.0.1` だけへ公開します。家庭内の別の端末から直接接続する必要がある場合は、`docker-compose.override.yml` などで公開先を明示的に変更してください。
 
