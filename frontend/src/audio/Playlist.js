@@ -220,6 +220,11 @@ export class Playlist extends EventTarget {
       this._playPosition++;
       return nextAudioClip;
     }
+    // 続きを読んでいる検索の結果なら、ここは読み込みの区切りで終わりではない（#477）。
+    // 繰り返しでも先頭に戻らずに止め、続きが届いたら検索画面が続きを再生する。
+    if(this.owner?.continuesAfterEnd?.()) {
+      return null;
+    }
     if(this.loopMode === AudioLoopModeEnum.NON_LOOP) {
       return null;
     }

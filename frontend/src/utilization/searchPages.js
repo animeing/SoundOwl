@@ -109,6 +109,19 @@ export class SearchSession {
   }
 
   /**
+   * 再生の順番の最後の曲を聞き終えたときに、再生の順番（Playlist.next）が呼ぶ。続きがあれば読み始めて true を返す
+   * （読めなかった後でも、ここで読み直す）。true のとき、再生の順番は繰り返しでも先頭に戻らずに止まる。
+   * @returns {boolean} 検索結果の続きがあれば true。
+   */
+  continuesAfterEnd() {
+    if (!this.hasMore) {
+      return false;
+    }
+    this.fillQueue();
+    return true;
+  }
+
+  /**
    * ページを items に足す。再生の順番の持ち主がこの検索なら、再生の順番の末尾にも足し
    * （利用者が足したり消したりした曲はそのまま）、残りを読んでいなければ読み始める
    * （読めなかった後に画面から読めたときも、再生の順番を続けて伸ばす）。

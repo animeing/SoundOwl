@@ -257,3 +257,24 @@ test('playback resumes only when it stopped at the end of the last loaded song',
   assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: 40, previousLength: 100 }), false);
   assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: -1, previousLength: 0 }), false);
 });
+
+test('at the end of the loaded songs, continuesAfterEnd reads the rest when there is more, even after a failed read', async () => {
+  let failed = false;
+  const { searchSession, queue } = session(250, {
+    fail: (offset, limit) => {
+      if (!failed && limit === SEARCH_QUEUE_PAGE_SIZE) {
+        failed = true;
+        return true;
+      }
+      return false;
+    },
+  });
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items, searchSession);
+  await searchSession.fillQueue();
+  assert.equal(queue.items.length, 100);
+  assert.equal(searchSession.continuesAfterEnd(), true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(queue.items.length, 250);
+  assert.equal(searchSession.continuesAfterEnd(), false);
+});
