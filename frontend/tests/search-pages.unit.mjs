@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SEARCH_PAGE_SIZE, SEARCH_QUEUE_PAGE_SIZE, SearchResultPager, SearchSession } from '../src/utilization/searchPages.js';
+import { SEARCH_PAGE_SIZE, SEARCH_QUEUE_PAGE_SIZE, SearchResultPager, SearchSession, shouldResumeAfterQueueBoundary } from '../src/utilization/searchPages.js';
 
 /** 0 から count-1 までの数を結果とする検索。呼ばれた offset と limit を記録する。 */
 function fakeSearch(count) {
@@ -84,6 +84,7 @@ function session(count, { fail = () => false, delay = () => 0 } = {}) {
   const calls = [];
   const queue = fakeQueue();
   let appended = 0;
+  const extended = [];
   const searchSession = new SearchSession({
     fetchPage: async (offset, limit) => {
       calls.push([offset, limit]);
@@ -98,8 +99,11 @@ function session(count, { fail = () => false, delay = () => 0 } = {}) {
     onAppend: () => {
       appended += 1;
     },
+    onQueueExtended: (previousLength) => {
+      extended.push(previousLength);
+    },
   });
-  return { calls, queue, searchSession, appended: () => appended };
+  return { calls, queue, searchSession, appended: () => appended, extended };
 }
 
 test('SearchSession adds each page once, numbering items through the whole result', async () => {
@@ -179,12 +183,43 @@ test('after a failed fill, a page loaded for the list puts the result back on tr
   assert.deepEqual(calls, [[0, 100], [100, 200], [100, 100], [200, 200], [400, 200]]);
 });
 
-test('SearchSession works without an onAppend handler or an items array', async () => {
+test('SearchSession works without onAppend or onQueueExtended handlers or an items array', async () => {
+  const queue = fakeQueue();
   const searchSession = new SearchSession({
-    fetchPage: async () => ['a'],
+    fetchPage: async (offset, limit) => Array.from({ length: offset === 0 ? limit : 1 }, (_, index) => `${offset + index}`),
     toItem: (response) => response,
-    queue: fakeQueue(),
+    queue,
   });
   await searchSession.load();
-  assert.deepEqual(searchSession.items, ['a']);
+  assert.equal(searchSession.items.length, SEARCH_PAGE_SIZE);
+  queue.updatePlaylist(searchSession.items);
+  await searchSession.fillQueue();
+  assert.equal(queue.items.length, SEARCH_PAGE_SIZE + 1);
+});
+
+test('a search that was not played from does not take over a play order that only looks the same', async () => {
+  // 前の検索の結果（100曲）を再生中に、同じ100曲で始まる別の検索の一覧を下まで見る。
+  const { searchSession, queue, calls } = session(450);
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items);
+  await searchSession.load();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(queue.items.length, 100);
+  assert.deepEqual(calls, [[0, 100], [100, 100]]);
+});
+
+test('each time the play order grows, onQueueExtended gets the length before it grew', async () => {
+  const { searchSession, queue, extended } = session(450);
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items);
+  await searchSession.fillQueue();
+  assert.deepEqual(extended, [100, 300]);
+});
+
+test('playback resumes only when it stopped at the end of the last loaded song', () => {
+  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: 99, previousLength: 100 }), true);
+  // 利用者が止めた、途中の曲を再生している、まだ何も再生していない。
+  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: false, currentPosition: 99, previousLength: 100 }), false);
+  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: 40, previousLength: 100 }), false);
+  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: -1, previousLength: 0 }), false);
 });

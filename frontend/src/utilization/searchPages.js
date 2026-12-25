@@ -58,17 +58,24 @@ export class SearchSession {
   /**
    * @param {{fetchPage:(offset:number, limit:number)=>Promise<unknown[]>, toItem:(response:unknown, index:number)=>unknown,
    *   queue:{isSamePlaylist:(items:unknown[])=>boolean, updatePlaylist:(items:unknown[])=>void},
-   *   items?:unknown[], onAppend?:()=>void}} options
+   *   items?:unknown[], onAppend?:()=>void, onQueueExtended?:(previousLength:number)=>void}} options
    *   fetchPage は検索 API、toItem は応答1件を表示・再生用の値にする関数（index は検索結果の中の通し番号）、
-   *   queue は再生の順番、items は結果を足す配列（画面が表示に使う）、onAppend は結果を足した後に呼ぶ関数。
+   *   queue は再生の順番、items は結果を足す配列（画面が表示に使う）、onAppend は結果を足した後に呼ぶ関数、
+   *   onQueueExtended は再生の順番を伸ばした後に、伸ばす前の曲数を渡して呼ぶ関数。
    */
-  constructor({ fetchPage, toItem, queue, items = [], onAppend = () => {} }) {
+  constructor({ fetchPage, toItem, queue, items = [], onAppend = () => {}, onQueueExtended = () => {} }) {
     this.pager = new SearchResultPager(fetchPage);
     this.toItem = toItem;
     this.queue = queue;
     this.items = items;
     this.onAppend = onAppend;
+    this.onQueueExtended = onQueueExtended;
     this.pending = null;
+    /**
+     * この検索の結果から再生した（fillQueue を呼んだ）か。中身が同じというだけでは再生の順番を引き継がない
+     * （前の検索の結果と同じ曲で始まる別の検索を、一覧を見ただけで再生の順番にしないため）。
+     */
+    this.playedFrom = false;
     /** 再生の順番のために残りを読んでいる間は true。 */
     this.filling = false;
   }
@@ -106,11 +113,12 @@ export class SearchSession {
     if (page.length === 0) {
       return;
     }
-    const queueFollows = this.items.length > 0 && this.queue.isSamePlaylist(this.items);
+    const queueFollows = this.playedFrom && this.items.length > 0 && this.queue.isSamePlaylist(this.items);
     const start = this.items.length;
     this.items.push(...page.map((response, index) => this.toItem(response, start + index)));
     if (queueFollows) {
       this.queue.updatePlaylist(this.items);
+      this.onQueueExtended(start);
       if (!this.filling && this.hasMore) {
         this.fillQueue();
       }
@@ -124,6 +132,7 @@ export class SearchSession {
    * @returns {Promise<void>} やめたときに終わる。
    */
   async fillQueue() {
+    this.playedFrom = true;
     if (this.filling) {
       return;
     }
@@ -138,4 +147,16 @@ export class SearchSession {
       this.filling = false;
     }
   }
+}
+
+/**
+ * 再生の順番を伸ばしたときに、止まっていた再生を続けるか（#477）。
+ * 読み込んだ分の最後の曲を聞き終えて止まっていたときだけ続ける。そこは読み込みの区切りで、検索結果の最後ではないため。
+ * @param {{stoppedAtEnd:boolean, currentPosition:number, previousLength:number}} state
+ *   stoppedAtEnd は曲を最後まで聞いて止まったか（利用者が止めたときは false）、currentPosition は今の曲の位置、
+ *   previousLength は伸ばす前の曲数。
+ * @returns {boolean} 続きを再生するなら true。
+ */
+export function shouldResumeAfterQueueBoundary({ stoppedAtEnd, currentPosition, previousLength }) {
+  return stoppedAtEnd && previousLength > 0 && currentPosition === previousLength - 1;
 }
