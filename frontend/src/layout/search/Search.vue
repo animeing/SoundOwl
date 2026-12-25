@@ -79,7 +79,9 @@ export default {
   },
   mounted() {
     this.observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
+      // 通知は後から届くので、届いたときの位置でも近いかを確かめる。
+      // 一覧が空だったときの通知が、最初の100件を出した後に届いて次のページまで読むのを防ぐ。
+      if (entries.some((entry) => entry.isIntersecting) && this.isSentinelNear()) {
         this.showMore();
       }
     }, { rootMargin: '0px 0px 400px 0px' });
@@ -108,8 +110,10 @@ export default {
         // 画面が表示に使う配列（Vue が変化を追う）に直接足す。
         items: this.soundClips,
         // 再生の順番のために読んだ結果も、一覧の終わりが見えていれば続けて表示する。
+        // 画面が自分で読んでいる間（isLoading）は、読み終えた showMore が表示するので何もしない。
+        // ここでも表示すると、表示前の目印の位置を見て次のページまで読んでしまう。
         onAppend: () => {
-          if (session === this.session && this.isSentinelNear()) {
+          if (session === this.session && !this.isLoading && this.isSentinelNear()) {
             this.$nextTick(() => this.showMore());
           }
         },

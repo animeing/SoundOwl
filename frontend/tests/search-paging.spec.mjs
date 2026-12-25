@@ -53,14 +53,25 @@ async function openSearch(page, testInfo, count, { failOffsets = [], delayOffset
 
 const items = (page) => page.locator('.audio-list button.audio-item');
 
-/** 再生の順番の一覧を開き、並んでいる曲の数を返す。 */
-async function queueLength(page) {
+/**
+ * 再生の順番の一覧を開き、並んでいる曲の数が count になるのを待つ。
+ * 一覧は曲ごとに部品を描くので、450曲を描き終えるまで待てるよう時間を長めにとる。
+ */
+async function expectQueueLength(page, count) {
   const overlay = page.locator('.audio-list-overlay');
   if (!(await overlay.isVisible())) {
     await page.locator('.secondary-controls .control-button').first().click();
     await expect(overlay).toBeVisible();
   }
-  return overlay.locator('.draggable-item').count();
+  await expect(overlay.locator('.draggable-item')).toHaveCount(count, { timeout: 20000 });
+}
+
+/**
+ * 一覧の index 番目の曲を再生する。曲の中にはアーティスト名とアルバム名のリンクがあり、
+ * 幅の狭い画面では曲の真ん中がそのリンクに重なるので、曲名を押す。
+ */
+async function play(page, index) {
+  await items(page).nth(index).locator('.audio-title').click();
 }
 
 async function scrollToEnd(page) {
@@ -97,7 +108,7 @@ test('a small result is read with one request', async ({ page }, testInfo) => {
 test('playing a song reads the rest of the result for the play order without adding it to the list', async ({ page }, testInfo) => {
   const requests = await openSearch(page, testInfo, 450);
   await expect(items(page)).toHaveCount(100);
-  await items(page).nth(2).click();
+  await play(page, 2);
   await expect.poll(() => requests.length).toBe(3);
   expect(requests.slice(1)).toEqual([{ offset: 100, limit: 200 }, { offset: 300, limit: 200 }]);
   // 再生の順番のために読んだ結果は、画面には下まで見たときに出す。
@@ -106,7 +117,7 @@ test('playing a song reads the rest of the result for the play order without add
   await expect(items(page)).toHaveCount(200);
   await page.waitForTimeout(300);
   expect(requests).toHaveLength(3);
-  await expect.poll(() => queueLength(page)).toBe(450);
+  await expectQueueLength(page, 450);
 });
 
 test('playing while a list page is still loading also puts that page and the rest in the play order', async ({ page }, testInfo) => {
@@ -115,28 +126,28 @@ test('playing while a list page is still loading also puts that page and the res
   await scrollToEnd(page);
   await expect.poll(() => requests.length).toBe(2);
   await items(page).first().scrollIntoViewIfNeeded();
-  await items(page).nth(1).click();
+  await play(page, 1);
   await expect.poll(() => requests.length).toBe(4);
   expect(requests.slice(1)).toEqual([{ offset: 100, limit: 100 }, { offset: 200, limit: 200 }, { offset: 400, limit: 200 }]);
-  await expect.poll(() => queueLength(page)).toBe(450);
+  await expectQueueLength(page, 450);
 });
 
 test('leaving the search screen while playing keeps adding the rest of the result to the play order', async ({ page }, testInfo) => {
   const requests = await openSearch(page, testInfo, 450, { delayOffsets: [100] });
   await expect(items(page)).toHaveCount(100);
-  await items(page).first().click();
+  await play(page, 0);
   await expect.poll(() => requests.length).toBe(2);
   // 残りを読んでいる途中で、別の画面へ移る。
   await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/history_list'), { waitUntil: 'domcontentloaded' });
   await expect.poll(() => requests.length).toBe(3);
   expect(requests.slice(1)).toEqual([{ offset: 100, limit: 200 }, { offset: 300, limit: 200 }]);
-  await expect.poll(() => queueLength(page)).toBe(450);
+  await expectQueueLength(page, 450);
 });
 
 test('after the rest fails to load for the play order, reading that page for the list puts the rest back in the play order', async ({ page }, testInfo) => {
   const requests = await openSearch(page, testInfo, 450, { failOffsets: [100], failLimit: 200 });
   await expect(items(page)).toHaveCount(100);
-  await items(page).first().click();
+  await play(page, 0);
   await expect.poll(() => requests.length).toBe(2);
   await scrollToEnd(page);
   await expect(items(page)).toHaveCount(200);
@@ -144,7 +155,7 @@ test('after the rest fails to load for the play order, reading that page for the
   expect(requests.slice(1)).toEqual([
     { offset: 100, limit: 200 }, { offset: 100, limit: 100 }, { offset: 200, limit: 200 }, { offset: 400, limit: 200 },
   ]);
-  await expect.poll(() => queueLength(page)).toBe(450);
+  await expectQueueLength(page, 450);
 });
 
 test('a page that fails to load is read again the next time the end of the list is reached', async ({ page }, testInfo) => {
@@ -178,4 +189,29 @@ test('measure: time until the first song shows and how many songs are drawn for 
   // 計測値は記録だけにし、合否には使わない（CI の端末で変わるため）。
   testInfo.annotations.push({ type: 'search-paging-measure', description: JSON.stringify({ matches: 20000, drawn, firstVisibleMs }) });
   console.log(`search-paging-measure ${testInfo.project.name} ${JSON.stringify({ matches: 20000, drawn, firstVisibleMs })}`);
+});
+
+test('after Backend Server is changed in the settings, search reads from the new backend', async ({ page }, testInfo) => {
+  const newBackend = 'http://soundowl-new-backend.test:3000/';
+  await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
+  await installSyntheticFrontendConfigMock(page, testInfo.project.use.baseURL, DEFAULT_SYNTHETIC_BACKEND_URL);
+  await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/setting'), { waitUntil: 'domcontentloaded' });
+  await page.route('**/front-api/settings', (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ backendServer: newBackend, websocketServer: 'ws://soundowl-new-backend.test:8080' }),
+  }));
+  await page.route(`${newBackend}api/**`, (route) => route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({}) }));
+  const searchedAt = [];
+  await page.route('**/api/sound_search.php', (route) => {
+    searchedAt.push(new URL(route.request().url()).origin);
+    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify([track(1)]) });
+  });
+  await page.locator('input[name="backend_server"]').fill(newBackend);
+  await page.getByRole('button', { name: 'backend update' }).click();
+  await expect(page.locator('input[name="backend_server"]')).toHaveValue(newBackend);
+  // 画面を読み直さずに検索へ移る（読み直すと、保存した設定を最初から読むため確かめにならない）。
+  await page.evaluate(() => { window.location.hash = '#/search?SearchWord=Paging'; });
+  await expect(items(page)).toHaveCount(1);
+  expect(searchedAt).toEqual([new URL(newBackend).origin]);
 });
