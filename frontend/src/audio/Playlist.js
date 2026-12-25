@@ -35,6 +35,15 @@ export class Playlist extends EventTarget {
   owner = null;
 
   /**
+   * 次の曲へ進もうとしたら、続きを読んでいる検索結果の区切りで止まったか（#477）。続きが届いたら検索画面がこれを見て進む。
+   * 'play' は曲を聞き終えたり読めなかったりして自動で進もうとしたとき（続きを再生する）、
+   * 'move' は利用者が「次へ」を押したとき（再生中なら続きを再生し、止まっていれば次の曲を選ぶだけ）。
+   * 位置が変わる操作（次の曲・前の曲・曲を選ぶ・一覧の置き換え）と、再生・停止で外れる。
+   * @type {'play'|'move'|null}
+   */
+  pendingAdvance = null;
+
+  /**
    * プレイリストのループモード。デフォルトは非ループです。
    * @type {AudioLoopModeEnum}
    */
@@ -74,6 +83,7 @@ export class Playlist extends EventTarget {
    * @type {AudioClip}
    */
   set currentAudioClip(value) {
+    this.pendingAdvance = null;
     this._playPosition = this._list.equalFindIndex(value);
   }
 
@@ -171,6 +181,7 @@ export class Playlist extends EventTarget {
     this._list.removeAll();
     this._list.addAll(playlist);
     this.owner = owner;
+    this.pendingAdvance = null;
   }
 
   /**
@@ -188,6 +199,7 @@ export class Playlist extends EventTarget {
     this._list.removeAll();
     this._playPosition = -1;
     this.owner = null;
+    this.pendingAdvance = null;
   }
 
   /**
@@ -209,9 +221,12 @@ export class Playlist extends EventTarget {
 
   /**
    * 現在のループモードを考慮して、プレイリストを次のオーディオクリップに進めます。
-   * @returns {AudioClip | null} 次に再生するオーディオクリップ、または非ループモードの終わりに達した場合は null。
+   * @param {boolean} [autoAdvance=false] 曲を聞き終えたり読めなかったりして自動で進むなら true、利用者が「次へ」を押したなら false。
+   *   続きを読んでいる検索結果の区切りで止まったときに pendingAdvance に残し、続きが届いたときの進み方を決める。
+   * @returns {AudioClip | null} 次に再生するオーディオクリップ、または非ループモードの終わりや検索結果の区切りに達した場合は null。
    */
-  next() {
+  next(autoAdvance = false) {
+    this.pendingAdvance = null;
     if(this.loopMode === AudioLoopModeEnum.AUDIO_LOOP) {
       return this.currentAudioClip;
     }
@@ -223,6 +238,7 @@ export class Playlist extends EventTarget {
     // 続きを読んでいる検索の結果なら、ここは読み込みの区切りで終わりではない（#477）。
     // 繰り返しでも先頭に戻らずに止め、続きが届いたら検索画面が続きを再生する。
     if(this.owner?.continuesAfterEnd?.()) {
+      this.pendingAdvance = autoAdvance ? 'play' : 'move';
       return null;
     }
     if(this.loopMode === AudioLoopModeEnum.NON_LOOP) {
@@ -240,6 +256,7 @@ export class Playlist extends EventTarget {
    * @returns {AudioClip | undefined} 前のオーディオクリップ、または開始位置にある場合は現在のクリップ。
    */
   previous() {
+    this.pendingAdvance = null;
     let previousAudioClip = this._list.get(this._playPosition - 1);
     if(previousAudioClip === undefined) {
       return this.currentAudioClip;

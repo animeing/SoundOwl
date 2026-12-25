@@ -20,7 +20,7 @@ import { AudioClip } from '../../audio/type/AudioClip';
 import { BaseFrameWork, ContextMenu, MessageWindow } from '../../base';
 import { UpdateSoundInfomationAction } from '../../page';
 import { SoundSearchPageAction } from '../../api/SoundSearchPageAction';
-import { SEARCH_PAGE_SIZE, SearchSession, shouldResumeAfterQueueBoundary } from '../../utilization/searchPages.js';
+import { SEARCH_PAGE_SIZE, SearchSession, queueBoundaryAction } from '../../utilization/searchPages.js';
 import LoadingListComponent from '../common/LoadingListComponent.vue';
 import SoundClipComponent from '../common/SoundClipComponent.vue';
 
@@ -43,20 +43,32 @@ function toAudioClip(response, index) {
 }
 
 /**
- * 読み込んだ分の最後の曲を聞き終えて止まった後に、再生の順番の続きが届いたら、続きを再生する。
- * 利用者が止めた（stop で再生位置が先頭に戻り、ended にならない）場合や、途中の曲を再生している場合は何もしない。
+ * 読み込んだ分の最後の曲で次へ進もうとして止まった後に、再生の順番の続きが届いたら、次の曲へ進む。
+ * 聞き終えた・読めなかったときと、再生中に「次へ」を押したときは次の曲を再生し、止めている間に「次へ」を押したときは選ぶだけにする。
+ * その後に利用者が再生・停止・曲の選び直しをした場合や、途中の曲を再生している場合は何もしない。
  * @param {number} previousLength 続きを足す前の再生の順番の曲数。
  */
 function resumeAfterQueueBoundary(previousLength) {
-  const resume = shouldResumeAfterQueueBoundary({
-    stoppedAtEnd: audio.currentPlayState === AudioPlayStateEnum.STOP && audio.audio.ended,
+  const action = queueBoundaryAction({
+    pendingAdvance: audio.playList.pendingAdvance,
+    playing: audio.currentPlayState === AudioPlayStateEnum.PLAY,
     currentPosition: audio.playList.findAudioClipPosition(audio.currentAudioClip),
     previousLength,
   });
-  const next = resume ? audio.playList.next() : null;
-  if (next) {
-    audio.play(next);
+  if (action === 'none') {
+    return;
   }
+  const next = audio.playList.next();
+  if (!next) {
+    return;
+  }
+  if (action === 'play') {
+    audio.play(next);
+    return;
+  }
+  // フッターの「次へ」と同じく、止めている間は曲を選ぶだけにする。
+  audio.audio.currentTime = 0;
+  audio.audioDeployment();
 }
 
 export default {

@@ -172,13 +172,17 @@ export class SearchSession {
 }
 
 /**
- * 再生の順番を伸ばしたときに、止まっていた再生を続けるか（#477）。
- * 読み込んだ分の最後の曲を聞き終えて止まっていたときだけ続ける。そこは読み込みの区切りで、検索結果の最後ではないため。
- * @param {{stoppedAtEnd:boolean, currentPosition:number, previousLength:number}} state
- *   stoppedAtEnd は曲を最後まで聞いて止まったか（利用者が止めたときは false）、currentPosition は今の曲の位置、
+ * 再生の順番を伸ばしたときに、検索結果の区切りで止まっていた「次へ」をどう続けるか（#477）。
+ * 区切りの曲（伸ばす前の最後の曲）で次へ進もうとして止まっていたときだけ続ける。そこは読み込みの区切りで、検索結果の最後ではないため。
+ * @param {{pendingAdvance:'play'|'move'|null, playing:boolean, currentPosition:number, previousLength:number}} state
+ *   pendingAdvance は Playlist.pendingAdvance（自動で進もうとしたなら 'play'、利用者が「次へ」を押したなら 'move'、
+ *   その後に再生・停止・曲の選び直しをしたなら null）、playing は今再生中か、currentPosition は今の曲の位置、
  *   previousLength は伸ばす前の曲数。
- * @returns {boolean} 続きを再生するなら true。
+ * @returns {'play'|'move'|'none'} 次の曲を再生するなら 'play'、次の曲を選ぶだけなら 'move'、何もしないなら 'none'。
  */
-export function shouldResumeAfterQueueBoundary({ stoppedAtEnd, currentPosition, previousLength }) {
-  return stoppedAtEnd && previousLength > 0 && currentPosition === previousLength - 1;
+export function queueBoundaryAction({ pendingAdvance, playing, currentPosition, previousLength }) {
+  if (!pendingAdvance || previousLength <= 0 || currentPosition !== previousLength - 1) {
+    return 'none';
+  }
+  return pendingAdvance === 'play' || playing ? 'play' : 'move';
 }

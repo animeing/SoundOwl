@@ -132,6 +132,23 @@ test('playing while a list page is still loading also puts that page and the res
   await expectQueueLength(page, 450);
 });
 
+/** フッターに出ている、今の曲の曲名。 */
+const nowPlayingTitle = (page) => page.locator('.audio-controller-bar .track-text .audio-title').first();
+
+test('pressing Next on the last loaded song while the rest is loading moves to the next song once it arrives', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 250, { delayOffsets: [100] });
+  await expect(items(page)).toHaveCount(100);
+  await items(page).nth(99).scrollIntoViewIfNeeded();
+  await play(page, 99);
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
+  await expect.poll(() => requests.length).toBe(2);
+  // 続きはまだ届いていない（応答を遅らせている）。区切りでは先頭にも戻らず、そのまま待つ。
+  await page.locator('.audio-controller-bar .control-button[data-hint="Next"]').click();
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
+  // 続きが届いたら、押した「次へ」のとおり次の曲へ進む。
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 101', { timeout: 10000 });
+});
+
 test('leaving the search screen while playing keeps adding the rest of the result to the play order', async ({ page }, testInfo) => {
   const requests = await openSearch(page, testInfo, 450, { delayOffsets: [100] });
   await expect(items(page)).toHaveCount(100);

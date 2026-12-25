@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SEARCH_PAGE_SIZE, SEARCH_QUEUE_PAGE_SIZE, SearchResultPager, SearchSession, shouldResumeAfterQueueBoundary } from '../src/utilization/searchPages.js';
+import { SEARCH_PAGE_SIZE, SEARCH_QUEUE_PAGE_SIZE, SearchResultPager, SearchSession, queueBoundaryAction } from '../src/utilization/searchPages.js';
 
 /** 0 から count-1 までの数を結果とする検索。呼ばれた offset と limit を記録する。 */
 function fakeSearch(count) {
@@ -250,12 +250,17 @@ test('each time the play order grows, onQueueExtended gets the length before it 
   assert.deepEqual(extended, [100, 300]);
 });
 
-test('playback resumes only when it stopped at the end of the last loaded song', () => {
-  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: 99, previousLength: 100 }), true);
-  // 利用者が止めた、途中の曲を再生している、まだ何も再生していない。
-  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: false, currentPosition: 99, previousLength: 100 }), false);
-  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: 40, previousLength: 100 }), false);
-  assert.equal(shouldResumeAfterQueueBoundary({ stoppedAtEnd: true, currentPosition: -1, previousLength: 0 }), false);
+test('after the play order grows, the next song plays or is selected only when moving on stopped at the end of the loaded songs', () => {
+  const atBoundary = { currentPosition: 99, previousLength: 100 };
+  // 聞き終えた・読めなかったときは、止まっていても次の曲を再生する。
+  assert.equal(queueBoundaryAction({ ...atBoundary, pendingAdvance: 'play', playing: false }), 'play');
+  // 「次へ」を押したときは、再生中なら再生し、止めていれば選ぶだけ。
+  assert.equal(queueBoundaryAction({ ...atBoundary, pendingAdvance: 'move', playing: true }), 'play');
+  assert.equal(queueBoundaryAction({ ...atBoundary, pendingAdvance: 'move', playing: false }), 'move');
+  // その後に再生・停止・曲の選び直しをした、途中の曲を再生している、まだ何も再生していない。
+  assert.equal(queueBoundaryAction({ ...atBoundary, pendingAdvance: null, playing: true }), 'none');
+  assert.equal(queueBoundaryAction({ currentPosition: 40, previousLength: 100, pendingAdvance: 'play', playing: false }), 'none');
+  assert.equal(queueBoundaryAction({ currentPosition: -1, previousLength: 0, pendingAdvance: 'play', playing: false }), 'none');
 });
 
 test('at the end of the loaded songs, continuesAfterEnd reads the rest when there is more, even after a failed read', async () => {
