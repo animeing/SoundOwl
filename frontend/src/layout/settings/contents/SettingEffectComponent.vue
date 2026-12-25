@@ -139,8 +139,11 @@ export default {
           .then(() => {
             showMessage('File has been uploaded.');
           })
-          .catch(() => {
-            showMessage('File upload failed.');
+          .catch(error => {
+            // サーバーは 20MiB を超える IR ファイルを 413 で断る（#544）。理由が分かるように上限を示す。
+            showMessage(error?.response?.status === 413
+              ? 'File upload failed. Impulse response files can be up to 20 MB.'
+              : 'File upload failed.');
           })
           .finally(() => {
             setTimeout(this.updatePresetList, 500);

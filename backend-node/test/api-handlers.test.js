@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApiHandlers, hasRange, json, normalizeExclusionPaths, text, binary, statusPayload } from '../src/api/handlers.js';
+import { MAX_IMPULSE_RESPONSE_FILE_BYTES } from '../src/api/bodyLimits.js';
 import { SoundRegistrar } from '../src/services/soundRegistrar.js';
 import { compressHash } from '../src/utils/hash.js';
 
@@ -258,6 +259,14 @@ test('handlers cover artist album history playlist pulse media and binary paths'
   assert.equal((await handlers.audioPulseDataUpload({})).body.status, 'error');
   assert.equal((await handlers.audioPulseDataUpload({ file: null })).body.status, 'error');
   assert.equal((await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav', buffer: Buffer.from('a') } })).body.status, 'success');
+  // #544: IR ファイルは 20MiB まで。ちょうど上限は保存し、1バイトでも超えれば 413 で断る。
+  const atLimit = await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav', buffer: Buffer.alloc(MAX_IMPULSE_RESPONSE_FILE_BYTES) } });
+  assert.equal(atLimit.status, 200);
+  assert.equal(atLimit.body.status, 'success');
+  const overLimit = await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav', buffer: Buffer.alloc(MAX_IMPULSE_RESPONSE_FILE_BYTES + 1) } });
+  assert.equal(overLimit.status, 413);
+  assert.deepEqual(overLimit.body, { status: 'error', message: 'pulse file is too large. The limit is 20 MiB.' });
+  assert.equal((await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav' } })).status, 200, 'a file without content is left to the store');
   assert.equal((await handlers.audioPulseDataDelete({ form: {} })).body.status, 'error');
   assert.equal((await handlers.audioPulseDataDelete({ form: { preset: 'a.wav' } })).body.status, 'success');
 

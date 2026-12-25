@@ -768,6 +768,37 @@ test('audio_pulse upload, list, and delete cover success and error branches', as
   assert.equal(deleteJson.status, 'success');
 });
 
+test('request bodies are limited to 1 MiB except the impulse response upload (20 MiB file)', { timeout: 30000 }, async () => {
+  // #544: IR のアップロード以外は 1MiB を超える本文を 413 で断る。
+  const tooLargeSetting = await fetch(`${BASE_URL}/api/update_setting.php`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ padding: 'x'.repeat(1024 * 1024) }),
+  });
+  assert.equal(tooLargeSetting.status, 413);
+
+  if (!IS_FIXTURE) {
+    return;
+  }
+  // 1MiB を超える IR は受け付ける（上限は 20MiB）。
+  const largeForm = new FormData();
+  largeForm.append('impulseResponse', new Blob([Buffer.alloc(2 * 1024 * 1024)], { type: 'audio/wav' }), 'contract-large-pulse.wav');
+  const largeUpload = await fetchJson('/api/audio_pulse_data_upload.php', { method: 'POST', body: largeForm });
+  assert.equal(largeUpload.response.status, 200);
+  assert.equal(largeUpload.json.status, 'success');
+  const deleteRaw = await fetchText('/api/audio_pulse_data_delete.php', formRequest({ preset: 'contract-large-pulse.wav' }));
+  assert.equal(parseJsonSuffix(deleteRaw.text).status, 'success');
+
+  // 20MiB を1バイトでも超える IR は保存せず 413 で断る。
+  const tooLargeForm = new FormData();
+  tooLargeForm.append('impulseResponse', new Blob([Buffer.alloc(20 * 1024 * 1024 + 1)], { type: 'audio/wav' }), 'contract-too-large-pulse.wav');
+  const tooLargeUpload = await fetchText('/api/audio_pulse_data_upload.php', { method: 'POST', body: tooLargeForm });
+  assert.equal(tooLargeUpload.response.status, 413);
+  assert.equal(JSON.parse(tooLargeUpload.text).status, 'error');
+  const { json: pulseList } = await fetchJson('/api/audio_pulse_data_list.php');
+  assert.equal(pulseList.includes('contract-too-large-pulse.wav'), false);
+});
+
 test('sound_equalizer_preset.json returns named presets with numeric band values', async () => {
   const { response, json } = await fetchJson('/api//sound_equalizer_preset.json');
   assertJsonContentType(response);
