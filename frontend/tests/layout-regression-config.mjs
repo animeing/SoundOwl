@@ -15,7 +15,7 @@ const ROUTES = [
   { name: 'search', path: '/search?SearchWord=Synthetic' },
   { name: 'playlists', path: '/playlists' },
   { name: 'playlist-sounds', path: '/playlists/sounds?list=Layout%20Review%20Queue' },
-  { name: 'setting-server', path: '/setting', baselineHiddenSelectors: ['.backend-card'] },
+  { name: 'setting-server', path: '/setting', baselineHiddenSelectors: ['.backend-card', '.allowed-origins-page'] },
   { name: 'setting-equalizer', path: '/setting/equalizer' },
   { name: 'setting-effect', path: '/setting/effect' },
   { name: 'sound-sculpt-debug', path: '/setting/soundSculptDebug' },

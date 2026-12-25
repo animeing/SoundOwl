@@ -133,7 +133,8 @@ export default {
     }
   },
   mounted() {
-    this.reloadBackendSettings();
+    // 読めなかったときは入力欄を空のままにする（以前と同じ）。
+    this.reloadBackendSettings().catch(() => {});
     SoundOwlProperty.WebSocket.EventTarget.addEventListener('update',this.updateCurrentStatus);
   },
   beforeUnmount() {
@@ -146,12 +147,14 @@ export default {
       return Promise.all([panel?.refresh(), panel?.refreshAnalysisList()]);
     },
     reloadBackendSettings() {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         let getSettingAction = new GetSetting;
         getSettingAction.httpRequestor.addEventListener('success', event=>{
           this.applyBackendSettings(event.detail.response);
           resolve(event.detail.response);
         });
+        // 読めなかったときも待ち続けないよう、呼び出し元に失敗を返す。
+        getSettingAction.httpRequestor.addEventListener('error', () => reject(new Error('Could not load the backend settings.')));
         getSettingAction.execute();
       });
     },

@@ -55,6 +55,9 @@ jobs:
     - name: Test frontend server host check (C0 and C1 100%)
       run: npm run test:host-policy --prefix frontend
 
+    - name: Test allowed origin settings (C0 and C1 100%)
+      run: npm run test:allowed-origins --prefix frontend
+
     - name : build
       run :  |
         cd frontend
