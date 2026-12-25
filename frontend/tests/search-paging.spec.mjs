@@ -24,10 +24,10 @@ function track(index) {
  * @param {import('@playwright/test').Page} page
  * @param {import('@playwright/test').TestInfo} testInfo
  * @param {number} count 一致する曲の数。
- * @param {{failOffsets?:number[]}} [options] 一度だけ失敗させる offset。
+ * @param {{failOffsets?:number[],delayOffsets?:number[]}} [options] 一度だけ失敗させる offset と、応答を1.5秒遅らせる offset。
  * @returns {Promise<Array<{offset:number,limit:number}>>} 届いた要求。
  */
-async function openSearch(page, testInfo, count, { failOffsets = [] } = {}) {
+async function openSearch(page, testInfo, count, { failOffsets = [], delayOffsets = [] } = {}) {
   const requests = [];
   const failures = new Set(failOffsets);
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
@@ -37,6 +37,9 @@ async function openSearch(page, testInfo, count, { failOffsets = [] } = {}) {
     const offset = Number(params.get('offset'));
     const limit = Number(params.get('limit'));
     requests.push({ offset, limit });
+    if (delayOffsets.includes(offset)) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
     if (failures.delete(offset)) {
       await route.fulfill({ status: 503, headers: JSON_HEADERS, body: JSON.stringify({ status: 'error' }) });
       return;
@@ -49,6 +52,16 @@ async function openSearch(page, testInfo, count, { failOffsets = [] } = {}) {
 }
 
 const items = (page) => page.locator('.audio-list button.audio-item');
+
+/** 再生の順番の一覧を開き、並んでいる曲の数を返す。 */
+async function queueLength(page) {
+  const overlay = page.locator('.audio-list-overlay');
+  if (!(await overlay.isVisible())) {
+    await page.locator('.secondary-controls .control-button').first().click();
+    await expect(overlay).toBeVisible();
+  }
+  return overlay.locator('.draggable-item').count();
+}
 
 async function scrollToEnd(page) {
   await page.locator('.search-more-sentinel').scrollIntoViewIfNeeded();
@@ -93,6 +106,19 @@ test('playing a song reads the rest of the result for the play order without add
   await expect(items(page)).toHaveCount(200);
   await page.waitForTimeout(300);
   expect(requests).toHaveLength(3);
+  await expect.poll(() => queueLength(page)).toBe(450);
+});
+
+test('playing while a list page is still loading also puts that page and the rest in the play order', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 450, { delayOffsets: [100] });
+  await expect(items(page)).toHaveCount(100);
+  await scrollToEnd(page);
+  await expect.poll(() => requests.length).toBe(2);
+  await items(page).first().scrollIntoViewIfNeeded();
+  await items(page).nth(1).click();
+  await expect.poll(() => requests.length).toBe(4);
+  expect(requests.slice(1)).toEqual([{ offset: 100, limit: 100 }, { offset: 200, limit: 200 }, { offset: 400, limit: 200 }]);
+  await expect.poll(() => queueLength(page)).toBe(450);
 });
 
 test('a page that fails to load is read again the next time the end of the list is reached', async ({ page }, testInfo) => {

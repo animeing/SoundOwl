@@ -155,7 +155,17 @@ export default {
       this.queueFillingPager = pager;
       try {
         // 画面のための読み込みが途中なら、その結果が足されるのを待ってから続きを読む（同じページを2回足さない）。
+        // 待つ前に再生の順番がこの検索結果だったなら、待つ間に足されたページも再生の順番に足す。
+        const queuedCount = this.soundClips.length;
+        const queueFollowedSearch = audio.playList.isSamePlaylist(this.soundClips);
         await pager.pending?.catch(() => {});
+        if (pager !== this.pager) {
+          return;
+        }
+        if (queueFollowedSearch && this.soundClips.length > queuedCount
+          && audio.playList.isSamePlaylist(this.soundClips.slice(0, queuedCount))) {
+          audio.playList.updatePlaylist(this.soundClips);
+        }
         await pager.loadAll((page) => {
           if (pager !== this.pager) {
             return false;
