@@ -41,9 +41,9 @@ async function startStatusServer(cors, statusProvider) {
 }
 
 /** Origin を付けて接続し、最初に届いた状態・断られた HTTP 状態・閉じられたコードのどれかを返す。 */
-function connect(url, origin) {
+function connect(url, origin, headers) {
   return new Promise((resolve) => {
-    const socket = new WebSocket(url, origin === undefined ? {} : { origin });
+    const socket = new WebSocket(url, { ...(origin === undefined ? {} : { origin }), ...(headers ? { headers } : {}) });
     socket.once('message', (data) => resolve({ socket, first: JSON.parse(String(data)) }));
     socket.once('unexpected-response', (_request, response) => resolve({ rejectedStatus: response.statusCode }));
     socket.once('close', (code) => resolve({ closeCode: code }));
@@ -117,6 +117,19 @@ test('a failed first status read closes only that connection with 1011 and the n
     assert.deepEqual(await connect(server.url, 'http://127.0.0.1'), { closeCode: 1011 });
     const { first } = await connect(server.url, 'http://127.0.0.1');
     assert.deepEqual(first, { time: 1, context: { regist_status: false } });
+  } finally {
+    await server.stop();
+  }
+});
+
+test('the status WebSocket refuses a connection addressed to a domain name that is not allowed', async () => {
+  const server = await startStatusServer({ allowOrigins: ['*'] });
+  try {
+    const { port } = server.websocket.server.address();
+    const host = `soundowl.example.com:${port}`;
+    assert.deepEqual(await connect(server.url, `http://${host}`, { host }), { rejectedStatus: 403 });
+    assert.deepEqual(await connect(server.url, undefined, { host }), { rejectedStatus: 403 });
+    assert.equal(server.websocket.server.clients.size, 0);
   } finally {
     await server.stop();
   }

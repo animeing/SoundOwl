@@ -1,0 +1,73 @@
+{
+  "title": "要求のあて先の名前（Host）を確かめ、家庭内の名前と許可一覧の名前だけを受け付ける（#561）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#561（要検討）を所有者の対応依頼（2026-12-25）で採用に進めた内容を残す。公開リポジトリのため、行番号や再現手順は書かない。実行時には読み込まない。",
+  "baseline": "main / 0318e86",
+  "concern": "#541 の送信元確認と #543 の WebSocket の接続時確認は、送信元と要求のあて先の名前（Host）を比べているが、あて先の名前そのものは確かめていない。#561 のとおり、DNSリバインディングを使うと外部サイトのページからの要求が同じ送信元として扱われる余地がある。フロントエンドのサーバー（Backend Server の向き先を保存する front-api など）は送信元も確かめていない。",
+  "existing": {
+    "behavior": "backend-node/src/api/originPolicy.js の isAllowedOrigin は、Origin の無い要求を許可し、許可一覧が * のときは Origin と Host のホスト名が同じなら許可する。HTTP API の入口（httpServer.js）と WebSocket の接続時（statusWebSocket.js）が同じ関数を使う。frontend/server.js には要求を断る確認が無い。",
+    "reason_checked": "originPolicy.js・httpServer.js・statusWebSocket.js・frontend/server.js、#541・#543 の検討記録、#561 の本文と所有者の手元の下書きにある直し方の案（3案）を確認した。",
+    "intent": "判定関数の説明には、フロントとバックエンドがポート違いで同じホストにある構成を設定なしで使えるようにするため、と書かれている。リバインディングを考慮したかの記述は確認できなかった。"
+  },
+  "keep_current": "現状維持なら、公開のドメイン名で開いている構成も設定なしで動く。ブラウザ側の家庭内アドレスへのアクセス制限に任せることになり、ブラウザによって守られ方が違う。",
+  "scenarios": {
+    "used": {
+      "current": "IP アドレスや家庭内のホスト名で開いた画面からの要求は許可される。",
+      "proposed": "HTTP API・WebSocket・フロントエンドのサーバーの入口で、あて先の名前が IP アドレス・localhost・ドットの無い名前・家庭内向けの接尾辞（.local .lan .home.arpa .internal .localhost と、試験用に予約された .test）・許可一覧のホスト名のどれでもなければ 403 で断る。バックエンドの判定は送信元確認の最初に行うので、HTTP API と WebSocket の両方に効く。",
+      "tradeoff": "公開 DNS でしか用意できない名前をあて先にした要求は断れる。IP や家庭内の名前で開く普段の使い方は設定不要のまま。公開のドメイン名で開いている利用者だけ、.env の CORS_ALLOW_ORIGINS にその URL を足す必要がある。"
+    },
+    "unused": {
+      "current": "ブラウザ以外の利用（curl など）には送信元確認がかからない。",
+      "proposed": "Host ヘッダーの無い要求は判定しない。curl で IP や localhost を指定する使い方は変わらない。公開のドメイン名で curl する場合だけ、許可一覧への追加が要る。",
+      "tradeoff": "通常の家庭内利用では影響しない。"
+    },
+    "first": {
+      "current": "初回は同じホスト名で開けば設定不要。",
+      "proposed": "IP アドレスや家庭内の名前で開く限り、初回も設定不要のまま。公開のドメイン名で開くと 403 になり、応答の文面で CORS_ALLOW_ORIGINS に足すよう案内する。",
+      "tradeoff": "公開のドメイン名で初回を開く利用者は、README の手順で .env を書く必要がある。"
+    },
+    "reuse": {
+      "current": "許可一覧は .env と API で変更でき、再起動後も残る。",
+      "proposed": "受け付けるホスト名も、新しい設定項目を足さずに同じ許可一覧から読む。バックエンドは接続・要求のたびに一覧を読み直すので、API で足した名前も再起動なしで効く。",
+      "tradeoff": "フロントエンドのサーバーは .env の CORS_ALLOW_ORIGINS だけを読む（docker-compose でバックエンドと同じ値を渡す）。設定画面で足した名前はフロントエンドのサーバーには効かないため、README に書いた。"
+    },
+    "failure": {
+      "current": "許可しない送信元は 403 で断り、本文を読まない。",
+      "proposed": "あて先の名前を受け付けない要求も、本文を読む前・WebSocket の接続を受け入れる前に 403 で断る。読めない Host ヘッダーも断る。",
+      "tradeoff": "断られた理由は応答の文面で示すが、画面上は個々の読み込み失敗として出る。"
+    },
+    "concurrent": {
+      "current": "判定は要求ごとに独立している。",
+      "proposed": "変わらない。判定は状態を持たない。",
+      "tradeoff": "並行要求で増える状態や競合は無い。"
+    }
+  },
+  "costs": "originPolicy.js に isAllowedHost を足し、frontend に同じ規則の hostPolicy.js を足す（規則を変えるときは両方を直す）。単体テスト（バックエンドは origin 網羅率設定で C0/C1 100%、フロントエンドのサーバーは test:host-policy で 100%）と、HTTP・WebSocket・フロントエンドのサーバーで実際に断る試験を足す。docker-compose と README を更新する。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "所有者が #561 の対応を依頼し、WebSocket も合わせて塞ぐよう求めた。下書きの3案のうち、普段の使い方を設定不要のまま保てる『家庭内の名前に限る』案を採った。IP・localhost・設定した名前だけに絞る案は soundowl.lan などで開いている人に必ず設定を求めるため採らなかった。",
+  "comparison_result": "変更前は、あて先の名前が公開のドメイン名でも、送信元と同じホスト名なら HTTP API と WebSocket が要求を処理し、フロントエンドのサーバーは確認をしていなかった。変更後は3か所とも、家庭内の名前と許可一覧の名前以外をあて先にした要求を 403 で断る。バックエンドの全単体試験と origin の網羅率（C0/C1 100%）、フロントエンドのサーバーの試験（100%）が手元で通った。",
+  "unresolved": [],
+  "next_check": "CI の契約テスト・実DBの画面試験（別ホスト名のページは .test の名前で開く）・レイアウト回帰が、あて先の名前の確認を足しても通ることを PR で確認する。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/api/originPolicy.js・httpServer.js・statusWebSocket.js @ 0318e86",
+      "finding": "HTTP API の入口と WebSocket の接続時は同じ isAllowedOrigin を使い、あて先の名前そのものは確かめていない。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/server.js @ 0318e86",
+      "finding": "フロントエンドのサーバーは、Backend Server の向き先の保存や画像・音声の中継を含め、あて先の名前も送信元も確かめていない。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/origin-policy.test.js・websocket-origin.test.js",
+      "finding": "家庭内の名前・許可一覧の名前を受け付け、公開のドメイン名や読めない Host を断ること、HTTP API と WebSocket が実際に 403 で断ることを確認する。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/host-policy.unit.mjs",
+      "finding": "フロントエンドのサーバーが同じ規則で受け付け・断ること、CORS_ALLOW_ORIGINS のホスト名を受け付けることを確認する。"
+    }
+  ]
+}

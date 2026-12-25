@@ -54,6 +54,14 @@ Backend API と WebSocket は、ブラウザから届いた要求のうち、API
 curl -X POST http://<server-ip>:3000/api/update_allowed_origins --data-urlencode 'origins[]=http://soundowl.lan'
 ```
 
+あわせて、Backend API・WebSocket・フロントエンドのサーバーは、要求のあて先の名前（ブラウザのアドレス欄のホスト名）が次のどれかのときだけ処理します。
+
+- IP アドレス、`localhost`、`nas` のようなドットの無い名前
+- `.local` `.lan` `.home.arpa` `.internal` `.localhost` `.test` で終わる名前
+- `CORS_ALLOW_ORIGINS` と、設定画面や API で追加した送信元に書いたホスト名（フロントエンドのサーバーは `.env` の `CORS_ALLOW_ORIGINS` だけを読みます）
+
+`soundowl.example.com` のような公開のドメイン名で開く場合は、`.env` に `CORS_ALLOW_ORIGINS=*,http://soundowl.example.com` のように書いて起動し直してください。フロントエンドとバックエンドを別のドメイン名で開く場合は、両方の URL を書きます。
+
 MariaDB（3306）と Redis（6379）は、サーバー自身からの管理・診断用に `127.0.0.1` だけへ公開します。家庭内の別の端末から直接接続する必要がある場合は、`docker-compose.override.yml` などで公開先を明示的に変更してください。
 
 ## 初期設定
