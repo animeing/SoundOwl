@@ -3,19 +3,22 @@
         <v-card outlined style="background: inherit;">
           <v-card-title class="text-h6 font-weight-medium">Effect Settings</v-card-title>
           <v-divider></v-divider>
-          <v-expansion-panels multiple style="background: inherit;">
+          <v-expansion-panels multiple rounded="md" style="background: inherit;">
             <!-- SoundSculpt -->
             <v-expansion-panel style="background: inherit;">
               <v-expansion-panel-title style="background: inherit;">
                 <div class="d-flex align-center justify-space-between w-100">
                   <span>SoundSculpt</span>
-                  <v-switch
-                    v-model="isUseSoundSculpt"
-                    class="ms-4 flex-shrink-0"
-                    color="primary"
-                    hide-details
-                    @update:modelValue="toggleEffect"
-                  ></v-switch>
+                  <!-- パネル見出しの中にあるため、切り替えのクリックで見出しの開閉まで動かないよう伝播を止める -->
+                  <div class="effect-toggle-wrapper flex-shrink-0" @click.stop @keydown.stop>
+                    <v-switch
+                      v-model="isUseSoundSculpt"
+                      class="effect-toggle ms-4 flex-shrink-0"
+                      color="primary"
+                      hide-details
+                      @update:modelValue="toggleEffect"
+                    ></v-switch>
+                  </div>
                 </div>
               </v-expansion-panel-title>
               <v-expansion-panel-text>
@@ -28,13 +31,16 @@
               <v-expansion-panel-title style="background: inherit;">
                 <div class="d-flex align-center justify-space-between w-100">
                   <span>Loudness Normalization</span>
-                  <v-switch
-                    v-model="isUseLoudnessNormalization"
-                    class="ms-4 flex-shrink-0"
-                    color="primary"
-                    hide-details
-                    @update:modelValue="toggleLoudnessNormalization"
-                  ></v-switch>
+                  <!-- パネル見出しの中にあるため、切り替えのクリックで見出しの開閉まで動かないよう伝播を止める -->
+                  <div class="effect-toggle-wrapper flex-shrink-0" @click.stop @keydown.stop>
+                    <v-switch
+                      v-model="isUseLoudnessNormalization"
+                      class="effect-toggle ms-4 flex-shrink-0"
+                      color="primary"
+                      hide-details
+                      @update:modelValue="toggleLoudnessNormalization"
+                    ></v-switch>
+                  </div>
                 </div>
               </v-expansion-panel-title>
               <v-expansion-panel-text>
@@ -98,6 +104,12 @@ import { audioParamSave } from '../../../utilization/register';
 
 const toBoolean = value => value === true || value === 1 || value === '1' || value === 'true';
 
+const showMessage = value => {
+  const message = new MessageWindow();
+  message.value = value;
+  message.open(3000);
+};
+
 export default {
   name: 'EffectSettings',
   data() {
@@ -107,6 +119,7 @@ export default {
       presetNames: [],
       selectPreset: 'OFF',
       selectDelete: '',
+      reverbSelectionGeneration: 0,
       file: null
     };
   },
@@ -124,10 +137,13 @@ export default {
         new PulseDataUploadAction()
           .execute(formData)
           .then(() => {
-            new MessageWindow({ value: 'File has been uploaded.' }).open(3000);
+            showMessage('File has been uploaded.');
           })
-          .catch(() => {
-            new MessageWindow({ value: 'File upload failed.' }).open(3000);
+          .catch(error => {
+            // サーバーは 20MiB を超える IR ファイルを 413 で断る（#544）。理由が分かるように上限を示す。
+            showMessage(error?.response?.status === 413
+              ? 'File upload failed. Impulse response files can be up to 20 MB.'
+              : 'File upload failed.');
           })
           .finally(() => {
             setTimeout(this.updatePresetList, 500);
@@ -138,10 +154,10 @@ export default {
       new PulseDataDeleteAction()
         .execute(this.selectDelete)
         .then(() => {
-          new MessageWindow({ value: 'The file has been deleted.' }).open(3000);
+          showMessage('The file has been deleted.');
         })
         .catch(() => {
-          new MessageWindow({ value: 'Failed to delete file.' }).open(3000);
+          showMessage('Failed to delete file.');
         })
         .finally(() => {
           setTimeout(this.updatePresetList, 500);
@@ -154,9 +170,8 @@ export default {
           this.presetNames = data.data;
         })
         .finally(() => {
-          this.selectPreset = this.presetNames.includes(audio.inpulseResponseEffect.fileName)
-            ? audio.inpulseResponseEffect.fileName
-            : 'OFF';
+          const selected = audio.inpulseResponseEffect.selectedFileName;
+          this.selectPreset = this.presetNames.includes(selected) ? selected : 'OFF';
         });
     },
     toggleEffect(value) {
@@ -171,12 +186,34 @@ export default {
       audio.loudnessNormalize.isUse = enabled;
       audioParamSave();
     },
-    changeReverbEffect() {
+    async changeReverbEffect() {
       if (this.selectPreset == null) this.selectPreset = '';
-      audio.inpulseResponseEffect.applyEffect(this.selectPreset);
-      if (this.selectPreset === '') this.selectPreset = 'OFF';
+      const requestedPreset = this.selectPreset;
+      const selectionGeneration = ++this.reverbSelectionGeneration;
+      const isDeferredUntilPlayback = !!requestedPreset && !audio.inpulseResponseEffect.reverbNode;
+      const applying = audio.inpulseResponseEffect.applyEffect(requestedPreset);
+      if (isDeferredUntilPlayback) {
+        audioParamSave();
+        showMessage('Impulse response will load when playback starts.');
+      }
+      const applied = await applying;
+      if (selectionGeneration !== this.reverbSelectionGeneration) return;
+      if (!applied) {
+        this.selectPreset = audio.inpulseResponseEffect.fileName || 'OFF';
+        audioParamSave();
+        showMessage('Failed to load impulse response.');
+        return;
+      }
+      if (requestedPreset === '') this.selectPreset = 'OFF';
       audioParamSave();
     }
   }
 };
 </script>
+
+<style scoped>
+.effect-toggle :deep(.v-selection-control__input) {
+  width: var(--v-selection-control-size);
+  height: var(--v-selection-control-size);
+}
+</style>

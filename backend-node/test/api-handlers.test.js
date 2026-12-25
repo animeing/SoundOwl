@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApiHandlers, hasRange, json, normalizeExclusionPaths, text, binary, statusPayload } from '../src/api/handlers.js';
+import { MAX_IMPULSE_RESPONSE_FILE_BYTES } from '../src/api/bodyLimits.js';
+import { SoundRegistrar } from '../src/services/soundRegistrar.js';
 import { compressHash } from '../src/utils/hash.js';
 
 test('response helpers and range predicate return explicit response DTOs', () => {
@@ -60,7 +62,7 @@ test('handlers cover status settings setup sound list detail search play and reg
     read: vi.fn(async () => ({ sound_directory: '/fixture/library', exclusionPaths: ['skip', '髯､螟悶ヱ繧ｹC', 'ignored-dir-a'] })),
     write: vi.fn(async () => {}),
   };
-  const schemaService = { create: vi.fn(async () => {}) };
+  const schemaService = { create: vi.fn(async () => {}), hasData: vi.fn(async () => false) };
   const registrar = {
     refreshByHash: vi.fn(async (hash) => ({ count: hash === h01 ? 8 : 0 })),
     registerDirectory: vi.fn(async () => ({ count: 8 })),
@@ -83,10 +85,10 @@ test('handlers cover status settings setup sound list detail search play and reg
 
   assert.equal((await handlers.siteStatus()).body.regist_data_count.sound, 8);
   assert.equal((await handlers.lockStatus()).body.regist_status, false);
-  assert.deepEqual((await handlers.getSetting()).body, { sound_directory: '/fixture/library', exclusionPaths: ['skip', '髯､螟悶ヱ繧ｹC', 'ignored-dir-a'] });
+  assert.deepEqual((await handlers.getSetting()).body, { sound_directory: '/fixture/library', exclusionPaths: ['skip', '髯､螟悶ヱ繧ｹC', 'ignored-dir-a'], effective_sound_directory: '/fixture/library', sound_directory_source: 'settings' });
   assert.equal((await handlers.updateSetting({ form: { a: 'b' } })).body, '');
   assert.equal(settingsStore.write.mock.calls[0][0].a, 'b');
-  assert.deepEqual((await handlers.setupDatabaseTable()).body, { status: 'success' });
+  assert.deepEqual((await handlers.setupDatabaseTable({ method: 'POST', form: {} })).body, { status: 'success' });
   assert.deepEqual((await handlers.soundAddtimeList()).body, ['add']);
   assert.deepEqual((await handlers.playCountList()).body, ['play']);
   assert.deepEqual((await handlers.soundData({ query: {} })).body, []);
@@ -118,6 +120,100 @@ test('soundRegist still works when no runtime lock state service is injected', a
   });
 
   assert.deepEqual((await handlers.soundRegist({ query: {} })).body, { count: 1 });
+});
+
+test('soundRegist returns partial scan details and non-success status for individual failures', async () => {
+  const hash = '8e002bf5f50db0553d82bc67e9225ef2b7ab1611';
+  const registrar = {
+    registerDirectory: vi.fn(async () => ({
+      count: 2,
+      failedCount: 1,
+      failures: [{ target: '/music/bad.wav', reason: 'Could not read audio metadata.' }],
+    })),
+    refreshByHash: vi.fn(async () => ({
+      count: 2,
+      error: { target: '/music/bad.wav', reason: 'Could not read audio metadata.' },
+    })),
+  };
+  const handlers = createApiHandlers({
+    repository: fullRepositoryMock(),
+    settingsStore: { read: vi.fn(async () => ({ sound_directory: '/music', exclusionPaths: [] })) },
+    registrar,
+    mediaService: mediaMock(),
+    pulseStore: pulseMock(),
+    lockService: { beginStep1: vi.fn(() => vi.fn()) },
+    fontPath: await tempFile('font'),
+    placeholderImagePath: await tempFile('webp'),
+    equalizerPresetPath: await tempJson({}),
+  });
+
+  const scanResponse = await handlers.soundRegist({ query: {} });
+  assert.equal(scanResponse.status, 200);
+  assert.deepEqual(scanResponse.body, {
+    count: 2,
+    failedCount: 1,
+    failures: [{ target: '/music/bad.wav', reason: 'Could not read audio metadata.' }],
+  });
+  const updateResponse = await handlers.soundRegist({ query: { soundhash: compressHash(hash) } });
+  assert.equal(updateResponse.status, 500);
+  assert.equal(updateResponse.body.detail, 'Could not update /music/bad.wav: Could not read audio metadata.');
+  assert.equal(updateResponse.body.count, 2);
+  registrar.refreshByHash.mockResolvedValueOnce({
+    count: 2,
+    error: { target: hash, reason: 'Sound not found.', code: 'SOUND_NOT_FOUND' },
+  });
+  const missingResponse = await handlers.soundRegist({ query: { soundhash: compressHash(hash) } });
+  assert.equal(missingResponse.status, 404);
+  assert.equal(missingResponse.body.detail, `Could not update ${hash}: Sound not found.`);
+});
+
+test('soundRegist integrates file scan and API response while repository and queue are mocked', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-api-register-'));
+  const goodFile = path.join(root, 'good.wav').replaceAll('\\', '/');
+  const badFile = path.join(root, 'bad.wav').replaceAll('\\', '/');
+  await Promise.all([fs.writeFile(goodFile, ''), fs.writeFile(badFile, '')]);
+  const savedSounds = new Map();
+  const registrar = new SoundRegistrar({
+    repository: {
+      findSoundByPath: async (file) => [...savedSounds.values()].find((sound) => sound.data_link === file),
+      findSoundByHash: async (hash) => savedSounds.get(hash),
+      upsertSound: async (sound) => savedSounds.set(sound.sound_hash, sound),
+      countSounds: async () => savedSounds.size,
+    },
+    redis: { enqueueAudioProcessing: vi.fn(async () => {}) },
+    metadataReader: async (file) => {
+      if (file === badFile) throw new Error('private parser detail');
+      return {
+        title: 'Good', artist: false, album: false, genre: false,
+        lyrics: false, track: false, year: false, picture: null,
+      };
+    },
+  });
+  const handlers = createApiHandlers({
+    repository: fullRepositoryMock(),
+    settingsStore: { read: vi.fn(async () => ({ sound_directory: root, exclusionPaths: [] })) },
+    registrar,
+    mediaService: mediaMock(),
+    pulseStore: pulseMock(),
+    lockService: { beginStep1: vi.fn(() => vi.fn()) },
+    fontPath: await tempFile('font'),
+    placeholderImagePath: await tempFile('webp'),
+    equalizerPresetPath: await tempJson({}),
+  });
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const response = await handlers.soundRegist({ query: {} });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.count, 1);
+    assert.deepEqual(response.body.failures, [
+      { target: badFile, reason: 'Could not read audio metadata.' },
+    ]);
+    assert.equal(response.body.failedCount, 1);
+    assert.equal([...savedSounds.values()][0].data_link, goodFile);
+  } finally {
+    errorLog.mockRestore();
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
 
 test('handlers cover artist album history playlist pulse media and binary paths', async () => {
@@ -163,6 +259,14 @@ test('handlers cover artist album history playlist pulse media and binary paths'
   assert.equal((await handlers.audioPulseDataUpload({})).body.status, 'error');
   assert.equal((await handlers.audioPulseDataUpload({ file: null })).body.status, 'error');
   assert.equal((await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav', buffer: Buffer.from('a') } })).body.status, 'success');
+  // #544: IR ファイルは 20MiB まで。ちょうど上限は保存し、1バイトでも超えれば 413 で断る。
+  const atLimit = await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav', buffer: Buffer.alloc(MAX_IMPULSE_RESPONSE_FILE_BYTES) } });
+  assert.equal(atLimit.status, 200);
+  assert.equal(atLimit.body.status, 'success');
+  const overLimit = await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav', buffer: Buffer.alloc(MAX_IMPULSE_RESPONSE_FILE_BYTES + 1) } });
+  assert.equal(overLimit.status, 413);
+  assert.deepEqual(overLimit.body, { status: 'error', message: 'pulse file is too large. The limit is 20 MiB.' });
+  assert.equal((await handlers.audioPulseDataUpload({ file: { filename: 'a.wav', mime: 'audio/wav' } })).status, 200, 'a file without content is left to the store');
   assert.equal((await handlers.audioPulseDataDelete({ form: {} })).body.status, 'error');
   assert.equal((await handlers.audioPulseDataDelete({ form: { preset: 'a.wav' } })).body.status, 'success');
 
@@ -203,6 +307,66 @@ test('handlers cover artist album history playlist pulse media and binary paths'
     equalizerPresetPath: await tempJson({}),
   });
   assert.equal((await notFoundHandlers.soundStream({ query: { media_hash: compressHash(h01) }, headers: {} })).status, 404);
+});
+
+test('playlist create returns actionable constraint errors and propagates unexpected failures', async () => {
+  const repository = { createPlaylist: vi.fn() };
+  const { playlistAction } = createApiHandlers({ repository });
+  const form = {
+    method: 'create',
+    playlist_name: 'Review queue',
+    sounds: [compressHash('a'.repeat(40))],
+  };
+
+  repository.createPlaylist.mockRejectedValueOnce(Object.assign(new Error('private duplicate SQL'), { code: 'ER_DUP_ENTRY' }));
+  assert.deepEqual(await playlistAction({ form }), json({
+    status: 'error',
+    detail: 'This playlist name is already in use. Choose another name.',
+  }, 409));
+
+  repository.createPlaylist.mockRejectedValueOnce(Object.assign(new Error('private foreign key SQL'), { code: 'ER_NO_REFERENCED_ROW_2' }));
+  assert.deepEqual(await playlistAction({ form }), json({
+    status: 'error',
+    detail: 'A song is no longer available. Refresh the playlist and try again.',
+  }, 422));
+
+  const unexpected = new Error('database unavailable');
+  repository.createPlaylist.mockRejectedValueOnce(unexpected);
+  await assert.rejects(playlistAction({ form }), (error) => error === unexpected);
+});
+
+test('playlist create generates playlist art and still succeeds when generation fails', async () => {
+  const repository = { createPlaylist: vi.fn(async () => {}) };
+  const playlistArtService = { refresh: vi.fn(async () => Buffer.from('png')) };
+  const { playlistAction } = createApiHandlers({ repository, playlistArtService });
+  const form = { method: 'create', playlist_name: 'Evening', sounds: [compressHash('a'.repeat(40))] };
+
+  assert.deepEqual(await playlistAction({ form }), json({ status: 'success', detail: 'playlist created.' }));
+  assert.deepEqual(playlistArtService.refresh.mock.calls, [['Evening']]);
+
+  playlistArtService.refresh.mockRejectedValueOnce(new Error('ffmpeg failed'));
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  assert.deepEqual(await playlistAction({ form }), json({ status: 'success', detail: 'playlist created.' }));
+  assert.equal(errorSpy.mock.calls.length, 1);
+  errorSpy.mockRestore();
+});
+
+test('sound played reports an unknown sound without exposing other DB failures', async () => {
+  const repository = { incrementPlayCount: vi.fn() };
+  const { soundPlayed } = createApiHandlers({ repository });
+  const query = { SoundHash: compressHash('f'.repeat(40)) };
+
+  repository.incrementPlayCount.mockRejectedValueOnce(
+    Object.assign(new Error('Sound not found.'), { code: 'SOUND_NOT_FOUND' }),
+  );
+  assert.deepEqual(await soundPlayed({ query }), json({
+    status: 'error',
+    detail: 'Sound not found.',
+  }, 404));
+
+  const databaseError = new Error('history write failed');
+  repository.incrementPlayCount.mockRejectedValueOnce(databaseError);
+  await assert.rejects(soundPlayed({ query }), (error) => error === databaseError);
 });
 
 function fullRepositoryMock() {
@@ -256,3 +420,29 @@ async function tempJson(value) {
   return file;
 }
 
+
+test('setupDatabaseTable asks for confirmation before rebuilding a database that has data', async () => {
+  const schemaService = { create: vi.fn(async () => {}), hasData: vi.fn(async () => true) };
+  const handlers = createApiHandlers({
+    repository: fullRepositoryMock(),
+    settingsStore: { read: vi.fn(async () => ({})), write: vi.fn() },
+    schemaService,
+    registrar: { refreshByHash: vi.fn(), registerDirectory: vi.fn() },
+    mediaService: mediaMock(),
+    pulseStore: pulseMock(),
+    lockService: { status: vi.fn() },
+  });
+
+  const getResponse = await handlers.setupDatabaseTable({ method: 'GET', form: {} });
+  assert.equal(getResponse.status, 405);
+  assert.equal(getResponse.headers.allow, 'POST');
+
+  const unconfirmed = await handlers.setupDatabaseTable({ method: 'POST', form: {} });
+  assert.equal(unconfirmed.status, 200);
+  assert.equal(unconfirmed.body.status, 'confirm_required');
+  assert.equal(schemaService.create.mock.calls.length, 0);
+
+  const confirmed = await handlers.setupDatabaseTable({ method: 'POST', form: { confirm_rebuild: '1' } });
+  assert.deepEqual(confirmed.body, { status: 'success' });
+  assert.equal(schemaService.create.mock.calls.length, 1);
+});

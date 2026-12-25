@@ -23,16 +23,22 @@
                 :data-hint="albumClip.title">
                 {{ albumClip.title }}
             </p>
-            <p class="audio-uploader">
-                <span
-                    class="audio-infomation"
-                    :data-hint="albumClip.artist.artist_name">{{ albumClip.artist.artist_name }}</span>
-            </p>
+            <div
+                class="audio-uploader artist-chips d-flex flex-wrap ga-1"
+                :data-hint="artistNames">
+                <NameChip
+                    v-for="artistName in artistNameList"
+                    :key="artistName"
+                    :label="artistName"
+                    icon="mdi-account-music" />
+            </div>
         </div>
     </div>    
 </template>
 <script>
 import { BASE } from '../../../utilization/path';
+import { albumArtistNameList, albumArtistNames } from './albumArtistNames.js';
+import NameChip from '../../common/NameChip.vue';
 
 const isMobile = () =>
   typeof window !== 'undefined' &&
@@ -40,6 +46,9 @@ const isMobile = () =>
 
 export default {
   name : 'AlbumClipComponent',
+  components: {
+    NameChip,
+  },
   props:{
     'albumClip':{
       require: true,
@@ -53,9 +62,28 @@ export default {
       default: () => (isMobile() ? 99 : 199),
     },
   },
+  computed: {
+    /**
+     * アルバムに収録された曲のアーティスト名です。1 人ずつチップにします。
+     * チップはリンクにせず、押すと行全体と同じくアルバムを開きます。
+     * @returns {string[]}
+     */
+    artistNameList() {
+      return albumArtistNameList(this.albumClip);
+    },
+    /**
+     * アルバムに収録された曲のアーティスト名を並べた表示文字列です。
+     * オムニバスのように曲ごとにアーティストが違うアルバムでも全員を表示し、
+     * artists を返さない応答では従来どおり代表アーティストだけを表示します。
+     * @returns {string}
+     */
+    artistNames() {
+      return albumArtistNames(this.albumClip);
+    }
+  },
   methods:{
     createImageSrc(albumKey) {
-      return `${BASE.HOME}img/album_art?media_hash=`+albumKey;
+      return `${BASE.HOME}img/album_art.php?media_hash=`+albumKey;
     }
   },
 };
@@ -66,9 +94,17 @@ export default {
   display: inline;
   width: 199px;
 }
+/*
+ * 上の余白は Vuetify の mt-1 では付かない。古い共通リセット（css/style.css）が div の margin を
+ * レイヤー外で 0 にしており、レイヤー内の Vuetify のクラスより優先されるため。
+ */
+.artist-chips {
+  margin-top: 4px;
+}
 @media (max-width: 600px) {
   .album {
     width: 99px;
   }
 }
 </style>
+

@@ -11,24 +11,7 @@ SoundOwlProperty.WebSocket.retryInterval = 1000;
  * @type {WebSocket}
  */
 SoundOwlProperty.WebSocket.Socket = null;
-SoundOwlProperty.WebSocket.MessageType = class {
-  constructor(messageTypeName) {
-    this.messageTypeName = messageTypeName;
-  }
-  set message(message) {
-    this._message = message;
-  }
-  get message() {
-    return this._message;
-  }
-
-  toJson() {
-    return JSON.stringify({
-      'messageType':this.messageTypeName,
-      'message':this._message
-    });
-  }
-};
+// 画面からサーバーへは何も送らない。件数やロックの変化はサーバーが通知する（#543 で中継をやめた）。
 SoundOwlProperty.SoundRegist = {};
 SoundOwlProperty.SoundRegist.registStatus = false;
 SoundOwlProperty.SoundRegist.RegistDataCount = {};

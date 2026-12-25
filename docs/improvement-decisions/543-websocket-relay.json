@@ -1,0 +1,109 @@
+{
+  "title": "WebSocketの中継をやめ、接続時に送信元を確かめる（#543）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#543 の要検討を、利用者の判断（中継は不要になったのでやめる）で採用に進めた内容を残す。実行時には読み込まない。",
+  "baseline": "main / c068719852c49e61ed862cb6ce1abf0d1a7a72d2",
+  "concern": "状態配信の WebSocket は接続時に送信元を確かめず、画面から届いたメッセージ1件ごとに状態を集計し直して全端末へ中継していた。#541 で API は外部サイトのページからの要求を断るようになったが、WebSocket は同じ許可一覧を使っていなかった。受け取るメッセージの大きさも ws の既定（100MiB）のままだった。",
+  "existing": {
+    "behavior": "statusWebSocket.js は接続時に現在の状態を送り、以後は一定間隔と statusChanges の通知で全端末へ配信する。加えて、画面から届いたメッセージを context.message に入れ、そのたびに siteStatus を集計し直して全端末へ送る。フロントエンドは曲情報の更新（5画面×2か所）と再生完了（1か所）でメッセージを送るが、受信側の websocket.js は context.message を読まない。",
+    "reason_checked": "backend-node/src/realtime/statusWebSocket.js、server.js、statusChangeNotifier.js、frontend/src/websocket.js と送信している 6 ファイル、契約テストと単体テスト、websocket-status-push.json の記録を確認した。",
+    "intent": "中継は PHP 版の Ratchet サーバーから引き継いだ、他の端末へ状態の変化を知らせる仕組みと読める。websocket-status-push の変更で、ロックと登録データの変化はサーバーから直接通知するようになった。利用者から『必要な時にサーバからDBの件数などが送信されるようになったのでwebSocketが接続できていれば不要な機能になりました』『不具合が出ないのであればそれで良いです』と判断を受けた。"
+  },
+  "keep_current": "現状維持なら、送信元を確かめない WebSocket が残り、画面からのメッセージのたびに状態の集計と全端末への配信が起きる。中継の中身はどの画面でも使っていないため、現状維持で得られる表示上の利益は確認できなかった。",
+  "scenarios": {
+    "used": {
+      "current": "曲情報の更新や再生完了のたびに、画面がメッセージを送り、サーバーが状態を集計して全端末へ配信する。",
+      "proposed": "画面はメッセージを送らない。サーバーは届いたメッセージを処理しない。ロックや登録データの変化は従来どおり statusChanges から配信する。",
+      "tradeoff": "曲情報の更新や再生のたびの集計と配信が無くなる。画面の表示はサーバーからの通知で更新されるため、見た目は変わらない。"
+    },
+    "unused": {
+      "current": "WebSocket に繋がらない端末では何も起きない（送信は接続が無いと失敗する）。",
+      "proposed": "変わらない。送信そのものが無くなるため、未接続時に send を呼ぶ箇所も無くなる。",
+      "tradeoff": "利用者から見た変化は無い。"
+    },
+    "first": {
+      "current": "接続直後に現在の状態を1回送る。送信元は確かめない。",
+      "proposed": "接続時に HTTP API と同じ許可一覧（CORS_ALLOW_ORIGINS と API で足した送信元）で送信元を確かめ、許可したら現在の状態を送る。許可しないページからの接続は 403 で断る。Origin の無い接続（ブラウザ以外）は従来どおり受け付ける。",
+      "tradeoff": "同じホスト名で開く構成と、許可一覧に足した構成は変わらない。フロントとバックを別ホスト名で開き、許可一覧に足していない構成では WebSocket も繋がらなくなるが、その構成は #541 以降 API も使えないため、新たな設定は増えない。"
+    },
+    "reuse": {
+      "current": "再接続のたびに状態を送る。",
+      "proposed": "再接続のたびに送信元を確かめる。許可一覧は接続ごとに読み直すため、API で足した送信元は再起動なしで使える。",
+      "tradeoff": "許可一覧の変更が WebSocket にもすぐ反映される。"
+    },
+    "failure": {
+      "current": "大きなメッセージも 100MiB までメモリに受け取る。接続ごとの error の受け手が無い。",
+      "proposed": "受け取るメッセージの上限を 1024 バイトにし、超えた接続は ws が 1009 で閉じる。接続ごとに error の受け手を付け、壊れたフレームや上限超過で process が落ちないようにする。 接続直後の状態取得が失敗したら、その接続だけを 1011 で閉じてログに残す（定期配信と同じく process は落とさない）。",
+      "tradeoff": "画面は何も送らないため、上限で困る正当な利用は無い。上限を超えた接続は閉じられ、画面は既存の再接続処理で繋ぎ直す。"
+    },
+    "concurrent": {
+      "current": "複数の端末がメッセージを送ると、その数だけ集計と全端末への配信が重なる。中継だけは古い状態でも送っていた。",
+      "proposed": "配信はタイマーと statusChanges からだけになり、重なった配信では新しい状態を送った後の古い状態を送らない（従来の仕組みを中継分にも揃える）。 接続直後の状態を集計している間に新しい配信が届いた接続には、古い初回の状態を後から送らない。初回より先に始まった配信も、初回を送った接続には送らず、他の端末には送る。",
+      "tradeoff": "端末の数で集計が増えなくなる。古い状態で画面が戻ることも無くなる。"
+    }
+  },
+  "costs": "statusWebSocket.js から中継を外し、verifyClient・maxPayload・error の受け手を足す。server.js で許可一覧を渡す。フロントエンドの送信 11 か所と使われなくなった MessageType を消す。単体テスト（偽の ws と実際の ws の両方）、契約テスト、実ブラウザの E2E を更新・追加し、送信元確認の網羅率チェックに statusWebSocket.js を加える。新しい設定項目は無い。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が中継は不要と判断し、受信側で context.message を使う箇所が無いことをコードで確かめた。送信元の確認は API と同じ判定関数と許可一覧を使い、新しい設定を増やさずに #541 の確認を WebSocket にも広げる。受け取る上限は、画面が何も送らないことから小さな固定値にした。",
+  "comparison_result": "単体テストで、届いたメッセージを中継せず集計もしないこと、別サイトのページからの接続が 403 になること、同じホスト名と Origin の無い接続は繋がること、API で足した送信元が再起動なしで使えること、上限を超えたメッセージで 1009 で閉じ process が落ちないことを確認する。契約テストと実ブラウザの E2E で、実際のバックエンドでも同じ結果になることを確認する。",
+  "unresolved": [],
+  "next_check": "本PRの確認は completion に記録した。DNSリバインディングで送信元確認をすり抜ける件（#561）は別に扱う。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/websocket.js",
+      "finding": "受信時は regist_data_count、regist_status、websocket の再接続設定だけを読み、context.message は読まない。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/server.js, backend-node/src/realtime/statusChangeNotifier.js",
+      "finding": "ロックの変化と登録データの変化は statusChanges から broadcastStatus を呼んで配信しており、中継に頼っていない。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/runtime-realtime.test.js, backend-node/test/websocket-origin.test.js",
+      "finding": "中継しないこと、送信元の確認、上限超過で閉じることを CI の npm test と送信元確認の網羅率 100% チェックで確認する。"
+    },
+    {
+      "kind": "test",
+      "reference": "test_scripts/backend_contract.test.js, frontend/tests/origin-check-real-db.e2e.mjs",
+      "finding": "実際のバックエンドで中継しないことと別サイトからの接続が 403 になることを、実ブラウザで同じホストからは繋がり別ホスト名からは繋がらないことを CI で確認する。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "WebSocket の中継をやめる（利用者の判断: サーバーから件数などが送られるので不要、不具合が出ないならそれでよい）",
+        "delivered": "サーバーは届いたメッセージを処理せず、フロントエンドの送信 11 か所を消した。",
+        "evidence": "runtime-realtime.test.js と websocket-origin.test.js の中継しないことの確認、backend_contract.test.js の更新。",
+        "status": "met"
+      },
+      {
+        "requested": "不具合が出ないこと（件数・登録状態の表示が今までどおり更新される）",
+        "delivered": "表示の更新はサーバーからの通知だけで行われ、受信側の処理は変えていない。",
+        "evidence": "status-change-push.test.js（ロック変化で即時配信）、実ブラウザの E2E とレイアウト比較の CI。",
+        "status": "met"
+      },
+      {
+        "requested": "接続時の送信元確認を残す（#543 の当初の論点）",
+        "delivered": "HTTP API と同じ判定関数・許可一覧で接続時に確かめ、許可しないページからは 403 で断る。",
+        "evidence": "websocket-origin.test.js、backend_contract.test.js、origin-check-real-db.e2e.mjs。",
+        "status": "met"
+      },
+      {
+        "requested": "受け取るメッセージの大きさの上限を小さくする",
+        "delivered": "上限を 1024 バイトにし、超えた接続は 1009 で閉じる。",
+        "evidence": "websocket-origin.test.js の上限超過の確認。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "中継を消すと表示が更新されなくなる画面が無いか、送信元確認で同じホスト名の通常の構成が繋がらなくならないか、API で足した送信元が WebSocket では使えないままにならないか、上限超過で backend の process が落ちないか、を反証した。 利用者のレビューで、接続直後の状態取得が DB の一時障害で失敗すると process ごと落ちる点（既存の問題）と、テストが失敗したとき接続が残って stop() が待ち続け元の失敗が隠れる点の指摘を受けた。 利用者の2回目のレビューで、接続直後の状態を集計している間に新しい配信が先に届くと、古い初回の状態が後から届いて登録中の表示が戻る点（既存の問題）の指摘を受けた。 利用者の3回目のレビュー（可読性）で、初回と全体配信の順序を小数で表していて読みにくい点、テストの保留中の取得を添字で指していて読みにくい点、契約テストで接続エラーを捨てると原因が消える点の指摘を受けた。",
+      "finding": "受信側は context.message を使っていない。同じホスト名はポート違いでも許可される。許可一覧は接続ごとに読む。上限超過では ws が接続に error を出すため、受け手が無いと process ごと落ちることを手元のテストで見つけた。",
+      "response": "接続ごとに error の受け手を付け、実際の ws で上限超過のテストが process を落とさないことを確かめた。同じホスト名・Origin なし・後から足した送信元のそれぞれを単体テストで確認した。 接続直後の状態取得の失敗はその接続だけを 1011 で閉じてログに残すようにし、初回だけ失敗しても次の接続には状態を送れることを偽の ws と実際の ws の両方で確かめた。テストの後片付けで残った接続を terminate してから stop() するようにし、送信元の判定をわざと壊すと 403 のアサーションがすぐ失敗することを手元で確かめた。 接続ごとに届けた中で一番新しい状態の番号を持ち、それより古い状態は初回でも全体配信でもその接続へ送らないようにした。初回の送信は全体配信の順番を進めず、初回より先に始まった配信が他の端末へ届くことも単体テストで確かめた。 初回も全体配信も状態を読む直前に同じ連番で番号を振る形に改め、全体配信だけが更新する番号を lastBroadcastSeq とした。順序のテストは2つに分け、保留中の取得に開始順で名前を付けた。契約テストは接続エラーをそのまま失敗にした。",
+      "verified_against_source": "statusWebSocket.js、originPolicy.js、server.js、frontend/src/websocket.js と送信していた 6 ファイル、テストを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

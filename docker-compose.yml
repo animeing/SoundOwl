@@ -35,9 +35,11 @@ services:
       DB_USER: root
       DB_PASSWORD: sound
       REDIS_SERVER: soundowl-redis
-      SOUND_PATH: /music
+      SOUND_PATH: ${SOUND_PATH:-}
+      SOUND_DIRECTORY_DEFAULT: /music
       SETTINGS_PATH: /app/backend-node/config/settings.json
-      CORS_ALLOW_ORIGINS: "*"
+      # .env で上書きできる。例: CORS_ALLOW_ORIGINS=*,http://soundowl.lan
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-*}
     ports:
       - "3000:3000"
       - "8080:8080"
@@ -53,6 +55,8 @@ services:
 
   db:
     image: mariadb:11
+    # 再生履歴の保持期間（1年より古い履歴の削除）は DB のイベントで行うため、イベントスケジューラを ON にする。
+    command: ["mariadbd", "--event-scheduler=ON"]
     container_name: soundowl-db
     environment:
       MYSQL_ROOT_PASSWORD: sound
@@ -61,7 +65,8 @@ services:
       MYSQL_PASSWORD: sound
       MYSQL_ROOT_HOST: "%"
     ports:
-      - "3306:3306"
+      # ホスト上の管理・診断用。家庭内LANへ公開しないよう127.0.0.1に限定する。
+      - "127.0.0.1:3306:3306"
     hostname: soundowl-db
     restart: always
     networks:
@@ -69,13 +74,16 @@ services:
     volumes:
       - db_data:/var/lib/mysql
       - ./parts/setup/db/soundowl_table_mysql.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # init.sql の後に実行されるよう、名前の順で後ろになる名前にする。
+      - ./parts/setup/db/play_history_retention.sql:/docker-entrypoint-initdb.d/zz-play-history-retention.sql:ro
 
   redis:
     image: redis:7
     container_name: soundowl-redis
     hostname: soundowl-redis
     ports:
-      - "6379:6379"
+      # Redisは認証なしのため、ホスト外から接続できないよう127.0.0.1に限定する。
+      - "127.0.0.1:6379:6379"
     networks:
       - app-network
     volumes:

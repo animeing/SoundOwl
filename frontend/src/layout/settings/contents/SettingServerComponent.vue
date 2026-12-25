@@ -5,27 +5,28 @@
     :settings-locked="isBackendSaving || !isBackendReady"
     @backend-update="backendUpdate"
   />
-  <div class="d-flex justify-start mb-6">
+  <div class="d-flex justify-start mb-6 settings-actions">
     <v-btn
+      color="fixed-dark-surface"
       :disabled="isBackendSaving || !isBackendReady || (isAction && !isConnectWebSocket)"
       :data-hint="isConnectWebSocket
         ? undefined
         : 'The operation cannot be performed because the WebSocket connection has not been established.'"
       @click="settingUpdate"
-      class="ma-2 pa-2"
+      style="color: rgb(var(--v-theme-on-fixed-dark-surface));"
+      class="pa-2 text-uppercase"
     >setting update</v-btn>
-    <div style="position: relative; display: inline-block;">
-      <v-btn
-        :disabled="isBackendSaving || !isBackendReady || (isAction && !isConnectWebSocket)"
-        :loading="isAction"
-        style="position: relative;"
-        :data-hint="isConnectWebSocket
-          ? undefined
-          : 'The operation cannot be performed because the WebSocket connection has not been established.'"
-        @click="soundRegist"
-        class="ma-2 pa-2"
-      >sound regist</v-btn>
-    </div>
+    <v-btn
+      color="fixed-dark-surface"
+      :disabled="isBackendSaving || !isBackendReady || (isAction && !isConnectWebSocket)"
+      :loading="isAction"
+      style="position: relative; color: rgb(var(--v-theme-on-fixed-dark-surface));"
+      :data-hint="isConnectWebSocket
+        ? undefined
+        : 'The operation cannot be performed because the WebSocket connection has not been established.'"
+      @click="soundRegist"
+      class="pa-2 text-uppercase"
+    >sound regist</v-btn>
   </div>
 </template>
 
@@ -35,6 +36,7 @@ import SettingFormComponent from './SettingFormComponent.vue';
 import { SiteStatus, SoundRegistAction, UpdateSetting } from '../../../page';
 import { reconnectWebSocket, SoundOwlProperty } from '../../../websocket';
 import { saveBackendServer } from '../../../utilization/path';
+import { showInvalidExclusionPaths, showSettingUpdateError, showSoundRegistrationError, showSoundRegistrationResult } from '../registrationFeedback.js';
 
 export default {
   name:'SettingServerComponent',
@@ -65,6 +67,7 @@ export default {
         await saveBackendServer(this.$refs.formRef.getBackendServer());
         const settings = await this.$refs.formRef.reloadBackendSettings();
         this.$refs.formRef.applyBackendSettings(settings);
+        this.$refs.formRef.refreshRegistrationDetails();
         reconnectWebSocket();
         this.isBackendReady = true;
         const message = new MessageWindow();
@@ -76,6 +79,10 @@ export default {
       }
     },
     async settingUpdate(){
+      if (!this.$refs.formRef.hasValidExclusionPaths()) {
+        showInvalidExclusionPaths();
+        return;
+      }
       const formData = this.$refs.formRef.getFormData();
       const updateSetting = new UpdateSetting();
       for(const [key, value] of Object.entries(formData)) {
@@ -91,6 +98,8 @@ export default {
         message.open();
         message.close(500);
       });
+      // DB に接続できない値や正規表現として使えない除外パスはバックエンドが保存しないので、理由を出して入力を直してもらう。
+      updateSetting.httpRequestor.addEventListener('error', event => showSettingUpdateError(event.detail?.response));
       updateSetting.execute();
     },
     updateWebConnection() {
@@ -110,34 +119,48 @@ export default {
         siteStatus.httpRequestor.addEventListener('success', event=>{
           let data = event.detail.response;
           if(toBoolean(data['regist_status'])) {
-            reject();
+            reject(new Error('Sound registration is already running.'));
             return;
           } else {
             resolve();
           }
         });
+        siteStatus.httpRequestor.addEventListener('error', () => reject(new Error('Could not check registration status.')));
         siteStatus.execute();
       }).then(()=>{
-        let soundRegistAction = new SoundRegistAction;
-        soundRegistAction.httpRequestor.addEventListener('success', _event=>{
-          let messageButtonWindow = new MessageButtonWindow;
-          messageButtonWindow.value = 'Sound Registed.';
-          messageButtonWindow.addItem('Close', ()=>{
-            messageButtonWindow.close();
-          });
-          messageButtonWindow.open();
+        const registrationProgress = new MessageButtonWindow();
+        registrationProgress.value = 'Sound Registing.';
+        registrationProgress.addItem('Close', () => registrationProgress.close());
+        registrationProgress.open();
+        const soundRegistAction = new SoundRegistAction();
+        soundRegistAction.httpRequestor.addEventListener('success', event => {
+          registrationProgress.close();
+          showSoundRegistrationResult(event.detail?.response);
+          this.$refs.formRef.refreshRegistrationDetails();
+        });
+        soundRegistAction.httpRequestor.addEventListener('error', event => {
+          registrationProgress.close();
+          showSoundRegistrationError(event.detail?.response);
+          this.$refs.formRef.refreshRegistrationDetails();
         });
         soundRegistAction.execute();
-        let messageButtonWindow = new MessageButtonWindow;
-        messageButtonWindow.value = 'Sound Registing.';
-        messageButtonWindow.addItem('Close', ()=>{
-          messageButtonWindow.close();
-        });
-        messageButtonWindow.open();
-      });
+      }).catch(error => showSoundRegistrationError({ detail: error.message }));
     }
   }
 }
 
 </script>
+
+<style scoped>
+.settings-actions {
+  width: 100%;
+  padding-inline: 16px;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .settings-actions { flex-direction: column; }
+  .settings-actions :deep(.v-btn) { width: 100%; }
+}
+</style>
 

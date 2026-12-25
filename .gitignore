@@ -15,9 +15,14 @@
 # Test and coverage outputs
 /coverage/
 /backend-node/coverage/
+/backend-node/coverage-origin/
+/backend-node/coverage-exclusion/
+/backend-node/coverage-body-limit/
 /test-results/
 /backend-node/test-results/
 **/test-results/
+**/playwright-report/
+/frontend/tests/layout-baselines/local-review/
 *.log
 
 # Runtime/local data

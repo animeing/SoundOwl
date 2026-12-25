@@ -5,6 +5,9 @@ on:
   push:
     paths:
       - "backend-node/**"
+      - "frontend/**"
+      - "css/**"
+      - "index.html"
       - "parts/**"
       - "test_scripts/**"
       - ".github/workflows/backend-contract.yml"
@@ -13,6 +16,9 @@ on:
   pull_request:
     paths:
       - "backend-node/**"
+      - "frontend/**"
+      - "css/**"
+      - "index.html"
       - "parts/**"
       - "test_scripts/**"
       - ".github/workflows/backend-contract.yml"
@@ -42,6 +48,18 @@ jobs:
       - name: Run Node backend base unit tests
         run: npm test --prefix backend-node
 
+      - name: Check BPM unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:bpm --prefix backend-node
+
+      - name: Check origin check unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:origin --prefix backend-node
+
+      - name: Check exclusion path check unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:exclusion --prefix backend-node
+
+      - name: Check request body limit unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:body-limit --prefix backend-node
+
       - name: Create fixture files and settings
         run: |
           mkdir -p test_scripts/fixtures/music/contract-fixture api/lock parts backend-node/config
@@ -60,10 +78,22 @@ jobs:
           }
           JSON
 
-      - name: Start Node backend stack
+      - name: Verify explicit Compose Sound Directory override
+        env:
+          SOUND_PATH: /music/contract-fixture
+        run: |
+          docker compose config | grep -F 'SOUND_PATH: /music/contract-fixture'
+
+      - name: Check CORS_ALLOW_ORIGINS defaults to * and can be set from .env
+        run: |
+          test "$(docker compose config --format json | jq -r '.services.backend.environment.CORS_ALLOW_ORIGINS')" = '*'
+          printf 'CORS_ALLOW_ORIGINS=*,http://soundowl.lan\n' > "$RUNNER_TEMP/cors.env"
+          test "$(docker compose --env-file "$RUNNER_TEMP/cors.env" config --format json | jq -r '.services.backend.environment.CORS_ALLOW_ORIGINS')" = '*,http://soundowl.lan'
+
+      - name: Start database and Redis
         env:
           MUSIC_DIR: ${{ github.workspace }}/test_scripts/fixtures/music
-        run: docker compose up -d db redis backend
+        run: docker compose up -d db redis
 
       - name: Wait for database
         run: |
@@ -76,13 +106,28 @@ jobs:
           docker compose logs db
           exit 1
 
-      - name: Seed contract fixture data
-        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+      - name: Reproduce a database whose last history partition expired
+        run: |
+          stale_date=$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT DATE_FORMAT(DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY), '%Y-%m-%d')")
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_play_history ADD PARTITION (PARTITION p_stale VALUES LESS THAN (TO_DAYS('$stale_date')))"
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED)) < TO_DAYS(CURRENT_DATE()) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history'")" = 1
+          # History older than one year must be removed at startup; history within the year must stay.
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "INSERT INTO sound_play_history (sound_hash, play_date) VALUES ('retention-initial', '2022-06-01 10:00:00'), ('retention-expired', DATE_SUB(NOW(), INTERVAL 400 DAY)), ('retention-kept', DATE_SUB(NOW(), INTERVAL 40 DAY))"
+
+      - name: Reproduce a database created before the bpm column
+        run: |
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = 0
+
+      - name: Start backend against the stale database
+        env:
+          MUSIC_DIR: ${{ github.workspace }}/test_scripts/fixtures/music
+        run: docker compose up -d backend
 
       - name: Wait for HTTP and WebSocket
         run: |
           for i in {1..60}; do
-            if curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null; then
+            if curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null; then
               exit 0
             fi
             sleep 2
@@ -90,12 +135,136 @@ jobs:
           docker compose logs backend
           exit 1
 
+      - name: Verify backend repaired the expired history partition
+        run: |
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_NAME = CONCAT('p', DATE_FORMAT(CURRENT_DATE(), '%Y%m%d'))")" = 1
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'manage_partitions_event'")" = 0
+      - name: Verify backend added the bpm column to the existing database
+        run: |
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
+
+      - name: Verify the DB event removes play history older than one year
+        run: |
+          # The backend no longer deletes history; the DB event does. Check the event is scheduled and run its procedure now.
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT @@global.event_scheduler")" = ON
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'delete_expired_play_history_event' AND STATUS = 'ENABLED'")" = 1
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash IN ('retention-initial', 'retention-expired', 'retention-kept')")" = 3
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "CALL delete_expired_play_history()"
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_NAME = 'p_initial'")" = 0
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash IN ('retention-initial', 'retention-expired')")" = 0
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM sound_play_history WHERE sound_hash = 'retention-kept'")" = 1
+      # Whatever day CI runs, make the last history partition end on next year's first day,
+      # as the backend's daily partitions do in the last week of December.
+      - name: Reproduce a history partition that already reaches next year's first day
+        run: |
+          next_year_start=$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(YEAR(CURDATE()) + 1, '-01-01')")
+          if [ "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED)) < TO_DAYS('$next_year_start') FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_DESCRIPTION <> 'MAXVALUE'")" = 1 ]; then
+            docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_play_history ADD PARTITION (PARTITION p_test_year_end VALUES LESS THAN (TO_DAYS('$next_year_start')))"
+          fi
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED)) >= TO_DAYS('$next_year_start') FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_DESCRIPTION <> 'MAXVALUE'")" = 1
+
+      - name: Seed contract fixture data
+        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+
+      - name: Verify the seed did not add a partition that next year's first day already covers
+        run: |
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_NAME = CONCAT('p_contract_', YEAR(CURDATE()) + 1)")" = 0
+
+      - name: Verify existing database survives restart with safe partition maintenance
+        run: |
+          docker compose restart db backend
+          for i in {1..60}; do
+            if docker compose exec -T db mariadb-admin ping -h127.0.0.1 -uroot -psound --silent \
+              && curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED)) > TO_DAYS(CURRENT_DATE()) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history'")" = 1
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'manage_partitions_event'")" = 0
+          curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null
       - name: Run backend contract tests
         env:
           SOUNDOWL_CONTRACT_MODE: fixture
           SOUNDOWL_BASE_URL: http://127.0.0.1:3000
           SOUNDOWL_WS_URL: ws://127.0.0.1:8080/
         run: node --test test_scripts/backend_contract.test.js
+
+      - name: Verify database reset restores the current history partition
+        run: |
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history' AND PARTITION_NAME = CONCAT('p', DATE_FORMAT(CURRENT_DATE(), '%Y%m%d'))")" = 1
+      # The contract suite exercises setup_database_table, which recreates the schema and removes the seed rows.
+      - name: Restore fixture data for play history transaction tests
+        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+
+      - name: Verify play count and history transaction in MariaDB
+        env:
+          SOUNDOWL_CONTRACT_MODE: fixture
+        run: node --test backend-node/integration/play-history.test.mjs
+
+      - name: Write BPM fixture songs
+        run: node test_scripts/fixtures/bpm_fixture_audio.mjs test_scripts/fixtures/music/contract-fixture
+
+      # The contract suite recreated the schema with setup_database_table, so sound_link.bpm comes from CREATE TABLE here.
+      - name: Restore fixture data for BPM registration tests on a newly created database
+        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+
+      - name: Verify BPM registration on a newly created database
+        env:
+          SOUNDOWL_CONTRACT_MODE: fixture
+          SOUNDOWL_BASE_URL: http://127.0.0.1:3000
+          SOUNDOWL_BPM_DB: new
+        run: node --test backend-node/integration/bpm.test.mjs
+
+      - name: Reproduce an existing database whose bpm column the backend adds on startup
+        run: |
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
+          docker compose restart backend
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
+
+      - name: Restore fixture data for BPM registration tests on the migrated database
+        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+
+      - name: Verify BPM registration on the migrated database
+        env:
+          SOUNDOWL_CONTRACT_MODE: fixture
+          SOUNDOWL_BASE_URL: http://127.0.0.1:3000
+          SOUNDOWL_BPM_DB: migrated
+        run: node --test backend-node/integration/bpm.test.mjs
+
+      - name: Remove BPM fixture songs
+        if: always()
+        run: rm -f test_scripts/fixtures/music/contract-fixture/bpm-*.wav
+
+      - name: Restore fixture data for playlist browser-to-database tests
+        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+
+      - name: Build frontend for playlist browser-to-database tests
+        run: npm run build --prefix frontend
+
+      - name: Install Chromium for playlist browser-to-database tests
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser-to-database tests (playlist, origin check)
+        working-directory: frontend
+        run: npx playwright test --config playwright.real-db.config.mjs
+
+      - name: Upload playlist browser-to-database failures
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playlist-real-db-failure
+          path: frontend/test-results/playlist-real-db
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Dump logs on failure
         if: failure()

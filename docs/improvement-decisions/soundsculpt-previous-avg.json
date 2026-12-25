@@ -1,0 +1,97 @@
+{
+  "title": "SoundSculpt の突発音判定が曲頭1フレーム目の平均値と比べ続けるのを直す",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。SoundSculpt が「荒ぶる」原因が設定ではなくロジックにあることを示し、修正範囲を残す。実行時には読み込まない。",
+  "baseline": "main / 1185d40d96f31ebf4b324bbb61c4a2428439fb30",
+  "concern": "SoundSculptEffectComponent の突発音判定は band.previousAvg と現在の平均を比べるが、previousAvg の元になる previousFrequencyEffects[key].avg は reset() 後の最初のフレームで JSON コピーされたまま更新されない（毎フレーム更新されるのは smoothing だけ）。曲の切替直後の1フレーム目が前の曲の余韻などで小さい値だと、その曲の間ずっと全帯域の変化率が閾値を大きく超え、強調倍率が数十倍になり、ゲインが ±10dB に張り付く。1フレーム目が無音（0）なら突発音判定は一度も働かず、大きい音なら通常どおり動くため、曲ごとに荒れたり荒れなかったりする。",
+  "existing": {
+    "behavior": "60回/秒のループで AnalyserNode の周波数データから帯域平均を計算し、平滑化した相対値・音声帯域の補正・突発音の強調・1フレームあたり0.5dBの変化制限を経て、イコライザのフィルタのゲイン（利用者のEQ値に加算）を書き換える。曲の切替時（AudioPlaybackController.audioDeployment）に reset() で前回値を消す。",
+    "reason_checked": "SoundSculptEffectComponent.js（calculateFrequencyBands、applySmoothing、calculateSuddenSoundAdjustments、applySuddenSoundAdjustments）、SoundSculptEffectComposite.js、AudioPlayer.js の接続順、AudioPlaybackController.js の reset 呼出し、設定画面（SettingEffectComponent.vue、register.js）、SoundSculptDebug.vue を確認した。",
+    "intent": "previousAvg という名前、「previousAvg が小さい場合の対策」というコメント、changeRate の計算から、直前フレームとの比較を意図していると判断した。初回値で固定する理由を示すコメントやテストは無い。"
+  },
+  "keep_current": "現状のままでは、曲頭の1フレーム目の値という利用者が操作できない条件で、曲の間ずっと低域+10dB・中高域-10dBのような極端な補正になる。設定で回避する方法は無い（保存される設定はON/OFFだけ、強調レベルはデバッグ画面で一時的に変えられるだけ）。",
+  "scenarios": {
+    "used": {
+      "current": "1フレーム目が小さい値の曲ではゲインが上下限に張り付き、1フレーム目が無音の曲では突発音の強調が一度も働かない。",
+      "proposed": "毎フレーム直前フレームの平均と比べるため、1フレーム目の値に関係なく同じ補正になる。小さい音から大きい音へ1フレームで変わったときは従来どおり強調する。",
+      "tradeoff": "1フレーム目が無音だった曲でも突発音の強調が働くようになる。強調倍率・閾値・変化制限は変えていないので、強さは元の設計どおり。"
+    },
+    "unused": {
+      "current": "SoundSculpt を OFF にするとループが止まりEQ値に戻る。",
+      "proposed": "変わらない。",
+      "tradeoff": "なし。"
+    },
+    "first": {
+      "current": "reset 後の最初のフレームの値が曲全体の比較基準になる。",
+      "proposed": "最初のフレームは比較元が無いので強調しない（従来も previousAvg が 0 の時は強調しない）。2フレーム目からは直前フレームと比べる。",
+      "tradeoff": "なし。"
+    },
+    "reuse": {
+      "current": "同じ曲を再生し直すと reset されないので、前回固定した基準を使い続ける。",
+      "proposed": "常に直前フレームを使うので、再生し直しても同じ。",
+      "tradeoff": "なし。"
+    },
+    "failure": {
+      "current": "解析データが NaN・0 の帯域は既存の判定で飛ばす。",
+      "proposed": "変わらない。",
+      "tradeoff": "なし。"
+    },
+    "concurrent": {
+      "current": "左右チャンネルの2インスタンスが独立して動く。",
+      "proposed": "変わらない。帯域ごとに1つの値を代入するだけで、共有状態は増えない。",
+      "tradeoff": "なし。"
+    }
+  },
+  "costs": "applySmoothing に1行（avg の更新）とコメントを足すだけ。回帰テスト（tests/sound-sculpt-effect.test.cjs）と CI の1ステップが増える。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "原因は比較基準の更新漏れで、閾値や倍率の設定値の問題ではない。設定値を変えずに比較基準だけ直すのが最小の修正で、意図した挙動（直前フレームとの比較）に合う。",
+  "comparison_result": "実クラスに合成スペクトルを60回/秒で与えた試験で、変更前は1フレーム目の音量を0.1倍にすると1秒後以降の全時間で13帯域中11帯域が±10dBに張り付き（250Hzは毎秒約10dB上下）、1倍・無音では張り付かなかった。変更後は1フレーム目が0・0.1倍・1倍のどれでも全帯域の結果が一致し、最大は8.8dB（24kHz、音の無い帯域）で張り付かない。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。実ブラウザでの聴感確認は利用者の環境で行う。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/audio/effect/soundSculpt/SoundSculptEffectComponent.js applySmoothing / calculateFrequencyBands",
+      "finding": "previousFrequencyEffects[key] は undefined の時だけ JSON コピーされ、以後は smoothing だけが更新される。band.previousAvg はその固定された avg を読む。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/audio/AudioPlaybackController.js audioDeployment",
+      "finding": "曲の src を切り替えた直後に exAudioEffect.reset() を呼ぶ。ループは60回/秒で動き続けるため、次の1フレームは前の曲の余韻か無音を読む。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/sound-sculpt-effect.test.cjs",
+      "finding": "変更前の実クラスでは3件とも失敗し、変更後は3件とも成功する。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "実クラスへの合成スペクトル入力（20秒、60回/秒）",
+      "finding": "変更前、1フレーム目0.1倍で11帯域が常時±10dB。変更後は1フレーム目の音量に関係なく同じ結果で、上下限に達しない。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "SoundSculpt が荒ぶる原因が設定の問題かロジックの問題かを調査し、報告と修正案を示す",
+        "delivered": "原因はロジック（突発音判定の比較基準が曲頭1フレーム目で固定される）と特定し、比較基準を毎フレーム更新する修正を実装した。",
+        "evidence": "コードの呼出し経路の確認と、実クラスを使った試験で変更前に張り付き・変更後に解消を確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "明らかなバグは修正する",
+        "delivered": "applySmoothing で avg も毎フレーム更新するようにし、回帰テストを CI に追加した。",
+        "evidence": "npm run test:sound-sculpt が変更前は失敗、変更後は成功。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "設定値（強調倍率・閾値・0.5dB/フレームの変化制限）が原因ではないか、直前フレーム比較にすると今度は毎フレーム強調が掛かって荒れないか、突発音の強調が働かなくならないか、を反証した。",
+      "finding": "1フレーム目の音量だけを変えた試験で結果が大きく分かれたため、設定値ではなく比較基準が原因。修正後は定常的な音で強調は掛からず、小さい音から大きい音への1フレームの変化では強調が掛かる。",
+      "response": "設定値は変えず、比較基準の更新だけを直した。テストに定常音と急変の両方を入れた。",
+      "verified_against_source": "SoundSculptEffectComponent.js、AudioPlaybackController.js、試験結果を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

@@ -8,7 +8,7 @@
     <v-card
       color="grey-darken-3"
     >
-      <v-row :class="['sound-clip-container', { 'small-height': isSmallHeight }]" align="center" justify="start">
+      <v-row :class="['sound-clip-container', { 'small-height': isSmallHeight }]" align="center" justify="start" no-gutters>
         <v-col cols="auto" class="album">
           <v-img
             :src="createImageSrc(soundClip.albumKey)"
@@ -38,33 +38,22 @@
             <span>{{ soundClip.title }}</span>
           </v-tooltip>
 
-          <v-tooltip bottom>
-            <template #activator="{ props }">
-              <router-link
-                v-bind="props"
-                :to="{ name: 'artist', query: { ArtistHash: soundClip.artistKey } }"
-                class="audio-information"
-                @click.stop
-              >
-                {{ soundClip.artist }}
-              </router-link>
-            </template>
-            <span>{{ soundClip.artist }}</span>
-          </v-tooltip>
-
-          <v-tooltip bottom v-if="hasAlbumData">
-            <template #activator="{ props }">
-              <router-link
-                v-bind="props"
-                :to="{ name: 'album', query: { AlbumHash: soundClip.albumKey } }"
-                class="audio-information audio-description"
-                @click.stop
-              >
-                {{ soundClip.album }}
-              </router-link>
-            </template>
-            <span>{{ soundClip.album }}</span>
-          </v-tooltip>
+          <div class="name-chips d-flex flex-column align-start ga-1">
+            <NameChip
+              v-if="soundClip.artist"
+              :label="soundClip.artist"
+              :to="{ name: 'artist', query: { ArtistHash: soundClip.artistKey } }"
+              :size="chipSize"
+              icon="mdi-account-music"
+            />
+            <NameChip
+              v-if="hasAlbumData"
+              :label="soundClip.album"
+              :to="{ name: 'album', query: { AlbumHash: soundClip.albumKey } }"
+              :size="chipSize"
+              icon="mdi-album"
+            />
+          </div>
         </v-col>
       </v-row>
     </v-card>
@@ -78,6 +67,9 @@ import { AudioClip } from '../../audio/type/AudioClip';
 import { BASE } from '../../utilization/path';
 import audio from '../../audio/AudioPlayer';
 import ContextMenu from '../common/ContextMenu.vue';
+import NameChip from './NameChip.vue';
+import { UpdateSoundInfomationAction } from '../../page';
+import { MessageWindow } from '../../base';
 
 const isMobile = () =>
   typeof window !== 'undefined' &&
@@ -87,6 +79,7 @@ export default defineComponent({
   name: 'SoundClipComponent',
   components:{
     ContextMenu,
+    NameChip,
   },
   props: {
     soundClip: {
@@ -114,6 +107,7 @@ export default defineComponent({
             { label: 'Add to Last', action: () => this.addPlayList(this.soundClip, audio.playList.length) },
           ],
         },
+        { label: 'Information update', action: () => this.updateSoundInformation() },
       ],
     };
   },
@@ -121,14 +115,29 @@ export default defineComponent({
     isSmallHeight() {
       return this.albumHeight <= 135;
     },
+    chipSize() {
+      return this.isSmallHeight ? 'x-small' : 'small';
+    },
   },
   mounted() {
     this.hasAlbumData =
       this.soundClip.albumKey !== undefined && this.soundClip.albumKey !== '';
   },
   methods: {
+    /** 表示中の曲を個別更新し、API が成功したときだけ完了通知を出す。 */
+    updateSoundInformation() {
+      const updateAction = new UpdateSoundInfomationAction();
+      updateAction.formDataMap.append('soundhash', this.soundClip.soundHash);
+      updateAction.httpRequestor.addEventListener('success', () => {
+        const notification = new MessageWindow();
+        notification.value = `Updated sound infomation ${this.soundClip.artist} - ${this.soundClip.title}`;
+        notification.open();
+        notification.close(1000);
+      });
+      updateAction.execute();
+    },
     createImageSrc(albumKey) {
-      return `${BASE.HOME}img/album_art?media_hash=${albumKey}`;
+      return `${BASE.HOME}img/album_art.php?media_hash=${albumKey}`;
     },
     addPlayList(item, point = 0) {
       if (audio.currentAudioClip === undefined && point === 0) {
@@ -148,10 +157,12 @@ export default defineComponent({
 
 <style scoped>
 .sound-clip-container {
+  --sound-clip-gutter: 12px;
   border-bottom: 1px solid var(--subcoloraccentcolor);
   transition: 0.8s;
   background: var(--basecolor);
   height: 100%; 
+  margin: calc(-1 * var(--sound-clip-gutter));
   padding: 8px 16px;
   box-sizing: border-box;
   display: flex;
@@ -169,6 +180,7 @@ export default defineComponent({
   justify-content: center;
   flex-shrink: 0;
   margin-bottom: 8px;
+  padding: var(--sound-clip-gutter);
 }
 
 .album-image {
@@ -182,7 +194,7 @@ export default defineComponent({
   flex-direction: column;
   justify-content: center;
   align-items: flex-start;
-  padding-left: 16px;
+  padding: var(--sound-clip-gutter) var(--sound-clip-gutter) var(--sound-clip-gutter) 16px;
   height: 100%;
   flex: 1;
   gap: 4px;
@@ -205,35 +217,17 @@ export default defineComponent({
   font-size: 0.9rem;
 }
 
-.audio-information {
-  font-size: 0.9rem;
-  color: var(--text-color);
-  text-decoration: none;
-  display: inline;
-}
-
-.sound-clip-container.small-height .audio-information {
-  font-size: 0.8rem;
-}
-
-.audio-description {
-  font-size: 0.8rem;
-  color: var(--subtext-color);
-  display: inline;
-}
-
-.sound-clip-container.small-height .audio-description {
-  font-size: 0.7rem;
-}
-
-.audio-title,
-.audio-information,
-.audio-description {
+.audio-title {
   margin-bottom: 0;
 }
 
 .sound-clip-container.small-height .layout-box {
   gap: 2px; 
+}
+
+/* 並びは Vuetify のクラス（縦並び）で指定し、チップが行の幅を超えないようにだけここで決める。 */
+.name-chips {
+  max-width: 100%;
 }
 .sound-clip-container {
   display: flex;

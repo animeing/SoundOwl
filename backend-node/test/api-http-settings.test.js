@@ -20,6 +20,7 @@ test('settingsStore reads and writes JSON settings while preserving Japanese arr
   assert.deepEqual(normalizeSettings({ customList: ['a', 'b', null, ''] }), { customList: ['a', 'b'] });
   assert.equal(repairLatin1Mojibake(mojibakeSample), '譁・ｭ怜喧縺大ｾｩ蜈ア');
   assert.equal(repairLatin1Mojibake('plain ascii'), 'plain ascii');
+  assert.equal(repairLatin1Mojibake('\xff'), '\xff');
   assert.equal(repairLatin1Mojibake('ﾃｿ'), 'ﾃｿ');
   assert.deepEqual(normalizeStringArray(`ignored-dir-a|${mojibakeSample}`), ['ignored-dir-a', '譁・ｭ怜喧縺大ｾｩ蜈ア']);
   assert.deepEqual(normalizeStringArray(null), []);
@@ -43,6 +44,13 @@ test('PulseStore lists, uploads, rejects, and deletes supported pulse files', as
 
   assert.deepEqual(await store.list(), ['a.wav']);
   assert.equal(isSupportedPulse('a.wav', 'audio/wav'), true);
+  assert.equal(isSupportedPulse('a.wav', 'audio/wave'), true);
+  assert.equal(isSupportedPulse('a.wav', 'audio/x-wav'), true);
+  assert.equal(isSupportedPulse('A.WAV', 'AUDIO/WAV'), true);
+  assert.equal(isSupportedPulse('a.mp3', 'audio/mpeg'), true);
+  assert.equal(isSupportedPulse('a.mp3', 'audio/wav'), false);
+  assert.equal(isSupportedPulse('a.wav', 'audio/mpeg'), false);
+  assert.equal(isSupportedPulse('a.flac', 'audio/flac'), false);
   assert.equal(isSupportedPulse('a.txt', 'text/plain'), false);
   assert.equal(isSupportedPulse(null, null), false);
   assert.equal(isSupportedPulse('a.wav', null), false);
@@ -120,9 +128,12 @@ test('http helpers parse forms, multipart bodies, route requests, and write resp
     fontisto: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.from('font') })),
     placeholderImage: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.from('webp') })),
   };
-  assert.equal(corsHeaders({ headers: { origin: 'http://127.0.0.1:8081' } })['access-control-allow-origin'], 'http://127.0.0.1:8081');
+  assert.equal(corsHeaders({ headers: { origin: 'http://127.0.0.1:8081', host: '127.0.0.1:3000' } })['access-control-allow-origin'], 'http://127.0.0.1:8081');
+  assert.deepEqual(corsHeaders({ headers: { origin: 'http://evil.local', host: '127.0.0.1:3000' } }), {});
+  assert.equal(corsHeaders({ headers: {} })['access-control-allow-origin'], '*');
+  assert.deepEqual(corsHeaders({ headers: {} }, { allowOrigins: ['http://127.0.0.1:8081'] }), {});
   assert.deepEqual(corsHeaders({ headers: { origin: 'http://evil.local' } }, { allowOrigins: ['http://127.0.0.1:8081'] }), {});
-  assert.equal(withCors({ status: 200, headers: {}, body: '' }, { headers: { origin: 'http://127.0.0.1:8081' } }).headers.vary, 'Origin');
+  assert.equal(withCors({ status: 200, headers: {}, body: '' }, { headers: { origin: 'http://127.0.0.1:8081', host: '127.0.0.1:3000' } }).headers.vary, 'Origin');
   assert.equal(errorResponse(new Error('plain'), { headers: {} }, {}).status, 500);
   const tooLarge = new Error('too large');
   tooLarge.status = 413;
@@ -199,12 +210,12 @@ test('toApiRequest reads json urlencoded multipart and readBody error branches',
 test('createHttpServer writes handler result and converts thrown errors to JSON 500', async () => {
   const okServer = createHttpServer({ getSetting: async () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: { ok: true } }) }, { cors: { allowOrigins: ['http://127.0.0.1:8081'] } });
   const okBaseUrl = await listenServer(okServer);
-  const okRes = await fetch(`${okBaseUrl}/api/get_setting`, { headers: { origin: 'http://127.0.0.1:8081' } });
+  const okRes = await fetch(`${okBaseUrl}/api/get_setting.php`, { headers: { origin: 'http://127.0.0.1:8081' } });
   assert.equal(okRes.status, 200);
   assert.equal(okRes.headers.get('access-control-allow-origin'), 'http://127.0.0.1:8081');
   assert.deepEqual(await okRes.json(), { ok: true });
 
-  const optionsRes = await fetch(`${okBaseUrl}/api/get_setting`, {
+  const optionsRes = await fetch(`${okBaseUrl}/api/get_setting.php`, {
     method: 'OPTIONS',
     headers: { origin: 'http://127.0.0.1:8081', 'access-control-request-headers': 'content-type' },
   });
@@ -217,21 +228,21 @@ test('createHttpServer writes handler result and converts thrown errors to JSON 
 
   const missingHandlerServer = createHttpServer({});
   const missingHandlerBaseUrl = await listenServer(missingHandlerServer);
-  const missingHandlerRes = await fetch(`${missingHandlerBaseUrl}/api/get_setting`);
+  const missingHandlerRes = await fetch(`${missingHandlerBaseUrl}/api/get_setting.php`);
   assert.equal(missingHandlerRes.status, 404);
   assert.equal(await missingHandlerRes.text(), 'not found');
   await closeServer(missingHandlerServer);
 
   const badServer = createHttpServer({ getSetting: async () => { throw new Error('bad'); } });
   const badBaseUrl = await listenServer(badServer);
-  const badRes = await fetch(`${badBaseUrl}/api/get_setting`);
+  const badRes = await fetch(`${badBaseUrl}/api/get_setting.php`);
   assert.equal(badRes.status, 500);
   assert.match(await badRes.text(), /bad/);
   await closeServer(badServer);
 
   const limitedServer = createHttpServer({ getSetting: async () => ({ status: 200, headers: {}, body: {} }) }, { bodyLimit: '1b' });
   const limitedBaseUrl = await listenServer(limitedServer);
-  const limitedRes = await fetch(`${limitedBaseUrl}/api/get_setting`, { method: 'POST', body: 'too-large' });
+  const limitedRes = await fetch(`${limitedBaseUrl}/api/get_setting.php`, { method: 'POST', body: 'too-large' });
   assert.equal(limitedRes.status, 413);
   assert.match(await limitedRes.text(), /too large/i);
   await closeServer(limitedServer);
@@ -317,3 +328,4 @@ async function tempPath(name) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-settings-'));
   return path.join(dir, name);
 }
+

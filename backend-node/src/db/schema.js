@@ -40,16 +40,48 @@ function splitMariaDbSql(sql) {
 /**
  * DB を作成して schema SQL を順番に実行します。
  * @param {{query:(sql:string)=>Promise<any>}} db mysql2 互換の query 関数を持つ DB クライアント。
- * @param {{schemaPath:string,databaseName?:string}} options schema ファイルパスと作成対象 DB 名。
+ * @param {{schemaPath:string|string[],databaseName?:string}} options schema ファイルパス（複数なら並べた順に実行）と作成対象 DB 名。
  * @returns {Promise<void>} schema 作成完了後に解決します。
  */
 async function createSchema(db, { schemaPath, databaseName = 'sound' }) {
-  const sql = await fs.readFile(schemaPath, 'utf8');
+  const schemaPaths = Array.isArray(schemaPath) ? schemaPath : [schemaPath];
+  const sqlFiles = await Promise.all(schemaPaths.map((filePath) => fs.readFile(filePath, 'utf8')));
   await db.query(`CREATE DATABASE IF NOT EXISTS \`${databaseName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
   await db.query(`USE \`${databaseName}\``);
-  for (const statement of splitMariaDbSql(sql)) {
-    await db.query(statement);
+  for (const sql of sqlFiles) {
+    for (const statement of splitMariaDbSql(sql)) {
+      await db.query(statement);
+    }
   }
+}
+
+// セットアップが消す、利用者のデータを持つテーブル。初期化SQLが DROP するテーブルに加え、
+// 作成後に schemaService.create() が空にする登録失敗の履歴（registration_failures）も含める。
+const DATA_TABLES = ['sound_link', 'album', 'artist', 'playlist', 'playlist_data', 'sound_play_history', 'registration_failures'];
+const ER_BAD_DB_ERROR = 1049;
+const ER_NO_SUCH_TABLE = 1146;
+
+/**
+ * 初期化SQLで消えるデータが DB に残っているかを調べます。
+ * Docker の初回起動では空のテーブルが既に作られているため、テーブルの有無ではなく行の有無で判定します。
+ * @param {{query:(sql:string)=>Promise<any>}} db mysql2 互換の query 関数を持つ DB クライアント。
+ * @returns {Promise<boolean>} いずれかのテーブルに行があれば true。
+ */
+async function databaseHasData(db) {
+  for (const table of DATA_TABLES) {
+    try {
+      const [rows] = await db.query(`SELECT 1 FROM \`${table}\` LIMIT 1`);
+      if (rows.length > 0) {
+        return true;
+      }
+    } catch (error) {
+      if (error?.errno === ER_NO_SUCH_TABLE || error?.errno === ER_BAD_DB_ERROR) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return false;
 }
 
 /**
@@ -78,6 +110,7 @@ function isExecutableStatement(statement) {
 }
 
 export {
+  databaseHasData,
   createSchema,
   splitMariaDbSql,
 };

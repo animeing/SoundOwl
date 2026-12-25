@@ -1,0 +1,98 @@
+{
+  "title": "ComposeのDB・Redisのホスト公開を127.0.0.1に限定する",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#459 のうち、DB・Redisのポート公開範囲だけを変更する判断と、DB権限を今回変更しない理由を残す。実行時には読み込まない。",
+  "baseline": "main / 9cc61276ed8ee20d072cb35ad720b5fa8732133f",
+  "concern": "docker-compose.yml は MariaDB の3306と認証なしの Redis の6379をホストの全インターフェースへ公開している。家庭内LANの他の端末から、固定パスワードのrootでDBへ、認証なしでRedisへ直接接続できる。",
+  "existing": {
+    "behavior": "frontend・backend・db・redis は app-network で通信し、backend は DB_SERVER=soundowl-db、REDIS_SERVER=soundowl-redis で接続する。db と redis の ports はホスト側のIP指定がなく、0.0.0.0 に公開される。",
+    "reason_checked": "README、make.sh、docker-compose.yml、backend-node/src/config.js、.github/workflows/backend-contract.yml、backend-node/integration/play-history.test.mjs を確認した。CIは docker compose で起動したDBへ、ホストから 127.0.0.1:3306 で接続して再生履歴の結合テストを行う。",
+    "intent": "ホスト側公開の目的を明記したコメントや履歴は確認できなかった。CIの結合テストがホストのループバックから接続している事実は確認できたため、ホスト自身からの管理・診断・テスト用途は残す必要があると判断した。LANからの接続を意図した記述は確認できない。"
+  },
+  "keep_current": "家庭内の別の端末からDB管理ツールやRedisクライアントで直接接続できる。Composeを使わない構成と同じ感覚で外部から診断できる。",
+  "scenarios": {
+    "used": {
+      "current": "ホスト自身からもLAN上の端末からも3306・6379へ接続できる。",
+      "proposed": "ホスト自身（SSH先のサーバー上やCIランナー）からは 127.0.0.1 で従来どおり接続できる。LANの別端末から直接接続したい場合は docker-compose.override.yml 等で公開先を明示する。",
+      "tradeoff": "LANの別端末から直接DB・Redisを触っていた利用者は、SSH経由で接続するか公開設定を上書きする手間が増える。READMEに変更方法を記載した。"
+    },
+    "unused": {
+      "current": "通常のSoundOwl利用ではホスト側ポートを使わず、サービス間はapp-network内で通信する。",
+      "proposed": "app-network内の通信は変更しないため、ブラウザからの再生・登録・解析の動作は変わらない。",
+      "tradeoff": "通常利用での不利益はない。LANへ不要に開いていたrootのDBと認証なしRedisの到達経路がなくなる。"
+    },
+    "first": {
+      "current": "make.sh の初回起動で db・redis がLANへ公開される。",
+      "proposed": "初回起動から 127.0.0.1 のみへ公開する。DB初期化SQLの投入はコンテナ内で行われるため影響しない。",
+      "tradeoff": "初期化手順は変わらない。"
+    },
+    "reuse": {
+      "current": "既存環境は再起動しても全インターフェース公開のまま。",
+      "proposed": "更新後に docker compose up -d を実行するとコンテナが再作成され、公開先が 127.0.0.1 に変わる。db_data・redis_data のボリュームはそのまま使われる。",
+      "tradeoff": "データは保持されるが、反映には再作成が必要。DBのroot資格情報は変えないため既存DBの再設定は不要。"
+    },
+    "failure": {
+      "current": "ホストのFW設定次第でLANから直接操作できてしまう。",
+      "proposed": "公開先を誤って制限しすぎた場合も、overrideファイルで元の公開に戻せる。ホストの3306・6379を別プロセスが0.0.0.0で使っている場合の衝突条件は従来と同じか緩くなる。",
+      "tradeoff": "設定変更の失敗で既存データが壊れる経路はない。CIの結合テストは127.0.0.1接続のため従来どおり動く想定で、CIで確認する。"
+    },
+    "concurrent": {
+      "current": "解析ワーカーや管理操作はapp-network内からDB・Redisへ接続する。",
+      "proposed": "コンテナ間の接続先・権限は変えないため、同時処理の挙動は変わらない。",
+      "tradeoff": "並行要求に関する新しい状態や分岐は増えない。"
+    }
+  },
+  "costs": "docker-compose.yml の2行とREADMEの説明の保守のみ。新しい設定値・分岐・テストは増えない。DBのroot利用とRedis認証は初期化APIのDDL実行やイベント管理への影響が未確認のため今回変更せず、別途検討が必要なまま残る。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "通常利用はapp-network内で完結し、ホスト側公開はホスト自身からの管理・診断とCIの結合テストで使われている。公開先を127.0.0.1に限定すれば、これらを維持したまま、固定パスワードのrootのDBと認証なしRedisへLANから到達できる経路だけを閉じられる。ports削除はCIの結合テストを壊すため採らない。",
+  "comparison_result": "変更前はLAN上の任意の端末から3306・6379へ接続できた。変更後はホスト自身の127.0.0.1からのみ接続でき、コンテナ間通信とCIの127.0.0.1接続は従来どおり。docker compose config で db・redis の host_ip が 127.0.0.1 になることを確認した。",
+  "unresolved": [],
+  "next_check": "DB権限・Redis認証の分離は#459の残りとして別途扱う。本PRの範囲（ポート公開先）の確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "docker-compose.yml @ 9cc6127",
+      "finding": "db の \"3306:3306\" と redis の \"6379:6379\" がホストIP指定なしで公開され、MYSQL_ROOT_PASSWORD は固定値、Redisに認証設定がない。"
+    },
+    {
+      "kind": "code",
+      "reference": ".github/workflows/backend-contract.yml、backend-node/integration/play-history.test.mjs @ 9cc6127",
+      "finding": "CIは docker compose のDBへホストから host 127.0.0.1、port 3306 で接続する。ports削除ではこのテストが接続できなくなる。"
+    },
+    {
+      "kind": "test",
+      "reference": "docker compose config（変更後）",
+      "finding": "db の3306と redis の6379の ports に host_ip: 127.0.0.1 が付き、他サービスの公開は変わらない。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "#459のうち、まずDB・RedisのポートをLANへ公開しないようにする",
+        "delivered": "docker-compose.yml の db（3306）と redis（6379）の公開先を 127.0.0.1 に限定した。frontend の公開とapp-network内の接続先は変えていない。",
+        "evidence": "変更後の docker compose config で db・redis の ports に host_ip: 127.0.0.1 が付くことを確認した。",
+        "status": "met"
+      },
+      {
+        "requested": "ホストからの管理・診断とCIの結合テストを壊さない",
+        "delivered": "ports を削除せずループバックに限定したため、ホスト自身とCIランナーからは 127.0.0.1 で従来どおり接続できる。",
+        "evidence": "PR #526 の Backend Contract run 49009003088（127.0.0.1:3306へ接続する再生履歴テストと契約テストを含む）、Docker run 49009003126、判断記録 run 49009003136 が成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "LANから直接接続したい利用者が戻し方を分かるようにする",
+        "delivered": "READMEに、DB・Redisは127.0.0.1にだけ公開されること、docker-compose.override.yml で公開先を変えられることを追記した。",
+        "evidence": "README.md の差分と、Composeが override ファイルの ports 指定で公開先を上書きできる仕様を照合した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "127.0.0.1限定でCIの結合テストやコンテナ間通信が壊れないか、ports削除の方が安全ではないか、既存環境で再作成なしに反映されると誤解させないか、DB root・Redis認証の課題を解決済みと見せていないかを反証した。",
+      "finding": "CIはホストから127.0.0.1:3306へ接続するため、ports削除はテストを壊す。コンテナ間はサービス名で接続しており公開先の影響を受けない。既存環境はコンテナ再作成で反映される。DB rootの固定パスワードとRedisの無認証は本変更では残る。Codexレビューで完了記録の欠落を指摘された。",
+      "response": "公開先のみを127.0.0.1に限定し、READMEに戻し方を記載した。DB権限とRedis認証は初期化APIのDDL実行などへの影響が未確認のため本PRの範囲外とし、#459の残りとして扱う。完了記録を追加した。",
+      "verified_against_source": "docker-compose.yml、backend-node/src/config.js、.github/workflows/backend-contract.yml、backend-node/integration/play-history.test.mjs を照合し、docker compose config の出力とPR #526のCI結果（Backend Contract、Docker、判断記録）を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

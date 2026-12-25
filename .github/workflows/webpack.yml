@@ -33,6 +33,25 @@ jobs:
         cd frontend
         npm install
       
+    - name: Test public asset boundaries
+      working-directory: frontend
+      run: node --test tests/server-public-assets.unit.mjs
+
+    - name: Test audio effects
+      run: npm run test:ir --prefix frontend
+
+    - name: Test SoundSculpt
+      run: npm run test:sound-sculpt --prefix frontend
+
+    - name: Test play history failure notice
+      run: npm run test:play-history --prefix frontend
+
+    - name: Test exclusion path entries (C0 and C1 100%)
+      run: npm run test:exclusion-paths --prefix frontend
+
+    - name: Test album artist chips (C0 and C1 100%)
+      run: npm run test:album-artists --prefix frontend
+
     - name : build
       run :  |
         cd frontend

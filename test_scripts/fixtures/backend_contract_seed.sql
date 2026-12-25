@@ -24,9 +24,29 @@ SET @sound_play_history_target_partition_exists = (
     AND PARTITION_NAME = @target_partition_name
 );
 
+-- The backend adds daily partitions a week ahead at startup. In the last week of December those already
+-- reach next year's first day, and a partition with the same boundary is rejected (ERROR 1493).
+SET @sound_play_history_last_boundary = (
+  SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED))
+  FROM INFORMATION_SCHEMA.PARTITIONS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'sound_play_history'
+    AND PARTITION_NAME IS NOT NULL
+    AND PARTITION_DESCRIPTION <> 'MAXVALUE'
+);
+SET @sound_play_history_has_maxvalue = (
+  SELECT COUNT(*)
+  FROM INFORMATION_SCHEMA.PARTITIONS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'sound_play_history'
+    AND PARTITION_DESCRIPTION = 'MAXVALUE'
+);
+
 SET @sound_play_history_partition_sql = IF(
   @sound_play_history_partitions > 0
-    AND @sound_play_history_target_partition_exists = 0,
+    AND @sound_play_history_target_partition_exists = 0
+    AND @sound_play_history_has_maxvalue = 0
+    AND IFNULL(@sound_play_history_last_boundary, 0) < TO_DAYS(@target_partition_boundary),
   CONCAT(
     'ALTER TABLE sound_play_history ADD PARTITION (',
     'PARTITION ', @target_partition_name,
@@ -65,8 +85,9 @@ VALUES
   ('9ce0b98bbf081981bf7b7c990723e7c582c7a44e', '2026-05-08 10:00:00', 'Orphan Artist Song', 'Ambient', NULL, NULL, NULL, NULL, NULL, 'A1', 9, '/music/contract-fixture/track-08.wav', -6.00);
 
 INSERT INTO sound_play_history (id, sound_hash, play_date) VALUES
-  (1, '8e002bf5f50db0553d82bc67e9225ef2b7ab1611', '2026-05-10 10:00:00'),
-  (2, '6f73891510e6784d079b2d85a65fdd0853c17ce8', '2026-05-11 10:00:00');
+  -- Keep the fixture inside the one-year history retention whatever day CI runs.
+  (1, '8e002bf5f50db0553d82bc67e9225ef2b7ab1611', TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL 21 DAY), '10:00:00')),
+  (2, '6f73891510e6784d079b2d85a65fdd0853c17ce8', TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL 20 DAY), '10:00:00'));
 
 INSERT INTO playlist_data (play_list, art, create_datetime, update_datetime) VALUES
   ('fixture-list', 0x89504E470D0A1A0A0000000D49484452000000010000000108060000001F15C4890000000A49444154789C63000100000500010D0A2DB40000000049454E44AE426082, '2026-05-12 10:00:00', '2026-05-12 10:00:00');

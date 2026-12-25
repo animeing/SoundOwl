@@ -1,147 +1,96 @@
 <template>
   <v-container class="settings-form" fluid>
-    <v-card class="box mb-6" style="background: inherit;">
+    <v-card class="backend-card box mb-6" style="background: inherit;">
       <v-card-item>
         <v-card-title class="text-h6 font-weight-medium">Backend</v-card-title>
       </v-card-item>
       <div class="settings-card-body">
         <v-divider></v-divider>
         <v-text-field class="settings-field" label="Backend Server" v-model="backendServer" name="backend_server" variant="filled" :disabled="backendSaving" />
-        <v-btn class="ma-2 pa-2" :loading="backendSaving" :disabled="backendSaving" @click="$emit('backend-update')">backend update</v-btn>
+        <v-btn
+          color="fixed-dark-surface"
+          style="color: rgb(var(--v-theme-on-fixed-dark-surface));"
+          class="ma-2 pa-2"
+          :loading="backendSaving"
+          :disabled="backendSaving"
+          @click="$emit('backend-update')"
+        >backend update</v-btn>
       </div>
     </v-card>
 
-    <v-card class="box mb-12" style="background: inherit;">
-      <v-card-item>
-        <v-card-title class="text-h6 font-weight-medium">Current Status</v-card-title>
-      </v-card-item>
-        <v-divider></v-divider>
-        <div>
-          <v-card style="background: inherit;">
-            <v-card-item>
-              <div class="d-flex align-center ga-2">
-                <v-chip color="red" v-if="registStatus">Action</v-chip>
-                <v-chip color="green" v-else>Finished</v-chip>
-                <span class="text-h6">Regist Status</span>
-              </div>
-            </v-card-item>
-            <div class="settings-card-body">
-              <v-expansion-panels>
-                <v-expansion-panel>
-                  <v-expansion-panel-title>Detail</v-expansion-panel-title>
-                  <v-expansion-panel-text>
-                    <p>Regist Step1: 
-                      <v-chip color="red" v-if="registStatusStep1">
-                        Action
-                      </v-chip>
-                      <v-chip color="green" v-else>
-                        Finished
-                      </v-chip>
-                    </p>
-                    <p>Regist Step2: 
-                      <v-chip color="red" v-if="registStatusStep2">
-                        Action
-                      </v-chip>
-                      <v-chip color="green" v-else>
-                        Finished
-                      </v-chip>
-                    </p>
-                  </v-expansion-panel-text>
-                </v-expansion-panel>
-              </v-expansion-panels>
-            </div>
+    <v-card class="box mb-12 current-status-card" style="background: inherit;">
+      <v-card-title class="current-status-title">Current Status</v-card-title>
+      <v-divider />
+      <div class="current-status-body">
+        <RegistrationFailurePanel
+          ref="failurePanel"
+          :running="registStatus"
+          :step1-running="registStatusStep1"
+          :step2-running="registStatusStep2"
+          :analysis-gap="analysisGap"
+        />
+        <div class="status-metrics">
+          <v-card class="status-metric" style="background: inherit;">
+            <v-card-title>Analysis/Sound Count</v-card-title>
+            <v-card-text><v-divider /><span>{{ analysisSoundCount }}</span>/<span>{{ registSoundCount }}</span></v-card-text>
           </v-card>
-          <v-card style="background: inherit;">
-            <v-row no-gutters>
-              <v-col cols="12" sm="4">
-              <v-card class="count-card h-100" style="background: inherit;">
-                <v-card-item>
-                  <v-card-title class="text-h6 font-weight-medium">Analysis/Sound Count</v-card-title>
-                </v-card-item>
-                <div class="settings-card-body">
-                  <v-divider></v-divider>
-                  <span>{{ analysisSoundCount }}</span>/<span>{{ registSoundCount }}</span>
-                </div>
-              </v-card>
-              </v-col>
-              <v-col cols="12" sm="4">
-              <v-card class="count-card h-100" style="background: inherit;">
-                <v-card-item>
-                  <v-card-title class="text-h6 font-weight-medium">Album Count</v-card-title>
-                </v-card-item>
-                <div class="settings-card-body">
-                  <v-divider></v-divider>
-                  {{ albumCount }}
-                </div>
-              </v-card>
-              </v-col>
-              <v-col cols="12" sm="4">
-              <v-card class="count-card h-100" style="background: inherit;">
-                <v-card-item>
-                  <v-card-title class="text-h6 font-weight-medium">Artist Count</v-card-title>
-                </v-card-item>
-                <div class="settings-card-body">
-                  <v-divider></v-divider>
-                  {{ artistCount }}
-                </div>
-              </v-card>
-              </v-col>
-            </v-row>
+          <v-card class="status-metric" style="background: inherit;">
+            <v-card-title>Album Count</v-card-title>
+            <v-card-text><v-divider />{{ albumCount }}</v-card-text>
+          </v-card>
+          <v-card class="status-metric" style="background: inherit;">
+            <v-card-title>Artist Count</v-card-title>
+            <v-card-text><v-divider />{{ artistCount }}</v-card-text>
           </v-card>
         </div>
+      </div>
     </v-card>
     
-    <v-row class="settings-panels">
+    <div class="settings-columns d-flex flex-wrap align-content-space-around">
       <!-- DB -------------------------------------------------------->
-      <v-col cols="12" md="3">
-        <v-card class="box h-100" style="background: inherit;">
-          <v-card-item>
-            <v-card-title class="text-h6 font-weight-medium">DB</v-card-title>
-          </v-card-item>
-          <div class="settings-card-body">
+        <v-card class="settings-panel box flex-grow-1 flex-shrink-1" style="background: inherit;">
+          <v-card-title>DB</v-card-title>
+          <v-card-text>
             <v-divider></v-divider>
             <v-text-field class="settings-field" label="IP Address" v-model="ip" name="db_ip_address" variant="filled" :disabled="settingsLocked" />
             <v-text-field class="settings-field" label="DB Name" v-model="dbName" name="db_name" variant="filled" :disabled="settingsLocked" />
             <v-text-field class="settings-field" label="User" v-model="user" name="db_user" variant="filled" :disabled="settingsLocked" />
             <v-text-field class="settings-field" label="Password" v-model="pass" name="db_pass" type="password" variant="filled" :disabled="settingsLocked" />
-          </div>
+          </v-card-text>
         </v-card>
-      </v-col>
       <!-- Sound ----------------------------------------------------->
-      <v-col cols="12" md="5">
-        <v-card class="box h-100" style="background: inherit;">
-          <v-card-item>
-            <v-card-title class="text-h6 font-weight-medium">Sound</v-card-title>
-          </v-card-item>
-          <div class="settings-card-body">
+        <v-card class="settings-panel sound-panel box flex-grow-1 flex-shrink-1" style="background: inherit;">
+          <v-card-title>Sound</v-card-title>
+          <v-card-text class="sound-panel-body">
             <v-divider></v-divider>
-            <v-text-field class="settings-field" label="Sound Directory" v-model="sound" name="sound_directory" variant="filled" :disabled="settingsLocked" />
-            <v-textarea class="settings-field" label="Exclusion Paths" v-model="exclusionPaths" name="exclusionPaths" rows="4" auto-grow variant="filled" :disabled="settingsLocked" />
-          </div>
+            <v-text-field class="settings-field" label="Sound Directory" v-model="sound" name="sound_directory" variant="filled" :disabled="settingsLocked || soundDirectorySource === 'environment'" />
+            <p v-if="soundDirectorySource === 'environment'" class="text-caption">SOUND_PATH or SOUND_DIRECTORY fixes this path in the backend. Change that environment variable to use another directory.</p>
+            <p v-else-if="soundDirectorySource === 'default'" class="text-caption">Using the backend default. Save another directory here to change the scan path.</p>
+            <p v-else-if="soundDirectorySource === 'unconfigured'" class="text-caption">Set an absolute directory inside the backend container before registering sounds.</p>
+            <ExclusionPathList v-model="exclusionPathEntries" :disabled="settingsLocked" />
+          </v-card-text>
         </v-card>
-      </v-col>
       <!-- WebSocket ------------------------------------------------->
-      <v-col cols="12" md="4">
-        <v-card class="box h-100" style="background: inherit;">
-          <v-card-item>
-            <v-card-title class="text-h6 font-weight-medium">WebSocket</v-card-title>
-          </v-card-item>
-          <div class="settings-card-body">
+        <v-card class="settings-panel box flex-grow-1 flex-shrink-1" style="background: inherit;">
+          <v-card-title>WebSocket</v-card-title>
+          <v-card-text>
             <v-divider></v-divider>
             <v-text-field class="settings-field" label="Retry Count Limit" v-model.number="websocketRetryCount" name="websocket_retry_count" type="number" min="0" max="100" variant="filled" :disabled="settingsLocked" />
             <v-text-field class="settings-field" label="Reconnection Interval (ms)" v-model.number="websocketRetryIntervalMs" name="websocket_retry_interval" type="number" min="0" max="999999" variant="filled" :disabled="settingsLocked" />
-          </div>
+          </v-card-text>
         </v-card>
-      </v-col>
-    </v-row>
+    </div>
   </v-container>
 </template>
 <script>
 import { SoundOwlProperty } from '../../../websocket';
 import { GetSetting } from '../../../page';
-import { BaseFrameWork } from '../../../base';
 import { getBackendServer } from '../../../utilization/path';
+import RegistrationFailurePanel from './RegistrationFailurePanel.vue';
+import ExclusionPathList from '../parts/ExclusionPathList.vue';
+import { hasOnlyValidExclusionPatterns, toExclusionEntries, toExclusionPatterns } from '../../../utilization/exclusionPaths.js';
 export default {
+  components: { RegistrationFailurePanel, ExclusionPathList },
   emits: ['backend-update'],
   props: {
     backendSaving: {
@@ -162,7 +111,9 @@ export default {
       user:'',
       pass:'',
       sound:'',
-      exclusionPaths: '',
+      savedSoundDirectory:'',
+      soundDirectorySource:'unconfigured',
+      exclusionPathEntries: [],
       websocketRetryCount:0,
       websocketRetryIntervalMs:10000,
 
@@ -176,6 +127,11 @@ export default {
       artistCount: SoundOwlProperty.SoundRegist.RegistDataCount.artist
     };
   },
+  computed: {
+    analysisGap() {
+      return Math.max(0, Number(this.registSoundCount || 0) - Number(this.analysisSoundCount || 0));
+    }
+  },
   mounted() {
     this.reloadBackendSettings();
     SoundOwlProperty.WebSocket.EventTarget.addEventListener('update',this.updateCurrentStatus);
@@ -184,6 +140,11 @@ export default {
     SoundOwlProperty.WebSocket.EventTarget.removeEventListener('update', this.updateCurrentStatus);
   },
   methods:{
+    /** Reload both detail lists after a backend change or registration action. */
+    refreshRegistrationDetails() {
+      const panel = this.$refs.failurePanel;
+      return Promise.all([panel?.refresh(), panel?.refreshAnalysisList()]);
+    },
     reloadBackendSettings() {
       return new Promise((resolve) => {
         let getSettingAction = new GetSetting;
@@ -194,49 +155,61 @@ export default {
         getSettingAction.execute();
       });
     },
+    /**
+     * バックエンドが返した保存値と実際の走査先を別々に保持する。
+     * @param {Record<string, unknown>} settings 設定 API の応答。
+     * @returns {void} 入力欄と保存用状態を更新する。
+     */
     applyBackendSettings(settings) {
       this.ip = settings.db_ip_address;
       this.backendServer = getBackendServer();
       this.dbName = settings.db_name;
       this.user = settings.db_user;
       this.pass = settings.db_pass;
-      this.sound = settings.sound_directory;
-      this.exclusionPaths = this.toExclusionText(settings.exclusionPaths);
+      this.savedSoundDirectory = settings.sound_directory || '';
+      this.soundDirectorySource = settings.sound_directory_source || 'settings';
+      this.sound = settings.effective_sound_directory ?? this.savedSoundDirectory;
+      this.exclusionPathEntries = toExclusionEntries(settings.exclusionPaths);
       this.websocketRetryCount = settings.websocket_retry_count;
       this.websocketRetryIntervalMs = settings.websocket_retry_interval;
     },
     getBackendServer() {
       return this.backendServer;
     },
+    /**
+     * 環境変数で固定中は表示用パスを保存値へ上書きせず、他の設定を送る。
+     * @returns {Record<string, unknown>} 設定保存 API へ送るフォーム値。
+     */
     getFormData() {
       return {
         db_ip_address: this.ip,
         db_name: this.dbName,
         db_user: this.user,
         db_pass: this.pass,
-        sound_directory: this.sound,
-        exclusionPaths: this.toExclusionArray(this.exclusionPaths),
+        sound_directory: this.soundDirectorySource === 'environment' ? this.savedSoundDirectory : this.sound,
+        exclusionPaths: toExclusionPatterns(this.exclusionPathEntries),
         websocket_retry_count: this.websocketRetryCount,
         websocket_retry_interval: this.websocketRetryIntervalMs
       };
     },
-    toExclusionText(value) {
-      if (Array.isArray(value)) {
-        return value.join('\n');
-      }
-      return String(value || '').replaceAll('|','\n');
-    },
-    toExclusionArray(value) {
-      return BaseFrameWork.removeEmptyLines(value)
-        .split(/\r?\n/)
-        .map((item) => item.trim())
-        .filter(Boolean);
+    /**
+     * 保存前に、正規表現として使えない除外パスが無いかを確かめる。使えないブロックには欄の下に理由が出ている。
+     * @returns {boolean} 保存してよいときは true。
+     */
+    hasValidExclusionPaths() {
+      return hasOnlyValidExclusionPatterns(this.exclusionPathEntries);
     },
     updateCurrentStatus(){
-
+      const wasRegistering = this.registStatusStep1 || this.registStatusStep2;
       this.registStatus=SoundOwlProperty.SoundRegist.registStatus;
       this.registStatusStep1=SoundOwlProperty.SoundRegist.registStatusStep1;
       this.registStatusStep2=SoundOwlProperty.SoundRegist.registStatusStep2;
+      if (wasRegistering && !this.registStatusStep1 && !this.registStatusStep2) {
+        this.refreshRegistrationDetails();
+      } else if (!this.registStatus) {
+        // A short Step2 job can start and finish between WebSocket broadcasts.
+        this.$refs.failurePanel?.refreshOnStatusUpdate();
+      }
 
       this.registSoundCount=SoundOwlProperty.SoundRegist.RegistDataCount.sound;
       this.analysisSoundCount=SoundOwlProperty.SoundRegist.RegistDataCount.analysisSound;
@@ -250,21 +223,32 @@ export default {
 <style scoped>
 .settings-form {
   padding: 16px;
-}
-
-.settings-form :deep(.v-card-item) {
-  padding: 12px 16px;
+  width: 100%;
 }
 
 .settings-form :deep(.v-card-title) {
-  padding: 0;
+  padding: 8px 16px;
+  font-size: 20px;
+  line-height: 32px;
 }
 
-.settings-card-body {
+.settings-form :deep(.v-card-text) {
   padding: 0 16px 16px;
 }
 
-.settings-field {
+.backend-card :deep(.v-card-item) {
+  padding: 12px 16px;
+}
+
+.backend-card :deep(.v-card-title) {
+  padding: 0;
+}
+
+.backend-card .settings-card-body {
+  padding: 0 16px 16px;
+}
+
+.backend-card .settings-field {
   margin-top: 16px;
 }
 
@@ -272,11 +256,43 @@ export default {
   padding-top: 24px;
 }
 
-.settings-panels {
-  margin-top: 48px;
+.current-status-body {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
 }
 
-.count-card {
-  height: 100%;
+.current-status-card { scroll-margin-top: 64px; }
+
+.status-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.status-metric { min-width: 0; }
+.status-metric :deep(.v-card-title) { white-space: normal; text-overflow: clip; }
+.status-metric :deep(.v-divider) { margin-bottom: 8px; }
+
+@media (max-width: 600px) {
+  .status-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .status-metric:first-child { grid-column: 1 / -1; }
+}
+
+.settings-panel {
+  min-width: min(300px, 100%);
+  max-width: 100%;
+}
+
+/* 除外パスの一覧がカードの残りの高さを使えるよう、本文を縦の flex にする。 */
+.sound-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.sound-panel-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
 }
 </style>

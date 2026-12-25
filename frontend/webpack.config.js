@@ -3,7 +3,24 @@ const fs = require('fs');
 const { DefinePlugin } = require('webpack');
 const { VueLoaderPlugin } = require('vue-loader');
 const CircularDependencyPlugin = require('circular-dependency-plugin');
-const CopyWebpackPlugin = require('copy-webpack-plugin');
+
+const STATIC_ASSETS = [
+  ['node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.wasm', '../js/ffmpeg-core.wasm'],
+  ['node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.js', '../js/ffmpeg-core.js'],
+  ['node_modules/fontisto/fonts/fontisto/fontisto.ttf', '../fonts/fontisto.ttf']
+];
+
+class CopyStaticAssetsPlugin {
+  apply(compiler) {
+    compiler.hooks.afterEmit.tapPromise('CopyStaticAssetsPlugin', async () => {
+      await Promise.all(STATIC_ASSETS.map(async ([source, destination]) => {
+        const target = path.resolve(__dirname, destination);
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        await fs.promises.copyFile(path.resolve(__dirname, source), target);
+      }));
+    });
+  }
+}
 
 function safePackageVersion(packageName) {
   try {
@@ -53,7 +70,8 @@ const buildInfo = {
 
 module.exports = {
   cache: false,
-  mode: 'development',
+  // 配布物（Docker・CI）は最適化済みのproductionで作る。デバッグ用は npm run build:dev。
+  mode: 'production',
   resolve: {
     alias: {
       'vue$': 'vue/dist/vue.esm-bundler.js' // 'vue.esm-bundler.js' for Vue 3
@@ -102,7 +120,10 @@ module.exports = {
       __VUE_OPTIONS_API__: true,
       __VUE_PROD_DEVTOOLS__: false,
       __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false,
-      __SOUNDOWL_BUILD_INFO__: JSON.stringify(buildInfo)
+      __SOUNDOWL_BUILD_INFO__: JSON.stringify(buildInfo),
+      // @vuetify/v0（vuetify 4.3 から使う）は process.env.VITE_LOGGER_ENABLED を直接読む。
+      // ブラウザには process が無いため、production ビルドでは置き換えないと起動時に ReferenceError で画面が出ない。
+      'process.env.VITE_LOGGER_ENABLED': 'undefined'
     }),
     new VueLoaderPlugin(),
     new CircularDependencyPlugin({
@@ -112,12 +133,6 @@ module.exports = {
       exclude: /node_modules/,
       failOnError: true
     }),
-    new CopyWebpackPlugin({
-      patterns: [
-        { from: 'node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.wasm', to: './' },
-        { from: 'node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.js', to:'./'},
-        { from: 'node_modules/fontisto/fonts/fontisto/fontisto.ttf', to: '../fonts/fontisto.ttf' }
-      ]
-    })
+    new CopyStaticAssetsPlugin()
   ]
 };

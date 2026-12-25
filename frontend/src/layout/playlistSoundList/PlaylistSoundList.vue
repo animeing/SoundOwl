@@ -15,7 +15,6 @@ import audio from '../../audio/AudioPlayer';
 import { AudioPlayStateEnum } from '../../audio/enum/AudioPlayStateEnum';
 import { AudioClip } from '../../audio/type/AudioClip';
 import { BaseFrameWork, ContextMenu, MessageWindow } from '../../base';
-import { SoundOwlProperty } from '../../websocket';
 import { UpdateSoundInfomationAction } from '../../page';
 import { BASE } from '../../utilization/path';
 import SoundClipComponent from '../common/SoundClipComponent.vue';
@@ -32,7 +31,7 @@ export default {
   mounted(){
     let action = new class extends BaseFrameWork.Network.RequestServerBase {
       constructor() {
-        super(null, BASE.API+'playlist_action', BaseFrameWork.Network.HttpResponseType.JSON, BaseFrameWork.Network.HttpRequestType.POST);
+        super(null, BASE.API+'playlist_action.php', BaseFrameWork.Network.HttpResponseType.JSON, BaseFrameWork.Network.HttpRequestType.POST);
       }
     };
     action.formDataMap.append('method', 'sounds');
@@ -73,13 +72,6 @@ export default {
       {
         let updateSoundData = BaseFrameWork.createCustomElement('sw-libutton');
         updateSoundData.menuItem.onclick=()=>{
-          {
-            let wsSendMessage = new SoundOwlProperty.WebSocket.MessageType('sound_update');
-            wsSendMessage.message = {
-              'soundHash':soundClip.soundHash
-            };
-            SoundOwlProperty.WebSocket.Socket.send(wsSendMessage.toJson());
-          }
           let updateSoundinfoAction = new UpdateSoundInfomationAction;
           updateSoundinfoAction.formDataMap.append('soundhash', soundClip.soundHash);
           updateSoundinfoAction.httpRequestor.addEventListener('success', ()=>{
@@ -89,13 +81,6 @@ export default {
             messageWindow.close(1000);
           });
           updateSoundinfoAction.execute();
-          {
-            let wsSendMessage = new SoundOwlProperty.WebSocket.MessageType('sound_update');
-            wsSendMessage.message = {
-              'lock':soundClip.soundHash
-            };
-            SoundOwlProperty.WebSocket.Socket.send(wsSendMessage.toJson());
-          }
         };
         updateSoundData.menuItem.value = 'Information update';
         ContextMenu.contextMenu.appendChild(updateSoundData);

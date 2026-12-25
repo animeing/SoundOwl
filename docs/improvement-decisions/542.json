@@ -1,0 +1,122 @@
+{
+  "title": "除外パスを正規表現と分かる1件ずつのブロックにし、使えない正規表現を保存・登録の前に止める（#542）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#542 で所有者が正式対応とした除外パスの扱いを、利用者の指示（2026-12-19）に沿ってどう実装したかを残す。実行時には読み込まない。",
+  "baseline": "main / 147a01eb757c3c4e3d49efb9e35658be5cfd8f24",
+  "concern": "設定画面の除外パスは1つの複数行入力欄で、各行が正規表現として走査に使われることが画面から分からない。保存時の検証が無いため、正規表現として作れない値を保存すると、曲登録を始めたときに例外で止まり、どの行が原因か分からない。",
+  "existing": {
+    "behavior": "SettingFormComponent.vue の Exclusion Paths は v-textarea で、改行区切りの文字列を配列にして exclusionPaths[] で送る。handlers.js の updateSetting は検証せずに保存し、soundRegist は保存値を soundRegistrar.js の listSoundFiles へ渡して各要素を new RegExp で使う。settingsStore.js は文字列で届いた値を | と改行で分け、配列はそのまま保存する。",
+    "reason_checked": "SettingFormComponent.vue、SettingServerComponent.vue、SetupVue.vue、handlers.js、settingsStore.js、soundRegistrar.js、既存の単体テスト（api-handlers、api-http-settings、registrar）、レイアウト回帰の合成モック（exclusionPaths は 'Temporary Files|Ignore This Folder'）と #542 の記録・コメントを確認した。",
+    "intent": "正規表現として扱う理由を書いた記述は確認できなかった。#542 のコメント（2026-12-19）では所有者が正規表現を想定していなかったと述べているが、同日の指示で正規表現による入力であることが分かる画面にするよう求めたため、正規表現として扱う方式は保ち、画面で明示し検証を足す。"
+  },
+  "keep_current": "現状維持なら画面と保存処理は単純なままだが、利用者は各行が正規表現として扱われることを知る手段がなく、括弧や角括弧を含むフォルダ名をそのまま書くと意図どおり除外されないか、曲登録がどの行のせいか分からない例外で止まる。",
+  "scenarios": {
+    "used": {
+      "current": "複数行の欄に1行1件で書く。正規表現として扱われることは画面に出ず、使えない値でも保存される。",
+      "proposed": "除外パス1件ごとに1つの入力ブロック（正規表現のアイコン、RegExp の印、説明文、削除ボタン）を並べ、追加ボタンで増やす。正規表現として作れない値はそのブロックの下に理由を出し、保存・セットアップを始めない。バックエンドも保存時に同じ確認をして、使えない値があれば番号を示して 400 を返し保存しない。",
+      "tradeoff": "正規表現であることと誤りの場所が入力時に分かる。1件1行の書き方は変わらないが、複数件を一度に貼り付ける操作はブロックの追加に置き換わる。正規表現の | も1件の中でそのまま使える。"
+    },
+    "unused": {
+      "current": "除外パスが空なら走査に影響はない。",
+      "proposed": "ブロックが0件のときは説明と追加ボタンだけを表示し、保存要求に exclusionPaths を含めない（従来の空欄と同じ）。",
+      "tradeoff": "使わない場合の保存値・走査は変わらない。設定画面の Sound カードは説明と追加ボタンの分だけ高くなる。"
+    },
+    "first": {
+      "current": "初回セットアップ画面でも同じ複数行の欄を使う。",
+      "proposed": "セットアップ画面も同じ部品を使い、使えない値があればセットアップを始める前に知らせる。",
+      "tradeoff": "初回から誤りに気付ける。セットアップ画面の基準画像は例外として更新が必要。"
+    },
+    "reuse": {
+      "current": "保存済みの値は配列または旧形式の | 区切り文字列として読み込まれ、複数行に戻して表示する。",
+      "proposed": "配列は1件ずつ、旧形式の文字列は | と改行で分けてブロックにする。検証を入れる前に保存された使えない値は、画面を開いた時点でそのブロックに理由を出し、曲登録の開始時にはバックエンドが走査前に番号を示して 400 で止める。",
+      "tradeoff": "既存の設定は読み込み方を変えずにそのまま使える。使えない値が保存済みでも、例外ではなく直す場所が分かる応答になる。"
+    },
+    "failure": {
+      "current": "使えない値で曲登録が例外になり、原因が分かりにくい。",
+      "proposed": "画面では保存前に止め、他の手段で送られた値はバックエンドが保存前に 400 で拒否し、画面はその理由を表示する。",
+      "tradeoff": "検証は走査と同じ new RegExp で行うため、走査で使える値を拒否することはない。走査が極端に遅くなる正規表現は構文としては正しいため、この確認では止まらない。"
+    },
+    "concurrent": {
+      "current": "保存と走査に除外パス特有の状態は無い。",
+      "proposed": "検証は保存要求と登録要求の中で完結し、新しい状態を持たない。",
+      "tradeoff": "並行要求・中断・再試行の振る舞いは変わらないため、追加の確認は不要。"
+    }
+  },
+  "costs": "フロントエンドに変換・検証の関数（utilization/exclusionPaths.js）と、1件分の部品（ExclusionPathField.vue）・一覧と検索の部品（ExclusionPathList.vue）を追加し、設定フォームと保存・セットアップの前に検証を入れる。バックエンドに検証関数（services/exclusionPatterns.js）を追加し、updateSetting と soundRegist から使う。単体テスト（フロントエンド node:test、バックエンド vitest）と画面のテスト（Playwright）を追加し、Webpack と Backend Contract のワークフローに命令・分岐網羅 100% の確認を足す。設定画面とセットアップ画面の基準画像を例外として更新する。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "#542 は所有者が正式対応と判断した。2026-12-19 の指示で、正規表現による入力であることが分かる表示、1件1ブロックの追加・削除、ブロックの部品化、既存の画面との調和が求められた。部分一致へ変える案は既存設定の意味を変えるうえ、指示が正規表現の明示を求めているため採らない。走査と同じ new RegExp で保存前に検証すれば、誤判定なしに使えない値だけを止められる。",
+  "comparison_result": "現状では使えない値も保存され、曲登録時に例外で止まる。変更後は、フロントエンドの単体テストで使える値・使えない値・空のブロック・旧形式の読み込みを、バックエンドの単体テストで保存の拒否と保存済みの値による登録の停止を、画面のテストでブロックの表示・追加・削除・保存内容・誤りの表示とレイアウトの揃いを確認する。基準画像は設定画面とセットアップ画面だけが変わる。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/contents/SettingFormComponent.vue, backend-node/src/api/handlers.js, backend-node/src/services/soundRegistrar.js, backend-node/src/api/settingsStore.js",
+      "finding": "除外パスは検証なしに保存され、走査時に各要素を new RegExp で使う。配列はそのまま、文字列は | と改行で分けて保存する。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/tests/layout-synthetic-mocks.mjs, .github/workflows/frontend-layout.yml",
+      "finding": "レイアウト回帰の合成モックは除外パスを2件返すため、設定画面とセットアップ画面の基準画像が変わる。他の画面は除外パスを表示しない。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/exclusion-paths.unit.mjs, backend-node/test/exclusion-patterns.test.js, frontend/tests/exclusion-path-setting.spec.mjs",
+      "finding": "変換・検証関数の命令・分岐網羅 100%（npm run test:exclusion-paths、npm run test:coverage:exclusion）と、画面のブロック操作・保存内容・誤り表示・配置を CI で確認する。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "正規表現による入力であることが分かるようにする",
+        "delivered": "除外パスの見出しに RegExp の印と説明文を置き、各ブロックの入力欄に正規表現のアイコンを付ける。使えない正規表現はブロックの下に理由を出す。",
+        "evidence": "exclusion-path-setting.spec.mjs で印・説明・アイコンの表示・誤りの表示を確認する。",
+        "status": "met"
+      },
+      {
+        "requested": "除外パス1つにつき1つのブロックとして追加・削除できるようにする",
+        "delivered": "1件ごとに入力欄と削除ボタンのブロックを並べ、追加ボタンで空のブロックを足して入力欄へ移る。保存は1ブロック1件で送り、空のブロックは送らない。",
+        "evidence": "exclusion-path-setting.spec.mjs で追加・編集・削除・全削除のあとの保存内容を確認する。",
+        "status": "met"
+      },
+      {
+        "requested": "ブロックは部品にして長々と書かない",
+        "delivered": "1件分を ExclusionPathField.vue、一覧と追加を ExclusionPathList.vue、変換・検証を exclusionPaths.js に分け、設定フォームは一覧の部品を1行で使う。",
+        "evidence": "SettingFormComponent.vue の変更が部品の呼び出しと保存値の変換に限られる。",
+        "status": "met"
+      },
+      {
+        "requested": "既存の他のレイアウトと違和感のない出来栄えにする",
+        "delivered": "入力欄は他の設定欄と同じ filled・56px・ラベルの位置で、追加ボタンは既存の操作ボタン（SETTING UPDATE など）と同じ色と大文字表記にした。削除ボタンは入力欄の高さの中央に置き、カードの内側に収める。",
+        "evidence": "exclusion-path-setting.spec.mjs で Sound Directory 欄との左端・高さの一致、削除ボタンの位置を確認し、更新した基準画像で見た目を確認する。",
+        "status": "met"
+      },
+      {
+        "requested": "除外パスが増えても見にくくならないよう、高さに上限を設けてスクロールでき、登録を検索できるようにする。高さは隣り合うブロックと同じにする（PRでの指示、2026-12-20）",
+        "delivered": "一覧部分を Sound カードの残りの高さだけを使う縦スクロール領域にし（最低2件分）、件数でカードが伸びないようにした。横に並ぶ DB・WebSocket カードとは同じ高さにそろう。一覧の上に他の設定欄と同じ見た目（filled）の検索欄を置き、部分一致（大文字・小文字を区別しない）で該当するブロックだけを元の番号のまま表示する。検索中に編集したブロックは、検索語を含まなくなっても入力中に消えない。保存は検索に関係なく全件を送る。",
+        "evidence": "exclusion-path-setting.spec.mjs で、30件でも Sound カードの高さが2件のときと同じで、横に並ぶ DB カードと同じ高さであること、一覧の中だけがスクロールし最後の1件まで届くこと、検索の絞り込み・該当なし表示・保存内容・追加時の検索解除を確認する。filterExclusionEntries は単体テストで網羅率100%。",
+        "status": "met"
+      },
+      {
+        "requested": "基準画像は基本は合わせ、レイアウトが変わる画面だけ例外として更新する",
+        "delivered": "変わるのは除外パスを表示する設定画面とセットアップ画面だけで、その2画面の基準画像だけを更新した。",
+        "evidence": "PRのコメント操作（layout-baseline-update ラベル）で両ブラウザの基準画像を撮り直したコミット 907072f の差分が、main に対して setting-server と setup の画像32枚と README 2件に限られることを確認し、更新後の画像で入力欄・アイコン・削除ボタン・追加ボタンの配置を目視した。レイアウト回帰が全画面で一致することを CI で確認する。",
+        "status": "met"
+      },
+      {
+        "requested": "テストは既存CIに組み込み、実装箇所の C0/C1 100% を目指す",
+        "delivered": "フロントエンドの単体テストを Webpack ワークフローに、バックエンドの網羅率確認を Backend Contract ワークフローに、画面のテストを既存のレイアウト回帰（*.spec.mjs）に組み込んだ。",
+        "evidence": "npm run test:exclusion-paths と npm run test:coverage:exclusion が 100% の閾値で通ること。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "検証が走査で使える値を誤って拒否しないか、旧形式の | 区切りの保存値が壊れないか、正規表現の | を含む1件が分割されないか、検証前に保存された使えない値で曲登録が例外のまま残らないか、他の画面の基準画像が変わらないか、を反証した。",
+      "finding": "検証は走査と同じ new RegExp(pattern) で、空白を除いた同じ値に当てる。旧形式の文字列は読み込み時だけ分割し、保存は配列で送るため | を含む1件はそのまま保存される。保存済みの使えない値は画面で印が付き、登録開始時に走査前の 400 になる。",
+      "response": "走査が極端に遅くなる正規表現は構文として正しいため検出しない。これは #541 の対策で外部ページから設定を書き換えられなくなった前提で、利用者本人が設定する値として残し、PRで明記する。",
+      "verified_against_source": "SettingFormComponent.vue、SettingServerComponent.vue、SetupVue.vue、handlers.js、settingsStore.js、soundRegistrar.js、合成モックとワークフローの構成を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

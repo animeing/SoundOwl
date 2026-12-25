@@ -1,8 +1,8 @@
-﻿openapi: 3.1.0
+openapi: 3.1.0
 info:
   title: SoundOwl Backend API
   version: 0.1.0
-  description: Contract extracted from the current API backend. Some endpoints return mojibake messages because the existing 既存 files contain those literals.
+  description: Contract extracted from the current API backend. Some endpoints return mojibake messages because the existing 既存 files contain those literals. Request bodies are limited to 1 MiB, except /api/audio_pulse_data_upload.php (impulse response files up to 20 MiB). A larger body is refused with 413.
 servers:
   - url: /
 tags:
@@ -65,19 +65,46 @@ paths:
   /api/get_setting.php:
     get:
       tags: [Settings]
-      summary: Return parsed settings.json values.
+      summary: Return saved settings, the DB connection in use and the effective Sound Directory.
+      description: >-
+        db_ip_address, db_name, db_user and db_pass are the values the backend is
+        connected with, not only the values in settings.json. db_source says whether
+        they come from the DB fields saved on the settings page or from the environment.
       responses:
         "200":
-          description: INI key/value object.
+          description: Saved settings plus the DB connection in use, the scan path and its source.
           content:
             application/json:
               schema:
                 type: object
+                properties:
+                  db_ip_address:
+                    type: string
+                  db_name:
+                    type: string
+                  db_user:
+                    type: string
+                  db_pass:
+                    type: string
+                  db_source:
+                    type: string
+                    enum: [settings, environment]
+                  effective_sound_directory:
+                    type: string
+                  sound_directory_source:
+                    type: string
+                    enum: [environment, settings, default, unconfigured]
                 additionalProperties: true
   /api/update_setting.php:
     post:
       tags: [Settings]
       summary: Write posted form fields into settings.json.
+      description: >-
+        When the DB fields differ from the connection in use, the backend first checks
+        that it can connect with them (a database that does not exist yet is accepted
+        so that setup can create it). It then saves them and switches the running
+        backend to that DB; the DB fields stay in use after a restart, also in Docker.
+        Values it cannot connect with are not saved.
       requestBody:
         required: false
         content:
@@ -88,10 +115,94 @@ paths:
       responses:
         "200":
           description: The compatibility endpoint emits no JSON body.
+        "400":
+          description: The DB fields are invalid or the backend could not connect with them. Nothing was saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetailStatus'
+        "409":
+          description: >-
+            Sound registration, analysis or setup is running, sounds are still waiting for
+            analysis on the current DB while the DB host or name changes, or another DB change
+            is in progress. Changing only the user or password of the same DB is not refused
+            because of queued analysis. Nothing was saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetailStatus'
+  /api/allowed_origins:
+    get:
+      tags: [Settings]
+      summary: Return the origins that browser pages may send API requests from.
+      description: >-
+        `environment` is CORS_ALLOW_ORIGINS (`*` allows pages on the same host name as the API).
+        `saved` is the list added through update_allowed_origins.
+      responses:
+        "200":
+          description: Allowed origins.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  environment:
+                    type: array
+                    items:
+                      type: string
+                  saved:
+                    type: array
+                    items:
+                      type: string
+  /api/update_allowed_origins:
+    post:
+      tags: [Settings]
+      summary: Replace the saved list of extra allowed origins.
+      description: >-
+        Takes effect at once and is kept in allowed-origins.json. Like every API, it only accepts
+        browser requests from already allowed origins. Sending no origins clears the saved list.
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                origins:
+                  type: array
+                  items:
+                    type: string
+                    example: http://soundowl.lan
+      responses:
+        "200":
+          description: The new lists, with status success.
+        "400":
+          description: An origin had a path, query, user name or unsupported scheme; nothing was saved.
+        "405":
+          description: The request was not POST.
   /api/setup_database_table.php:
     post:
       tags: [Setup]
       summary: Create the configured database and tables.
+      description: >-
+        When the database already contains rows, the tables are not rebuilt
+        unless confirm_rebuild is 1; the response asks for confirmation instead.
+      requestBody:
+        required: false
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                confirm_rebuild:
+                  type: string
+                  enum: ["1"]
+                  description: Rebuild even when the database already contains rows.
+                confirm_database:
+                  type: string
+                  description: >-
+                    The database_id from the confirm_required response the user confirmed.
+                    When the DB connection changed since then, confirmation is asked again.
       responses:
         "200":
           description: Setup result.
@@ -100,7 +211,16 @@ paths:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/SuccessStatus"
+                  - $ref: "#/components/schemas/ConfirmRequiredStatus"
                   - $ref: "#/components/schemas/ErrorNoStatus"
+        "405":
+          description: Only POST is accepted.
+        "409":
+          description: The DB connection is being changed from the settings page, so setup did not run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetailStatus'
   /api/sound_search.php:
     post:
       tags: [Sounds]
@@ -188,7 +308,7 @@ paths:
           required: false
           schema:
             type: string
-          description: Optional compressed sound hash. When omitted, scans SOUND_DIRECTORY.
+          description: Optional compressed sound hash. When omitted, scans the configured sound directory (SOUND_PATH/SOUND_DIRECTORY, saved setting, then SOUND_DIRECTORY_DEFAULT).
       responses:
         "200":
           description: Registered sound count.
@@ -394,6 +514,7 @@ paths:
     post:
       tags: [Pulse]
       summary: Upload an impulse response file.
+      description: The file can be up to 20 MiB. A larger file or request body is refused with 413.
       requestBody:
         required: true
         content:
@@ -408,6 +529,12 @@ paths:
       responses:
         "200":
           description: Upload result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageStatus"
+        "413":
+          description: The file is larger than 20 MiB.
           content:
             application/json:
               schema:
@@ -536,11 +663,13 @@ paths:
     get:
       tags: [WebSocket]
       summary: WebSocket server contract.
-      description: Ratchet WebSocket server runs separately on port 8080. On open and every 5 seconds it sends an envelope with time and context. Client messages are broadcast as context.message.
+      description: The Node.js backend runs the WebSocket server separately on port 8080. On open, every 5 seconds, and when the lock state or registered data changes, it sends an envelope with time and context. Client messages are ignored and not relayed, and messages larger than 1024 bytes close the connection with 1009. A browser page whose Origin is not allowed by CORS_ALLOW_ORIGINS (and the origins added by /api/update_allowed_origins) is refused with 403.
       x-websocket-url: ws://{host}:8080
       responses:
         "101":
           description: WebSocket upgrade.
+        "403":
+          description: The page origin is not allowed.
 components:
   parameters:
     SoundHash:
@@ -598,6 +727,18 @@ components:
         status:
           type: string
           const: success
+    ConfirmRequiredStatus:
+      type: object
+      required: [status, detail]
+      properties:
+        status:
+          type: string
+          const: confirm_required
+        detail:
+          type: string
+        database_id:
+          type: string
+          description: Identifies the database this confirmation is for. Send it back as confirm_database.
     ErrorNoStatus:
       type: object
       required: [status, errorNo]

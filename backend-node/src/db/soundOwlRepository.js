@@ -17,7 +17,7 @@ import { MetricsRepository } from './repositories/metricsRepository.js';
 class SoundOwlRepository {
   /**
    * DB クライアントを各 Repository に渡して Facade を初期化します。
-   * @param {{query:(sql:string, params?:Array<any>)=>Promise<[Array<Record<string, any>>, any]>|Promise<Array<Record<string, any>>>}} db mysql2 互換の query 関数を持つ DB クライアント。
+   * @param {import('mysql2/promise').Pool} db query と getConnection を持つ mysql2 Pool。
    */
   constructor(db) {
     this.soundCatalog = new SoundCatalogRepository(db);
@@ -61,6 +61,9 @@ class SoundOwlRepository {
   /** @param {string} soundHash 音量解析結果を更新する sound_hash。 @param {number|string|null} loudnessTarget ffmpeg 解析で得た loudness_target。 @returns {Promise<void>} DB を更新し、値は返しません。 */
   updateLoudness(soundHash, loudnessTarget) { return this.soundCatalog.updateLoudness(soundHash, loudnessTarget); }
 
+  /** @param {string} soundHash テンポを更新する sound_hash。 @param {number} bpm 測ったテンポ。テンポを決められなかった曲は 0。 @returns {Promise<void>} DB を更新し、値は返しません。 */
+  updateBpm(soundHash, bpm) { return this.soundCatalog.updateBpm(soundHash, bpm); }
+
   /** @param {string} artistName アーティスト名。 @returns {Promise<Record<string, any>|null>} 一致した artist 行。存在しない場合は null。 */
   findArtistByName(artistName) { return this.artist.findArtistByName(artistName); }
 
@@ -97,6 +100,12 @@ class SoundOwlRepository {
   /** @param {string} name 作成するプレイリスト名。 @param {string[]} soundHashes 並び順どおりの sound_hash 配列。 @returns {Promise<void>} playlist_data と playlist を登録し、値は返しません。 */
   createPlaylist(name, soundHashes) { return this.playlist.createPlaylist(name, soundHashes); }
 
+  /** @param {string} name プレイリスト名。 @param {number} limit 最大件数。 @returns {Promise<string[]>} 代表画像に使う album_hash を曲順で返します。 */
+  listPlaylistArtAlbumHashes(name, limit) { return this.playlist.listPlaylistArtAlbumHashes(name, limit); }
+
+  /** @param {string} name プレイリスト名。 @param {Buffer} art PNG 画像。 @returns {Promise<void>} playlist_data.art を更新します。 */
+  updatePlaylistArt(name, art) { return this.playlist.updatePlaylistArt(name, art); }
+
   /** @param {string} name 削除するプレイリスト名。 @returns {Promise<void>} playlist_data を削除し、値は返しません。 */
   deletePlaylist(name) { return this.playlist.deletePlaylist(name); }
 
@@ -114,6 +123,9 @@ class SoundOwlRepository {
 
   /** @returns {Promise<number>} 音量解析済み楽曲数。 */
   countAnalysisSounds() { return this.metrics.countAnalysisSounds(); }
+
+  /** @param {{limit:number,offset:number,searchTerm?:string}} page ページ指定と検索語。 @returns {Promise<{total:number,sounds:Array<{hash:string,title:string,path:string}>,limit:number,offset:number}>} Analysis 件数に含まれない音源。 */
+  listSoundsWithoutAnalysis(page) { return this.metrics.listSoundsWithoutAnalysis(page); }
 }
 
 export { SoundOwlRepository };
