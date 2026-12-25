@@ -62,7 +62,7 @@
     {
       "kind": "test",
       "reference": "backend-node/test/legacy-php-routes.test.js、npm test・test:coverage:origin・test:coverage:body-limit（ローカル）",
-      "finding": "拡張子なしと .php 付きの両方が同じ handler に届き、ROUTES に無い .php 付きは 404、.php 付きの IR のアップロードは IR の上限になる。httpServer.js の命令網羅・分岐網羅は 100%。"
+      "finding": "拡張子なしと .php 付きの両方が同じ handler に届き、ROUTES に無い .php 付きは 404、.php 付きの IR のアップロードは IR の上限になる。httpServer.js の命令網羅・分岐網羅は 100%。 移行前の .php 付きの27件は、今の ROUTES から作らない固定の一覧で、すべて変更前と同じ handler に届く。"
     }
   ],
   "completion": {
@@ -70,13 +70,13 @@
       {
         "requested": "PR #389 を今の main に合わせて仕上げ、残りの作業と Codex の指摘を片付ける",
         "delivered": "main を取り込み、今の main の書き方のまま URL から .php を外した。c8 ignore は main のまま残し、Codex の指摘の原因を作らない形にした。",
-        "evidence": "backend-node の npm test と coverage の設定（origin・body-limit）がローカルで合格。CI の結果を PR に記録する。",
+        "evidence": "backend-node の npm test と coverage の設定（origin・body-limit）がローカルで合格。0a431c6 の CI は20件すべて合格（Backend Contract の実DBの契約テスト・画面操作: Actions run 51782501326・51782496531、Frontend Layout Regression の Windows/Chromium・Ubuntu/Firefox の画面比較: run 51782496614、Codex のレビューは指摘なし）。その後の main の取り込みと旧 URL の一覧テストの追加の後の CI は PR の本文に記録する。",
         "status": "met"
       },
       {
         "requested": "PHP 拡張を外すことで壊れる箇所を具体的に確かめる",
         "delivered": "リポジトリ全体の .php を検索し、フロントの呼び出し、バックエンドの判定、IR の本文の上限、テストのモック、CI の待ち合わせ、契約テスト、文書を書き換えた。古いフロント向けに .php 付きも受ける。",
-        "evidence": "変更後の grep で残る .php は、互換の受け口とそのテスト、.htaccess（旧 PHP 版の Apache 設定で Node.js 版は使わない）、基準画像スクリプトの index.php の探索、PHP 版を指す履歴コメント、OpenAPI の WebSocket の見出しだけ。",
+        "evidence": "変更後の grep で残る .php は、互換の受け口とそのテスト、.htaccess（旧 PHP 版の Apache 設定で Node.js 版は使わない）、基準画像スクリプトの index.php の探索、PHP 版を指す履歴コメント、OpenAPI の WebSocket の見出しだけ。移行前の ROUTES にあった .php 付きの27件は、固定の一覧として legacy-php-routes.test.js で同じ handler に届くことを確かめる。",
         "status": "met"
       }
     ],

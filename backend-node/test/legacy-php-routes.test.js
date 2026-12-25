@@ -9,6 +9,46 @@ test('no route key keeps the legacy .php extension', () => {
   assert.deepEqual(Object.keys(ROUTES).filter((path) => path.endsWith('.php')), []);
 });
 
+// 移行前（main 3688c74）の ROUTES にあった `.php` 付きの27件。
+// 今の ROUTES から作ると、将来名前を変えたときに旧 URL も検査から消えてしまうので、固定の一覧として持つ。
+const LEGACY_PHP_ROUTES = [
+  ['/api/site_status.php', 'siteStatus'],
+  ['/api/lock_status.php', 'lockStatus'],
+  ['/api/get_setting.php', 'getSetting'],
+  ['/api/update_setting.php', 'updateSetting'],
+  ['/api/setup_database_table.php', 'setupDatabaseTable'],
+  ['/api/sound_addtime_list.php', 'soundAddtimeList'],
+  ['/api/play_count_list.php', 'playCountList'],
+  ['/api/sound_data.php', 'soundData'],
+  ['/api/sound_search.php', 'soundSearch'],
+  ['/api/sound_regist.php', 'soundRegist'],
+  ['/api/registration_failures.php', 'registrationFailures'],
+  ['/api/unanalysed_sounds.php', 'unanalysedSounds'],
+  ['/api/action/sound_played.php', 'soundPlayed'],
+  ['/api/artist_list.php', 'artistList'],
+  ['/api/artist_sounds.php', 'artistSounds'],
+  ['/api/album_list.php', 'albumList'],
+  ['/api/album_sounds.php', 'albumSounds'],
+  ['/api/album_count_list.php', 'albumCountList'],
+  ['/api/history_range_list.php', 'historyRangeList'],
+  ['/api/playlist_action.php', 'playlistAction'],
+  ['/api/audio_pulse_data_list.php', 'audioPulseDataList'],
+  ['/api/audio_pulse_data_upload.php', 'audioPulseDataUpload'],
+  ['/api/audio_pulse_data_delete.php', 'audioPulseDataDelete'],
+  ['/img/album_art.php', 'albumArt'],
+  ['/img/playlist_art.php', 'playlistArt'],
+  ['/img/fontisto.php', 'fontisto'],
+  ['/sound_create/sound.php', 'soundStream'],
+];
+
+test('every legacy .php URL from before the migration still reaches the same handler', () => {
+  assert.equal(LEGACY_PHP_ROUTES.length, 27);
+  for (const [legacyPath, handlerName] of LEGACY_PHP_ROUTES) {
+    assert.equal(ROUTES[canonicalRoutePath(legacyPath)], handlerName, legacyPath);
+    assert.equal(ROUTES[legacyPath.slice(0, -'.php'.length)], handlerName, legacyPath);
+  }
+});
+
 test('canonicalRoutePath strips .php only when the rest is a known route', () => {
   // 拡張子なし: そのまま。
   assert.equal(canonicalRoutePath('/api/get_setting'), '/api/get_setting');
