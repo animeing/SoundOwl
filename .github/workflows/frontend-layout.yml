@@ -1,46 +1,133 @@
 name: Frontend Layout Regression
 
+# 画面チェックを「ブラウザ × 表示サイズ」ごとの並列ジョブに分け、
+# 最後の frontend-layout-regression ジョブで結果を一つにまとめる。
+# マージ条件には frontend-layout-regression だけを指定する。
+# 必須チェックとして毎回結果が出るように、対象ファイルの判定はワークフローの
+# paths ではなく plan ジョブで行い、対象外の PR では比較ジョブを飛ばして成功にする。
+# 判定の中身は frontend/tests/scripts/layout-ci-jobs.mjs にあり、layout-unit ジョブで単体テストする。
 on:
   pull_request:
     branches: ["main"]
-    paths:
-      - "frontend/**"
-      - "css/**"
-      - "img/**"
-      - "index.html"
-      - "manifest.json"
-      - ".github/workflows/frontend-layout.yml"
+
+# 同じPRに新しい commit を push したら、古い実行を止めてランナーを空ける。
+# 止めた実行でも集約ジョブは if: always() で動き、失敗として残る（スキップ扱いで成功にならない）。
+concurrency:
+  group: frontend-layout-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  layout-regression:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+      viewports: ${{ steps.viewports.outputs.viewports }}
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 変更ファイルの判定を、この実行が検査するコミットで行うため履歴を取得する（ファイル本体は取らない）。
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Detect layout-related changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # イベント時点の base と head の差分で判定する。後から push された commit の一覧を見ないようにするため。
+          git diff --no-renames --name-only -z "${BASE_SHA}...${HEAD_SHA}" \
+            | node frontend/tests/scripts/layout-ci-jobs-cli.mjs changes
+          cat "$GITHUB_OUTPUT"
+
+      - name: List viewports to run in parallel
+        id: viewports
+        run: node frontend/tests/scripts/layout-ci-jobs-cli.mjs viewports
+
+      - name: List browsers to run in parallel
+        id: targets
+        env:
+          LAYOUT_TARGETS: |
+            [
+              {
+                "os": "windows-latest",
+                "browser": "chromium",
+                "label": "windows-chromium",
+                "baseline_dir": "frontend/tests/layout-baselines",
+                "exclude_routes": ""
+              },
+              {
+                "os": "ubuntu-24.04",
+                "browser": "firefox",
+                "label": "ubuntu-firefox",
+                "baseline_dir": "frontend/tests/layout-baselines/ubuntu-firefox",
+                "exclude_routes": "sound-sculpt-debug"
+              }
+            ]
+        run: echo "targets=$(jq -c . <<<"$LAYOUT_TARGETS")" >> "$GITHUB_OUTPUT"
+
+  layout-unit:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            browser: chromium
-            label: windows-chromium
-            baseline_dir: frontend/tests/layout-baselines
-            exclude_routes: ""
-          - os: ubuntu-24.04
-            browser: firefox
-            label: ubuntu-firefox
-            baseline_dir: frontend/tests/layout-baselines/ubuntu-firefox
-            exclude_routes: sound-sculpt-debug
+        os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test layout configuration and mocks
+        run: node --test tests/layout-regression-config.unit.mjs tests/layout-synthetic-mocks.unit.mjs tests/mocks/layout-websocket/server.unit.mjs
+
+      - name: Test equalizer state and gain restoration
+        run: node --test tests/equalizer.unit.mjs
+
+      - name: Test layout CI job planning and result checks
+        run: npm run test:layout-ci-jobs
+
+  layout-regression:
+    name: layout-regression (${{ matrix.target.label }}, ${{ matrix.viewport }})
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: ${{ fromJSON(needs.plan.outputs.viewports) }}
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    runs-on: ${{ matrix.target.os }}
     timeout-minutes: 60
     defaults:
       run:
         working-directory: frontend
 
     env:
-      SOUNDOWL_LAYOUT_BROWSER: ${{ matrix.browser }}
-      SOUNDOWL_LAYOUT_BASELINE_DIR: ${{ github.workspace }}/${{ matrix.baseline_dir }}
-      SOUNDOWL_LAYOUT_EXCLUDE_ROUTES: ${{ matrix.exclude_routes }}
-      SOUNDOWL_LAYOUT_LABEL: ${{ matrix.label }}
+      SOUNDOWL_LAYOUT_BROWSER: ${{ matrix.target.browser }}
+      SOUNDOWL_LAYOUT_BASELINE_DIR: ${{ github.workspace }}/${{ matrix.target.baseline_dir }}
+      SOUNDOWL_LAYOUT_EXCLUDE_ROUTES: ${{ matrix.target.exclude_routes }}
+      SOUNDOWL_LAYOUT_LABEL: ${{ matrix.target.label }}-${{ matrix.viewport }}
       SOUNDOWL_LAYOUT_MAX_DIFF_PIXELS: "0"
       SOUNDOWL_LAYOUT_MAX_DIFF_RATIO: "0"
       SOUNDOWL_LAYOUT_PIXEL_THRESHOLD: "0.02"
@@ -61,12 +148,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test layout configuration and mocks
-        run: node --test tests/layout-regression-config.unit.mjs tests/layout-synthetic-mocks.unit.mjs tests/mocks/layout-websocket/server.unit.mjs
-
-      - name: Test equalizer state and gain restoration
-        run: node --test tests/equalizer.unit.mjs
-
       - name: Install Firefox and Linux dependencies
         if: runner.os == 'Linux'
         run: npx playwright install --with-deps firefox
@@ -76,7 +157,7 @@ jobs:
         run: npx playwright install chromium
 
       - name: Compare layout with committed baseline
-        run: npm run test:layout:ci
+        run: npm run test:layout:ci -- --viewport ${{ matrix.viewport }}
 
       - name: Publish layout difference table
         if: always()
@@ -86,9 +167,76 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: frontend-layout-regression-${{ matrix.label }}
+          name: frontend-layout-regression-${{ matrix.target.label }}-${{ matrix.viewport }}
           path: |
             frontend/test-results/layout-regression
             frontend/test-results/playwright
             frontend/playwright-report
           retention-days: 14
+
+      - name: Upload layout summary for the combined result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-layout-summary-${{ matrix.target.label }}-${{ matrix.viewport }}
+          path: frontend/test-results/layout-regression/**/summary.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  frontend-layout-regression:
+    # マージ条件に指定するジョブ。上の全ジョブの結果をここで一つにまとめる。
+    name: frontend-layout-regression
+    needs: [plan, layout-unit, layout-regression]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Download layout summaries
+        if: needs.plan.outputs.run == 'true'
+        # 取得に失敗しても、次のステップが届かなかった結果として数えて失敗にする。
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          pattern: frontend-layout-summary-*
+          path: layout-summaries
+
+      - name: Count layout results that were not received
+        id: missing
+        if: needs.plan.outputs.run == 'true'
+        env:
+          LAYOUT_TARGETS: ${{ needs.plan.outputs.targets }}
+          LAYOUT_VIEWPORTS: ${{ needs.plan.outputs.viewports }}
+        run: node frontend/tests/scripts/layout-ci-jobs-cli.mjs missing layout-summaries
+
+      - name: Publish combined layout difference tables
+        if: needs.plan.outputs.run == 'true'
+        env:
+          LAYOUT_TARGETS: ${{ needs.plan.outputs.targets }}
+        run: |
+          set -euo pipefail
+          for label in $(jq -r '.[].label' <<<"$LAYOUT_TARGETS"); do
+            dir="layout-combined/${label}"
+            mkdir -p "$dir"
+            for source in layout-summaries/frontend-layout-summary-"${label}"-*; do
+              if [ -d "$source" ]; then
+                cp -r "$source" "$dir/"
+              fi
+            done
+            # 表は一度ファイルに書き、成果物名の案内を表示サイズ付きに直してから Step Summary に載せる。
+            env -u GITHUB_STEP_SUMMARY SOUNDOWL_LAYOUT_LABEL="$label" \
+              node frontend/tests/scripts/publish-layout-summary.mjs "$dir" "layout-combined/${label}.md"
+            node frontend/tests/scripts/layout-ci-jobs-cli.mjs fix-artifact-hint "$label" "layout-combined/${label}.md"
+            cat "layout-combined/${label}.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Require every layout job to pass
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          MISSING: ${{ steps.missing.outputs.missing }}
+        run: node frontend/tests/scripts/layout-ci-jobs-cli.mjs verdict
