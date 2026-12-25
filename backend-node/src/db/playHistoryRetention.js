@@ -46,24 +46,36 @@ async function isCurrent(connection, version) {
 }
 
 /**
- * 権限やサーバー設定で作れなかったときに、利用者が直す内容が分かるメッセージを付けます。
- * @param {Error & {errno?:number}} error DB が返したエラー。
- * @returns {Error} 理由を足したエラー。元のエラーは cause に残します。
+ * SQL の文を、ログで見分けられる短い名前にします（1行目だけ）。
+ * @param {string} statement 実行する SQL 文。
+ * @returns {string} 文の1行目。
  */
-function explainFailure(error) {
+function statementName(statement) {
+  return statement.split('\n')[0].trim();
+}
+
+/**
+ * SQL の途中で失敗したときに、どの文で止まり、どこまで入れ替わったかと、直した後の再実行の仕方をエラーに付けます。
+ * 文は1つずつ実行するので、失敗した文より前の文（例: プロシージャの入れ替え）は新しい版になっていることがあります。
+ * 権限やサーバー設定が原因なら、直す内容も書きます。元のエラーは cause に残します。
+ * @param {Error & {errno?:number}} error DB が返したエラー。
+ * @param {{failed:string, applied:string[]}} progress 失敗した文の名前と、それより前に成功した文の名前。
+ * @returns {Error} 理由を足したエラー。
+ */
+function explainFailure(error, { failed, applied }) {
+  let fix = '';
   if (ACCESS_DENIED_ERRNOS.has(error.errno)) {
-    return new Error(
-      'The DB user cannot create the play history retention event. Grant EVENT, CREATE ROUTINE and ALTER ROUTINE on this database to the DB user. The retention event and procedure already in the DB are left as they are; if there are none, play history older than one year is not deleted until then.',
-      { cause: error },
-    );
+    fix = ' Grant EVENT, CREATE ROUTINE and ALTER ROUTINE on this database to the DB user.';
+  } else if (error.errno === ER_BINLOG_CREATE_ROUTINE_NEED_SUPER) {
+    fix = ' Binary logging is on, so MariaDB refuses to create the procedure for this DB user: set log_bin_trust_function_creators=ON or grant SUPER.';
   }
-  if (error.errno === ER_BINLOG_CREATE_ROUTINE_NEED_SUPER) {
-    return new Error(
-      'Binary logging is on, so MariaDB refuses to create the play history retention procedure for this DB user. Set log_bin_trust_function_creators=ON or grant SUPER. The retention event and procedure already in the DB are left as they are; if there are none, play history older than one year is not deleted until then.',
-      { cause: error },
-    );
-  }
-  return error;
+  const done = applied.length ? applied.map((name) => `"${name}"`).join(', ') : 'none';
+  return new Error(
+    `Play history retention setup failed at "${failed}": ${error.message}.` +
+    ` Already applied: ${done}; the statements after it were not run.${fix}` +
+    ' After fixing it, restart the backend (or run the setup again): the retention SQL runs again from the start, because the event is not marked with this version yet.',
+    { cause: error },
+  );
 }
 
 /**
@@ -97,13 +109,17 @@ async function ensurePlayHistoryRetention(pool, { sqlPath, logger = console }) {
       locked = true;
       // ロックを待つ間に別のバックエンドが作り終えていれば、作り直さない。
       if (!(await isCurrent(connection, version))) {
-        try {
-          for (const statement of splitMariaDbSql(sql)) {
-            await connection.query(statement);
+        const steps = splitMariaDbSql(sql).map((statement) => ({ name: statementName(statement), sql: statement }));
+        // 全部の文が通ったときだけ版の印を付ける。途中で止まれば印が古いままなので、次の起動で最初から流し直す。
+        steps.push({ name: `ALTER EVENT ${EVENT_NAME} ENABLE COMMENT (version mark)`, sql: `ALTER EVENT ${EVENT_NAME} ENABLE COMMENT ?`, params: [version] });
+        const applied = [];
+        for (const step of steps) {
+          try {
+            await (step.params ? connection.query(step.sql, step.params) : connection.query(step.sql));
+          } catch (error) {
+            throw explainFailure(error, { failed: step.name, applied });
           }
-          await connection.query(`ALTER EVENT ${EVENT_NAME} ENABLE COMMENT ?`, [version]);
-        } catch (error) {
-          throw explainFailure(error);
+          applied.push(step.name);
         }
         result = 'created';
       }

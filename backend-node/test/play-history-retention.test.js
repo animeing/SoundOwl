@@ -33,6 +33,7 @@ function fakePool({
   routineExists = true,
   lockAcquired = 1,
   ddlError = null,
+  failOn = /^/,
   scheduler = 'ON',
 } = {}) {
   const queries = [];
@@ -56,7 +57,7 @@ function fakePool({
       if (sql.startsWith('SELECT RELEASE_LOCK')) return [[{ released: 1 }]];
       if (sql.startsWith('SELECT @@global.event_scheduler')) return [[{ state: scheduler }]];
       if (/^(DROP|CREATE|ALTER) /.test(sql)) {
-        if (ddlError) throw ddlError;
+        if (ddlError && failOn.test(sql)) throw ddlError;
         return [{}];
       }
       assert.fail('Unexpected query: ' + sql);
@@ -142,16 +143,40 @@ test('a lock that cannot be taken is reported and nothing is run', async () => {
   assert.equal(pool.connection.released, true);
 });
 
-test('missing privileges are explained, keep the DB error, and release the lock', async () => {
+test('missing privileges name the failed statement, keep the DB error, and release the lock', async () => {
   for (const errno of [1044, 1142, 1227, 1370]) {
     const denied = Object.assign(new Error('denied'), { errno });
     const pool = fakePool({ ddlError: denied });
     const error = await ensurePlayHistoryRetention(pool, { sqlPath: await writeSql(), logger: silentLogger() }).catch((e) => e);
+    assert.match(error.message, /failed at "CREATE OR REPLACE PROCEDURE delete_expired_play_history\(\)": denied\./);
+    assert.match(error.message, /Already applied: none;/);
     assert.match(error.message, /Grant EVENT, CREATE ROUTINE and ALTER ROUTINE/);
+    assert.match(error.message, /restart the backend \(or run the setup again\)/);
     assert.equal(error.cause, denied);
+    // 失敗した文より後は流さない。
+    assert.equal(ddl(pool).length, 1);
     assert.ok(pool.queries.some(({ sql }) => sql.startsWith('SELECT RELEASE_LOCK')));
     assert.equal(pool.connection.released, true);
   }
+});
+
+test('a failure after the procedure was replaced says the procedure is already the new one', async () => {
+  const denied = Object.assign(new Error('denied'), { errno: 1044 });
+  const pool = fakePool({ ddlError: denied, failOn: /^CREATE OR REPLACE EVENT/ });
+  const error = await ensurePlayHistoryRetention(pool, { sqlPath: await writeSql(), logger: silentLogger() }).catch((e) => e);
+  assert.match(error.message, /failed at "CREATE OR REPLACE EVENT delete_expired_play_history_event ON SCHEDULE/);
+  assert.match(error.message, /Already applied: "CREATE OR REPLACE PROCEDURE delete_expired_play_history\(\)";/);
+  assert.doesNotMatch(error.message, /left as they are/);
+  // 版の印は付けないので、次の起動で最初から流し直す。
+  assert.ok(!ddl(pool).some(({ sql }) => sql.startsWith('ALTER EVENT')));
+});
+
+test('a failure while marking the version lists every replaced statement', async () => {
+  const failed = Object.assign(new Error('denied'), { errno: 1227 });
+  const pool = fakePool({ ddlError: failed, failOn: /^ALTER EVENT/ });
+  const error = await ensurePlayHistoryRetention(pool, { sqlPath: await writeSql(), logger: silentLogger() }).catch((e) => e);
+  assert.match(error.message, /failed at "ALTER EVENT delete_expired_play_history_event ENABLE COMMENT \(version mark\)"/);
+  assert.match(error.message, /Already applied: "CREATE OR REPLACE PROCEDURE delete_expired_play_history\(\)", "CREATE OR REPLACE EVENT delete_expired_play_history_event ON SCHEDULE EVERY 1 DAY DO CALL delete_expired_play_history\(\)";/);
 });
 
 test('binary logging that blocks routine creation is explained', async () => {
@@ -161,10 +186,12 @@ test('binary logging that blocks routine creation is explained', async () => {
   assert.equal(error.cause, blocked);
 });
 
-test('other DB errors are passed on unchanged', async () => {
+test('other DB errors name the failed statement without a privilege hint', async () => {
   const other = Object.assign(new Error('syntax'), { errno: 1064 });
   const error = await ensurePlayHistoryRetention(fakePool({ ddlError: other }), { sqlPath: await writeSql(), logger: silentLogger() }).catch((e) => e);
-  assert.equal(error, other);
+  assert.match(error.message, /failed at "CREATE OR REPLACE PROCEDURE delete_expired_play_history\(\)": syntax\./);
+  assert.doesNotMatch(error.message, /Grant|log_bin_trust_function_creators/);
+  assert.equal(error.cause, other);
 });
 
 test('an event scheduler that is not ON is logged, without changing the server setting', async () => {
