@@ -21,7 +21,7 @@ async function saveOpenPlaylist(page, playlistName) {
   await expect(prompt).toBeVisible();
   await prompt.locator('input[type="text"]').fill(playlistName);
   const createResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/playlist_action.php'
+    new URL(response.url()).pathname === '/api/playlist_action'
       && response.request().method() === 'POST');
   await prompt.locator('input[type="button"]').first().click();
   return createResponse;
@@ -29,7 +29,7 @@ async function saveOpenPlaylist(page, playlistName) {
 
 /** Ask the real backend for the rows committed under a playlist name. */
 async function playlistSounds(request, playlistName) {
-  const response = await request.post(`${backendUrl}/api/playlist_action.php`, {
+  const response = await request.post(`${backendUrl}/api/playlist_action`, {
     form: { method: 'sounds', name: playlistName },
   });
   expect(response.status()).toBe(200);
@@ -38,7 +38,7 @@ async function playlistSounds(request, playlistName) {
 
 /** Ask the real backend whether a playlist parent row exists. */
 async function playlistExists(request, playlistName) {
-  const response = await request.post(`${backendUrl}/api/playlist_action.php`, {
+  const response = await request.post(`${backendUrl}/api/playlist_action`, {
     form: { method: 'names' },
   });
   expect(response.status()).toBe(200);
@@ -47,7 +47,7 @@ async function playlistExists(request, playlistName) {
 
 test('browser creates a playlist in MariaDB and reports a duplicate without replacing it', async ({ page, request }) => {
   const playlistName = `e2e-created-${Date.now()}`;
-  const historyResponse = await request.post(`${backendUrl}/api/history_range_list.php`, {
+  const historyResponse = await request.post(`${backendUrl}/api/history_range_list`, {
     data: { start: 0, end: 50 },
   });
   expect(historyResponse.status()).toBe(200);
@@ -89,7 +89,7 @@ test('browser reports empty queue validation and creates no MariaDB row', async 
 test('browser reports a deleted song and the MariaDB transaction rolls back', async ({ page, request }) => {
   const playlistName = `e2e-missing-song-${Date.now()}`;
   const missingSoundHash = compressHash('f'.repeat(40));
-  const historyResponse = await request.post(backendUrl + '/api/history_range_list.php', {
+  const historyResponse = await request.post(backendUrl + '/api/history_range_list', {
     data: { start: 0, end: 50 },
   });
   expect(historyResponse.status()).toBe(200);
@@ -97,7 +97,7 @@ test('browser reports a deleted song and the MariaDB transaction rolls back', as
   expect(staleHistory.length).toBeGreaterThan(0);
   staleHistory[0].sound_hash = missingSoundHash;
   // A stale history response represents a track removed from the database after the page learned of it.
-  await page.route('**/api/history_range_list.php', async (route) => {
+  await page.route('**/api/history_range_list', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', json: staleHistory });
   });
 
@@ -112,7 +112,7 @@ test('browser reports a deleted song and the MariaDB transaction rolls back', as
 });
 
 test('browser records a finished song in MariaDB after the database restart', async ({ page, request }) => {
-  const historyBeforeResponse = await request.post(`${backendUrl}/api/history_range_list.php`, {
+  const historyBeforeResponse = await request.post(`${backendUrl}/api/history_range_list`, {
     data: { start: 0, end: 50 },
   });
   expect(historyBeforeResponse.status()).toBe(200);
@@ -123,11 +123,11 @@ test('browser records a finished song in MariaDB after the database restart', as
   const firstTrack = page.locator('#base button.audio-item').first();
   await expect(firstTrack).toBeVisible();
   const recorded = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/action/sound_played.php');
+    new URL(response.url()).pathname === '/api/action/sound_played');
   await firstTrack.locator('.audio-title').click();
   expect((await recorded).status()).toBe(200);
 
-  const historyAfterResponse = await request.post(`${backendUrl}/api/history_range_list.php`, {
+  const historyAfterResponse = await request.post(`${backendUrl}/api/history_range_list`, {
     data: { start: 0, end: 50 },
   });
   expect(historyAfterResponse.status()).toBe(200);

@@ -11,40 +11,58 @@ import {
 } from './bodyLimits.js';
 
 const ROUTES = {
-  '/api/site_status.php': 'siteStatus',
-  '/api/lock_status.php': 'lockStatus',
-  '/api/get_setting.php': 'getSetting',
+  '/api/site_status': 'siteStatus',
+  '/api/lock_status': 'lockStatus',
+  '/api/get_setting': 'getSetting',
   '/api/allowed_origins': 'allowedOrigins',
   '/api/update_allowed_origins': 'updateAllowedOrigins',
-  '/api/update_setting.php': 'updateSetting',
-  '/api/setup_database_table.php': 'setupDatabaseTable',
-  '/api/sound_addtime_list.php': 'soundAddtimeList',
-  '/api/play_count_list.php': 'playCountList',
-  '/api/sound_data.php': 'soundData',
-  '/api/sound_search.php': 'soundSearch',
-  '/api/sound_regist.php': 'soundRegist',
-  '/api/registration_failures.php': 'registrationFailures',
-  '/api/unanalysed_sounds.php': 'unanalysedSounds',
-  '/api/action/sound_played.php': 'soundPlayed',
-  '/api/artist_list.php': 'artistList',
-  '/api/artist_sounds.php': 'artistSounds',
-  '/api/album_list.php': 'albumList',
-  '/api/album_sounds.php': 'albumSounds',
-  '/api/album_count_list.php': 'albumCountList',
-  '/api/history_range_list.php': 'historyRangeList',
-  '/api/playlist_action.php': 'playlistAction',
-  '/api/audio_pulse_data_list.php': 'audioPulseDataList',
-  '/api/audio_pulse_data_upload.php': 'audioPulseDataUpload',
-  '/api/audio_pulse_data_delete.php': 'audioPulseDataDelete',
+  '/api/update_setting': 'updateSetting',
+  '/api/setup_database_table': 'setupDatabaseTable',
+  '/api/sound_addtime_list': 'soundAddtimeList',
+  '/api/play_count_list': 'playCountList',
+  '/api/sound_data': 'soundData',
+  '/api/sound_search': 'soundSearch',
+  '/api/sound_regist': 'soundRegist',
+  '/api/registration_failures': 'registrationFailures',
+  '/api/unanalysed_sounds': 'unanalysedSounds',
+  '/api/action/sound_played': 'soundPlayed',
+  '/api/artist_list': 'artistList',
+  '/api/artist_sounds': 'artistSounds',
+  '/api/album_list': 'albumList',
+  '/api/album_sounds': 'albumSounds',
+  '/api/album_count_list': 'albumCountList',
+  '/api/history_range_list': 'historyRangeList',
+  '/api/playlist_action': 'playlistAction',
+  '/api/audio_pulse_data_list': 'audioPulseDataList',
+  '/api/audio_pulse_data_upload': 'audioPulseDataUpload',
+  '/api/audio_pulse_data_delete': 'audioPulseDataDelete',
   '/api/sound_equalizer_preset.json': 'soundEqualizerPreset',
   '/api//sound_equalizer_preset.json': 'soundEqualizerPreset',
-  '/img/album_art.php': 'albumArt',
-  '/img/playlist_art.php': 'playlistArt',
-  '/img/fontisto.php': 'fontisto',
+  '/img/album_art': 'albumArt',
+  '/img/playlist_art': 'playlistArt',
+  '/img/fontisto': 'fontisto',
   '/fonts/fontisto.ttf': 'fontisto',
   '/img/placeholder-image.webp': 'placeholderImage',
-  '/sound_create/sound.php': 'soundStream',
+  '/sound_create/sound': 'soundStream',
 };
+
+/** 旧 PHP 版の URL の末尾にあった拡張子。 */
+const LEGACY_PHP_EXTENSION = '.php';
+
+/**
+ * 要求パスを ROUTES のキーにそろえます。
+ * 旧 PHP 版の名残で `.php` 付きの URL を使う古いフロントやブックマークが残っていても動くよう、
+ * `.php` を外した名前が ROUTES にある場合だけ拡張子を外します。
+ * @param {string} pathname URL のパス部分。
+ * @returns {string} ROUTES のキーにそろえたパス。該当しない場合はそのまま返します。
+ */
+function canonicalRoutePath(pathname) {
+  if (!pathname.endsWith(LEGACY_PHP_EXTENSION)) {
+    return pathname;
+  }
+  const withoutExtension = pathname.slice(0, -LEGACY_PHP_EXTENSION.length);
+  return Object.hasOwn(ROUTES, withoutExtension) ? withoutExtension : pathname;
+}
 
 /**
  * Express アプリを Node.js HTTP server として作成します。
@@ -82,7 +100,7 @@ function createHttpApp(handlers, options = {}) {
     limit: options.impulseResponseUploadBodyLimit ?? IMPULSE_RESPONSE_UPLOAD_BODY_LIMIT_BYTES,
   });
   app.use((req, res, next) => {
-    const bodyParser = req.path === IMPULSE_RESPONSE_UPLOAD_PATH ? impulseResponseUploadBodyParser : defaultBodyParser;
+    const bodyParser = canonicalRoutePath(req.path) === IMPULSE_RESPONSE_UPLOAD_PATH ? impulseResponseUploadBodyParser : defaultBodyParser;
     bodyParser(req, res, next);
   });
   app.use(async (req, res) => {
@@ -99,7 +117,7 @@ function createHttpApp(handlers, options = {}) {
       const pulseFileMatch = request.method === 'GET'
         ? /^\/audio_pulse\/([^/]+)$/.exec(request.path)
         : null;
-      const handlerName = pulseFileMatch ? 'audioPulseFile' : ROUTES[request.path];
+      const handlerName = pulseFileMatch ? 'audioPulseFile' : ROUTES[canonicalRoutePath(request.path)];
       if (pulseFileMatch) {
         try {
           request.fileName = decodeURIComponent(pulseFileMatch[1]);
@@ -417,6 +435,7 @@ export {
   parseMultipart,
   readBody,
   ROUTES,
+  canonicalRoutePath,
   toApiRequest,
   writeResponse,
   withCors,

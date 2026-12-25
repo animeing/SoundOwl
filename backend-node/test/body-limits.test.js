@@ -14,7 +14,7 @@ test('the limits are 1 MiB for most APIs and 20 MiB for an impulse response file
   assert.equal(MAX_IMPULSE_RESPONSE_FILE_BYTES, 20 * 1024 * 1024);
   assert.ok(IMPULSE_RESPONSE_UPLOAD_BODY_LIMIT_BYTES > MAX_IMPULSE_RESPONSE_FILE_BYTES,
     'the upload body leaves room for the multipart boundaries');
-  assert.equal(IMPULSE_RESPONSE_UPLOAD_PATH, '/api/audio_pulse_data_upload.php');
+  assert.equal(IMPULSE_RESPONSE_UPLOAD_PATH, '/api/audio_pulse_data_upload');
 });
 
 /** 受け取った本文の大きさを返す handler を並べた server を起動する。 */
@@ -47,14 +47,14 @@ function impulseResponseForm(size) {
 test('an API other than the IR upload accepts 1 MiB and refuses more with 413 and CORS headers', async () => {
   const server = await startServer();
   try {
-    const atLimit = await fetch(`${server.baseUrl}/api/update_setting.php`, {
+    const atLimit = await fetch(`${server.baseUrl}/api/update_setting`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
       body: Buffer.alloc(DEFAULT_BODY_LIMIT_BYTES),
     });
     assert.equal(atLimit.status, 200);
 
-    const overLimit = await fetch(`${server.baseUrl}/api/update_setting.php`, {
+    const overLimit = await fetch(`${server.baseUrl}/api/update_setting`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream', origin: 'http://127.0.0.1' },
       body: Buffer.alloc(DEFAULT_BODY_LIMIT_BYTES + 1),
@@ -79,7 +79,7 @@ test('a playlist of 8,000 songs still fits in the 1 MiB limit', async () => {
     for (let index = 0; index < 8000; index += 1) {
       form.append('sounds[]', String(index).padStart(34, 'x'));
     }
-    const response = await fetch(`${server.baseUrl}/api/playlist_action.php`, { method: 'POST', body: form });
+    const response = await fetch(`${server.baseUrl}/api/playlist_action`, { method: 'POST', body: form });
     assert.equal(response.status, 200);
     assert.equal(server.received[0].form.sounds.length, 8000);
   } finally {
@@ -118,8 +118,8 @@ test('the limits can be overridden for tests', async () => {
       headers: { 'content-type': 'application/octet-stream' },
       body: Buffer.alloc(size),
     }).then((response) => response.status);
-    assert.equal(await post('/api/update_setting.php', 4), 200);
-    assert.equal(await post('/api/update_setting.php', 5), 413);
+    assert.equal(await post('/api/update_setting', 4), 200);
+    assert.equal(await post('/api/update_setting', 5), 413);
     assert.equal(await post(IMPULSE_RESPONSE_UPLOAD_PATH, 8), 200);
     assert.equal(await post(IMPULSE_RESPONSE_UPLOAD_PATH, 9), 413);
   } finally {

@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }, testInfo) => {
  */
 async function mockSetupDatabase(page, hasData) {
   const requests = [];
-  await page.route('**/api/setup_database_table.php', async (route) => {
+  await page.route('**/api/setup_database_table', async (route) => {
     const body = route.request().postData() || '';
     const confirmed = /name="confirm_rebuild"\s+1/.test(body) || /confirm_rebuild=1/.test(body);
     requests.push({ confirmed });

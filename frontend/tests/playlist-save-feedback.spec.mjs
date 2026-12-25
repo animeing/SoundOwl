@@ -18,7 +18,7 @@ async function savePlaylist(page, response, {
   playlistName = 'Review queue',
   viaContextMenu = false,
 } = {}) {
-  await page.route('**/api/playlist_action.php', async (route) => {
+  await page.route('**/api/playlist_action', async (route) => {
     if (response === null) {
       await route.abort('failed');
       return;
@@ -54,7 +54,7 @@ async function savePlaylist(page, response, {
   await expect(prompt).toBeVisible();
   await prompt.locator('input[type="text"]').fill(playlistName);
   const submittedRequest = page.waitForRequest((request) =>
-    request.url().endsWith('/api/playlist_action.php') && request.method() === 'POST');
+    request.url().endsWith('/api/playlist_action') && request.method() === 'POST');
   await prompt.locator('input[type="button"]').first().click();
   const requestBody = (await submittedRequest).postData() ?? '';
   expect(requestBody).toContain('name="playlist_name"');

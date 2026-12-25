@@ -147,7 +147,7 @@ test('after Backend Server is changed, the card shows and saves the list of the 
   const settingsReleased = new Promise((resolve) => {
     releaseSettings = resolve;
   });
-  await page.route('**/api/get_setting.php', async (route) => {
+  await page.route('**/api/get_setting', async (route) => {
     // 変えた先の設定を読み終えるまでの間に、カードが止まっていることを確かめる。
     await settingsReleased;
     await route.fulfill({
@@ -179,7 +179,7 @@ test('changing Backend Server closes an open save confirmation, so the old list 
     headers: JSON_HEADERS,
     body: JSON.stringify({ backendServer: newBackend, websocketServer: 'ws://soundowl-new-backend.test:8080' }),
   }));
-  await page.route(`${newBackend}api/get_setting.php`, (route) => route.fulfill({
+  await page.route(`${newBackend}api/get_setting`, (route) => route.fulfill({
     status: 200,
     headers: JSON_HEADERS,
     body: JSON.stringify({ db_ip_address: 'db', db_name: 'sound', db_user: 'sound', db_pass: 'sound', exclusionPaths: [] }),
@@ -236,7 +236,7 @@ test('a late answer from the previous backend does not replace the list of the n
     headers: JSON_HEADERS,
     body: JSON.stringify({ backendServer: newBackend, websocketServer: 'ws://soundowl-new-backend.test:8080' }),
   }));
-  await page.route(`${newBackend}api/get_setting.php`, (route) => route.fulfill({
+  await page.route(`${newBackend}api/get_setting`, (route) => route.fulfill({
     status: 200,
     headers: JSON_HEADERS,
     body: JSON.stringify({ db_ip_address: 'db', db_name: 'sound', db_user: 'sound', db_pass: 'sound', exclusionPaths: [] }),

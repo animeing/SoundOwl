@@ -127,7 +127,7 @@ jobs:
       - name: Wait for HTTP and WebSocket
         run: |
           for i in {1..60}; do
-            if curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null; then
+            if curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null; then
               exit 0
             fi
             sleep 2
@@ -175,14 +175,14 @@ jobs:
           docker compose restart db backend
           for i in {1..60}; do
             if docker compose exec -T db mariadb-admin ping -h127.0.0.1 -uroot -psound --silent \
-              && curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null; then
+              && curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null; then
               break
             fi
             sleep 2
           done
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT MAX(CAST(PARTITION_DESCRIPTION AS UNSIGNED)) > TO_DAYS(CURRENT_DATE()) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_play_history'")" = 1
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'manage_partitions_event'")" = 0
-          curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null
+          curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null
       - name: Run backend contract tests
         env:
           SOUNDOWL_CONTRACT_MODE: fixture
@@ -221,12 +221,12 @@ jobs:
           docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
           docker compose restart backend
           for i in {1..60}; do
-            if curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null; then
+            if curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null; then
               break
             fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:3000/api/get_setting.php > /dev/null
+          curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
 
       - name: Restore fixture data for BPM registration tests on the migrated database

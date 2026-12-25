@@ -14,7 +14,7 @@ test.use({ launchOptions: { args: [`--host-resolver-rules=MAP ${otherHostName} 1
 
 /** Ask the real backend (without an Origin header) whether a playlist exists. */
 async function playlistExists(request, playlistName) {
-  const response = await request.post(`${backendUrl}/api/playlist_action.php`, {
+  const response = await request.post(`${backendUrl}/api/playlist_action`, {
     form: { method: 'names' },
   });
   expect(response.status()).toBe(200);
@@ -23,7 +23,7 @@ async function playlistExists(request, playlistName) {
 
 /** Return the compressed hash of a registered sound from the seeded play history. */
 async function registeredSoundHash(request) {
-  const response = await request.post(`${backendUrl}/api/history_range_list.php`, {
+  const response = await request.post(`${backendUrl}/api/history_range_list`, {
     data: { start: 0, end: 50 },
   });
   expect(response.status()).toBe(200);
@@ -45,7 +45,7 @@ function createPlaylistFromPage(page, playlistName, soundHash, mode) {
     } catch (error) {
       return { error: String(error) };
     }
-  }, { url: `${backendUrl}/api/playlist_action.php`, name: playlistName, hash: soundHash, fetchMode: mode });
+  }, { url: `${backendUrl}/api/playlist_action`, name: playlistName, hash: soundHash, fetchMode: mode });
 }
 
 /** Read the settings API from the page's own origin. */
@@ -57,7 +57,7 @@ function readSettingsFromPage(page) {
     } catch (error) {
       return { error: String(error) };
     }
-  }, `${backendUrl}/api/get_setting.php`);
+  }, `${backendUrl}/api/get_setting`);
 }
 
 test('the app opens as usual from the same host and no backend request is refused', async ({ page }) => {
@@ -72,13 +72,13 @@ test('the app opens as usual from the same host and no backend request is refuse
   await expect(page.locator('#base button.audio-item').first()).toBeVisible();
 
   const settingsResponse = page.waitForResponse((response) =>
-    response.url().startsWith(`${backendUrl}/api/get_setting.php`));
+    response.url().startsWith(`${backendUrl}/api/get_setting`));
   await page.goto('/#/setting');
   expect((await settingsResponse).status()).toBe(200);
 
   const paths = backendResponses.map((response) => response.path);
-  expect(paths).toContain('/api/history_range_list.php');
-  expect(paths).toContain('/api/get_setting.php');
+  expect(paths).toContain('/api/history_range_list');
+  expect(paths).toContain('/api/get_setting');
   expect(backendResponses.filter((response) => response.status === 403)).toEqual([]);
   await expect(page.getByText('Request origin is not allowed', { exact: false })).toHaveCount(0);
 });
@@ -103,7 +103,7 @@ test('a page on another host name can neither write nor read through the browser
 
   // ブラウザは事前確認なしでフォーム形式の POST を送る。バックエンドが処理前に断ることを確かめる。
   const refusedWrite = page.waitForResponse((response) =>
-    response.url() === `${backendUrl}/api/playlist_action.php` && response.request().method() === 'POST');
+    response.url() === `${backendUrl}/api/playlist_action` && response.request().method() === 'POST');
   const created = await createPlaylistFromPage(page, playlistName, soundHash, 'no-cors');
   expect(created).toEqual({ type: 'opaque', status: 0 });
   const writeResponse = await refusedWrite;

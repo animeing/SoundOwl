@@ -22,7 +22,7 @@ async function openSettings(page, testInfo, directorySettings, failureResponse =
   const frontendUrl = testInfo.project.use.baseURL;
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
   await installSyntheticFrontendConfigMock(page, frontendUrl, DEFAULT_SYNTHETIC_BACKEND_URL);
-  await page.route('**/api/get_setting.php', async (route) => {
+  await page.route('**/api/get_setting', async (route) => {
     await route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -30,7 +30,7 @@ async function openSettings(page, testInfo, directorySettings, failureResponse =
     });
   });
   if (failureResponse) {
-    await page.route('**/api/registration_failures.php*', async (route) => {
+    await page.route('**/api/registration_failures*', async (route) => {
       const result = await failureResponse(new URL(route.request().url()));
       await route.fulfill({
         status: result.status || 200,
@@ -40,7 +40,7 @@ async function openSettings(page, testInfo, directorySettings, failureResponse =
     });
   }
   if (analysisResponse) {
-    await page.route('**/api/unanalysed_sounds.php*', async (route) => {
+    await page.route('**/api/unanalysed_sounds*', async (route) => {
       const result = analysisResponse(new URL(route.request().url()));
       await route.fulfill({
         status: result.status || 200,
@@ -542,7 +542,7 @@ test('explicit environment directory is visible, locked, and does not replace th
   await expect(directory).toHaveValue('/music/override');
   await expect(directory).toBeDisabled();
   await expect(page.getByText('SOUND_PATH or SOUND_DIRECTORY fixes this path')).toBeVisible();
-  const savedRequest = page.waitForRequest((request) => request.url().endsWith('/api/update_setting.php'));
+  const savedRequest = page.waitForRequest((request) => request.url().endsWith('/api/update_setting'));
   await page.getByRole('button', { name: 'setting update' }).click();
   const body = (await savedRequest).postData() || '';
   expect(body).toContain('/music/saved');
@@ -560,7 +560,7 @@ test('default directory is shown and can be replaced by a saved subdirectory', a
   await expect(directory).toBeEnabled();
   await expect(page.getByText('Using the backend default.')).toBeVisible();
   await directory.fill('/music/subdirectory');
-  const savedRequest = page.waitForRequest((request) => request.url().endsWith('/api/update_setting.php'));
+  const savedRequest = page.waitForRequest((request) => request.url().endsWith('/api/update_setting'));
   await page.getByRole('button', { name: 'setting update' }).click();
   expect((await savedRequest).postData()).toContain('/music/subdirectory');
 });
@@ -574,7 +574,7 @@ test('registration errors are visible, with a safe fallback for unexpected serve
     status: 400,
     body: { status: 'error', detail: 'Set an absolute Sound Directory other than the filesystem root inside the backend container.' },
   };
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: errorResponse.status,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -608,7 +608,7 @@ test('successful registration still confirms completion', async ({ page }, testI
 
 test('failure-history outage is visible after a scan that continues past a failed file', async ({ page }, testInfo) => {
   await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' });
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -629,7 +629,7 @@ test('failure-history outage is visible after a scan that continues past a faile
 
 test('history update failure is visible even when all files were registered', async ({ page }, testInfo) => {
   await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' });
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -648,7 +648,7 @@ test('partial registration shows every incomplete file instead of a success mess
     effective_sound_directory: '/music/saved',
     sound_directory_source: 'settings',
   });
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -690,7 +690,7 @@ test('missing file details are explained instead of showing an empty dialog', as
     effective_sound_directory: '/music/saved',
     sound_directory_source: 'settings',
   });
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -716,7 +716,7 @@ test('long failure lists open on demand and remain readable', async ({ page }, t
     target: `/music/nested/a-very-long-audio-filename-for-registration-${index}.wav`,
     reason: 'Could not read audio metadata.',
   }));
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -776,14 +776,14 @@ test('status check failures and an active scan are reported before registration 
   });
   let statusResponse = { status: 503, body: { status: 'error' } };
   let registrationRequests = 0;
-  await page.route('**/api/site_status.php', async (route) => {
+  await page.route('**/api/site_status', async (route) => {
     await route.fulfill({
       status: statusResponse.status,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
       body: JSON.stringify(statusResponse.body),
     });
   });
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     registrationRequests += 1;
     await route.fulfill({
       status: 200,
@@ -808,7 +808,7 @@ test('setup registration failure closes progress and displays the API reason', a
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
   await installSyntheticFrontendConfigMock(page, frontendUrl, DEFAULT_SYNTHETIC_BACKEND_URL);
   const reason = 'Set an absolute Sound Directory other than the filesystem root inside the backend container.';
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: 400,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -825,7 +825,7 @@ test('setup reports partial registration instead of completion', async ({ page }
   const frontendUrl = testInfo.project.use.baseURL;
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
   await installSyntheticFrontendConfigMock(page, frontendUrl, DEFAULT_SYNTHETIC_BACKEND_URL);
-  await page.route('**/api/sound_regist.php', async (route) => {
+  await page.route('**/api/sound_regist', async (route) => {
     await route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },

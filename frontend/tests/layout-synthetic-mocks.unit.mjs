@@ -10,15 +10,15 @@ test('synthetic network matching preserves the configured backend base path', ()
   const backendUrl = 'http://127.0.0.1:18081/soundowl/';
 
   assert.equal(
-    syntheticPathForUrl('http://127.0.0.1:18081/soundowl/api/album_list.php', backendUrl),
-    '/api/album_list.php',
+    syntheticPathForUrl('http://127.0.0.1:18081/soundowl/api/album_list', backendUrl),
+    '/api/album_list',
   );
   assert.equal(
-    syntheticPathForUrl('http://127.0.0.1:18081/api/album_list.php', backendUrl),
+    syntheticPathForUrl('http://127.0.0.1:18081/api/album_list', backendUrl),
     null,
   );
   assert.equal(
-    syntheticPathForUrl('http://127.0.0.1:18082/soundowl/api/album_list.php', backendUrl),
+    syntheticPathForUrl('http://127.0.0.1:18082/soundowl/api/album_list', backendUrl),
     null,
   );
 });
@@ -28,12 +28,12 @@ test('frontend-origin matching excludes API traffic but keeps media proxy paths'
   const options = { includeApi: false };
 
   assert.equal(
-    syntheticPathForUrl('http://127.0.0.1:8081/api/album_list.php', frontendUrl, options),
+    syntheticPathForUrl('http://127.0.0.1:8081/api/album_list', frontendUrl, options),
     null,
   );
   assert.equal(
-    syntheticPathForUrl('http://127.0.0.1:8081/img/album_art.php', frontendUrl, options),
-    '/img/album_art.php',
+    syntheticPathForUrl('http://127.0.0.1:8081/img/album_art', frontendUrl, options),
+    '/img/album_art',
   );
 });
 
