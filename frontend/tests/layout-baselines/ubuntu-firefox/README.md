@@ -1,7 +1,7 @@
 # Layout Baselines
 
 These PNG files are generated in dark mode with synthetic test data only.
-Source revision: `afb38aa9be92b877d5e3d5d7fa58b9b7fed69c9e`.
+Source revision: `13b8601a020791077bbc874b9d58ec874f16669c`.
 The update script routes API, media, and WebSocket requests to synthetic test data.
 Each route stores default.png and full-layout.png so the fullscreen/full layout control is also covered.
 Omitted routes: sound-sculpt-debug.
