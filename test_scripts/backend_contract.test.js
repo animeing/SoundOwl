@@ -768,6 +768,37 @@ test('audio_pulse upload, list, and delete cover success and error branches', as
   assert.equal(deleteJson.status, 'success');
 });
 
+test('request bodies are limited to 1 MiB except the impulse response upload (20 MiB file)', { timeout: 30000 }, async () => {
+  // #544: IR のアップロード以外は 1MiB を超える本文を 413 で断る。
+  const tooLargeSetting = await fetch(`${BASE_URL}/api/update_setting.php`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ padding: 'x'.repeat(1024 * 1024) }),
+  });
+  assert.equal(tooLargeSetting.status, 413);
+
+  if (!IS_FIXTURE) {
+    return;
+  }
+  // 1MiB を超える IR は受け付ける（上限は 20MiB）。
+  const largeForm = new FormData();
+  largeForm.append('impulseResponse', new Blob([Buffer.alloc(2 * 1024 * 1024)], { type: 'audio/wav' }), 'contract-large-pulse.wav');
+  const largeUpload = await fetchJson('/api/audio_pulse_data_upload.php', { method: 'POST', body: largeForm });
+  assert.equal(largeUpload.response.status, 200);
+  assert.equal(largeUpload.json.status, 'success');
+  const deleteRaw = await fetchText('/api/audio_pulse_data_delete.php', formRequest({ preset: 'contract-large-pulse.wav' }));
+  assert.equal(parseJsonSuffix(deleteRaw.text).status, 'success');
+
+  // 20MiB を1バイトでも超える IR は保存せず 413 で断る。
+  const tooLargeForm = new FormData();
+  tooLargeForm.append('impulseResponse', new Blob([Buffer.alloc(20 * 1024 * 1024 + 1)], { type: 'audio/wav' }), 'contract-too-large-pulse.wav');
+  const tooLargeUpload = await fetchText('/api/audio_pulse_data_upload.php', { method: 'POST', body: tooLargeForm });
+  assert.equal(tooLargeUpload.response.status, 413);
+  assert.equal(JSON.parse(tooLargeUpload.text).status, 'error');
+  const { json: pulseList } = await fetchJson('/api/audio_pulse_data_list.php');
+  assert.equal(pulseList.includes('contract-too-large-pulse.wav'), false);
+});
+
 test('sound_equalizer_preset.json returns named presets with numeric band values', async () => {
   const { response, json } = await fetchJson('/api//sound_equalizer_preset.json');
   assertJsonContentType(response);
@@ -932,7 +963,7 @@ test('unanalysed sound API explains the Analysis/Sound Count gap with bounded DB
   assert.equal((await fetch(`${BASE_URL}/api/unanalysed_sounds.php?limit=51`)).status, 400);
 });
 
-test('websocket sends status on open and broadcasts client messages', { timeout: 10000 }, async () => {
+test('websocket sends status on open and does not relay client messages', { timeout: 10000 }, async () => {
   const first = new WebSocket(WS_URL);
   const second = new WebSocket(WS_URL);
   const firstMessages = [];
@@ -948,17 +979,26 @@ test('websocket sends status on open and broadcasts client messages', { timeout:
     assertStatusEnvelope(firstMessages[0]);
     assertStatusEnvelope(secondMessages[0]);
 
-    const message = { contractTest: true, boundary: 'broadcast', time: Date.now() };
-    first.send(JSON.stringify(message));
-    await waitFor(() => secondMessages.some((item) => item.context && item.context.message));
-
-    const broadcast = secondMessages.find((item) => item.context && item.context.message);
-    assert.deepEqual(broadcast.context.message, message);
-    assertStatusContext(broadcast.context);
+    // #543: 件数やロックの変化はサーバーが通知するため、画面から届いたメッセージは中継しない。
+    first.send(JSON.stringify({ contractTest: true, boundary: 'no-relay', time: Date.now() }));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(secondMessages.some((item) => item.context && Object.hasOwn(item.context, 'message')), false);
+    assert.equal(first.readyState, WebSocket.OPEN, 'a small message does not close the connection');
   } finally {
     first.close();
     second.close();
   }
+});
+
+test('websocket refuses a page from another site', { timeout: 10000 }, async () => {
+  const socket = new WebSocket(WS_URL, { origin: 'http://soundowl-other-site.test' });
+  const status = await new Promise((resolve, reject) => {
+    socket.once('unexpected-response', (_request, response) => resolve(response.statusCode));
+    socket.once('open', () => reject(new Error('a page from another site should not connect')));
+    // 403 は unexpected-response で受け取る。それ以外の接続失敗は元のエラーのまま失敗させる。
+    socket.once('error', reject);
+  });
+  assert.equal(status, 403);
 });
 
 test('websocket sends periodic status with expected fixture counts', { timeout: 15000 }, async () => {

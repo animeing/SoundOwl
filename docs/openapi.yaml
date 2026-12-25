@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: SoundOwl Backend API
   version: 0.1.0
-  description: Contract extracted from the current API backend. Some endpoints return mojibake messages because the existing 既存 files contain those literals.
+  description: Contract extracted from the current API backend. Some endpoints return mojibake messages because the existing 既存 files contain those literals. Request bodies are limited to 1 MiB, except /api/audio_pulse_data_upload.php (impulse response files up to 20 MiB). A larger body is refused with 413.
 servers:
   - url: /
 tags:
@@ -514,6 +514,7 @@ paths:
     post:
       tags: [Pulse]
       summary: Upload an impulse response file.
+      description: The file can be up to 20 MiB. A larger file or request body is refused with 413.
       requestBody:
         required: true
         content:
@@ -528,6 +529,12 @@ paths:
       responses:
         "200":
           description: Upload result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageStatus"
+        "413":
+          description: The file is larger than 20 MiB.
           content:
             application/json:
               schema:
@@ -656,11 +663,13 @@ paths:
     get:
       tags: [WebSocket]
       summary: WebSocket server contract.
-      description: Ratchet WebSocket server runs separately on port 8080. On open and every 5 seconds it sends an envelope with time and context. Client messages are broadcast as context.message.
+      description: The Node.js backend runs the WebSocket server separately on port 8080. On open, every 5 seconds, and when the lock state or registered data changes, it sends an envelope with time and context. Client messages are ignored and not relayed, and messages larger than 1024 bytes close the connection with 1009. A browser page whose Origin is not allowed by CORS_ALLOW_ORIGINS (and the origins added by /api/update_allowed_origins) is refused with 403.
       x-websocket-url: ws://{host}:8080
       responses:
         "101":
           description: WebSocket upgrade.
+        "403":
+          description: The page origin is not allowed.
 components:
   parameters:
     SoundHash:

@@ -1,0 +1,103 @@
+{
+  "title": "要求本文の上限を、IRのアップロードは20MiB、ほかのAPIは1MiBにする（#544）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#544 の要検討を、利用者の判断（IR以外の上限を小さく、IRは上限が大きすぎるなら最適な大きさに）で採用に進めた内容を残す。実行時には読み込まない。",
+  "baseline": "main / c068719852c49e61ed862cb6ce1abf0d1a7a72d2",
+  "concern": "httpServer.js は全 API で共通の 100MB を本文の上限にし、本文をメモリに読み込んでから処理していた。大きな本文が要るのは IR（インパルス応答）のアップロードだけで、IR にも専用の上限が無かった。",
+  "existing": {
+    "behavior": "express.raw が全ルートで 100mb までの本文を Buffer に読み、toApiRequest が文字列に変換して form／multipart／JSON に分ける。IR のアップロードは pulseStore.upload が拡張子と MIME だけを確かめて保存する。",
+    "reason_checked": "backend-node/src/api/httpServer.js、handlers.js、pulseStore.js、フロントエンドの送信（CurrentAudioList.vue のプレイリスト保存、SettingEffectComponent.vue の IR アップロード、base.js の FormData 送信）、契約テストと単体テストを確認した。",
+    "intent": "100mb は IR のアップロードを通すための値と推定する。全ルートで同じ値を使う理由の記述は無い。利用者から『1 IR以外の上限を小さく』の後、『IRのアップロード上限が無い、もしくは十分すぎるほどに大きいのであれば最適サイズに変更』と判断を受け、IR 20MB・ほかの API 1MB と案内した。保存総量の上限（案2）は選ばれていない。"
+  },
+  "keep_current": "現状維持なら、どの API にも 100MB までの本文を送れ、そのたびにメモリへ読み込む。IR も 100MB まで保存できるが、残響の IR にその大きさは要らない。",
+  "scenarios": {
+    "used": {
+      "current": "IR は 100MB まで、ほかの API も 100MB までの本文を受け付ける。",
+      "proposed": "IR のファイルは 20MiB まで（本文は multipart の区切りの分 64KiB の余裕を足す）。ほかの API は 1MiB まで。超えた本文は読み切る前に 413 で断る。",
+      "tradeoff": "IR は 96kHz・32bit float のステレオ WAV で約27秒、48kHz・24bit で約72秒まで入り、残響の IR には十分。プレイリストの保存は1曲約120バイトなので約8,700曲まで1つに保存でき、それより多いと 413 になる。"
+    },
+    "unused": {
+      "current": "IR を使わない利用でも、全 API が 100MB の本文を受け付ける。",
+      "proposed": "IR 以外は 1MiB まで。通常の操作（設定の保存、検索、履歴、プレイリスト）は数KB〜数百KB。",
+      "tradeoff": "通常の操作は変わらない。"
+    },
+    "first": {
+      "current": "初回のアップロードも同じ上限。",
+      "proposed": "変わらない（上限だけが変わる）。",
+      "tradeoff": "影響なし。"
+    },
+    "reuse": {
+      "current": "同じ名前の IR を上書きできる。",
+      "proposed": "変わらない。上限を超えたファイルは保存せず、前のファイルはそのまま残る。",
+      "tradeoff": "上限超過で既存の IR が消えることはない。"
+    },
+    "failure": {
+      "current": "100MB を超えると 413。画面は理由を示さず『File upload failed.』を出す。",
+      "proposed": "上限を超えると 413。ブラウザが状態を読めるよう CORS header を付けて返す。設定画面は 413 のとき『File upload failed. Impulse response files can be up to 20 MB.』を出す。",
+      "tradeoff": "利用者は上限で断られたことが分かる。"
+    },
+    "concurrent": {
+      "current": "同時の要求は、それぞれ 100MB まで本文をメモリに読み込む。",
+      "proposed": "同時の要求でも、IR 以外は 1MiB まで、IR は約20MiB までしかメモリに読まない。",
+      "tradeoff": "同時に大きな本文が届いたときのメモリの使い方が小さくなる。受け取り方そのもの（ストリームで保存する案3）は選ばれていない。"
+    }
+  },
+  "costs": "上限の値を bodyLimits.js にまとめ、httpServer.js で IR のパスとそれ以外で本文の読み取りを分ける。handler で IR ファイルそのものの大きさを確かめる。設定画面に 413 の文言を足す。単体テスト・網羅率チェック（test:coverage:body-limit）・契約テスト・画面のテストを足し、openapi.yaml を更新する。新しい設定項目は無い。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が IR 以外を小さくし、IR は最適な大きさにすると判断した。IR の上限は残響の IR に必要な長さを高いサンプルレートでも収められる 20MiB、ほかは一番大きいプレイリストの保存を実測して数千曲が収まる 1MiB にした。上限の判定は express の既存の仕組みを使い、状態や設定を増やさない。",
+  "comparison_result": "単体テストで、IR 以外はちょうど 1MiB を受け付け 1バイト超えで 413（CORS header 付き）、8,000曲のプレイリスト保存が通ること、IR はちょうど 20MiB のファイルを受け付けて本文の上限超えで 413、ファイルが 20MiB を1バイトでも超えれば 413 で保存しないことを確認する。契約テストで実際のバックエンドでも同じ結果になること、画面のテストで 413 のとき上限が分かる文言が出ることを確認する。",
+  "unresolved": [],
+  "next_check": "本PRの確認は completion に記録した。IR の保存総量の上限は今回の判断に含めない。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/api/httpServer.js",
+      "finding": "全ルートで express.raw の limit 100mb を使い、本文をメモリに読み込んでいた。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "Node.js の FormData でプレイリスト保存と同じ本文を作って測った",
+      "finding": "圧縮した曲のハッシュは平均31文字・最大34文字で、multipart の本文は1曲あたり約120バイト。8,000曲で約0.96MB、8,400曲で約1.01MBだった。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/body-limits.test.js, backend-node/test/api-handlers.test.js",
+      "finding": "上限の境界と 413 の応答を CI の npm test と test:coverage:body-limit（bodyLimits.js と httpServer.js の網羅率 100%）で確認する。"
+    },
+    {
+      "kind": "test",
+      "reference": "test_scripts/backend_contract.test.js, frontend/tests/ir-upload-limit.spec.mjs",
+      "finding": "実際のバックエンドで 1MiB 超が 413、2MiB の IR が保存でき、20MiB 超の IR が 413 で保存されないこと、画面で 413 の文言が出ることを CI で確認する。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "IR 以外の API の上限を小さくする",
+        "delivered": "IR のアップロード以外は本文 1MiB までにし、超えれば 413 で断る。",
+        "evidence": "body-limits.test.js の境界の確認と、契約テストの 1MiB 超の確認。",
+        "status": "met"
+      },
+      {
+        "requested": "IR のアップロード上限が無い、または大きすぎるなら最適な大きさにする",
+        "delivered": "IR 専用の上限が無く全体の 100MB だったため、ファイル 20MiB（本文は区切りの分の余裕つき）にした。",
+        "evidence": "body-limits.test.js と api-handlers.test.js の 20MiB ちょうど・1バイト超えの確認、契約テスト。",
+        "status": "met"
+      },
+      {
+        "requested": "大きなプレイリストの保存が収まることを確かめる（12-24 の案内）",
+        "delivered": "1曲約120バイトと実測し、8,000曲のプレイリスト保存が 1MiB に収まることをテストで確かめた。",
+        "evidence": "body-limits.test.js の 8,000曲のテストと、FormData での実測。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "上限を小さくして普段の操作（プレイリスト保存、設定保存）が断られないか、IR の上限が multipart の区切りの分だけ実際のファイルより小さくならないか、413 がブラウザから読めず理由の分からない失敗にならないか、を反証した。",
+      "finding": "プレイリスト保存は本文が曲数に比例し、約8,700曲を超えると 413 になる。multipart の本文はファイルより大きいので、本文の上限をファイルの上限と同じにすると 20MiB の IR が通らない。413 は error middleware が CORS header 付きで返す。",
+      "response": "上限を超えうる曲数を記録と PR に書き、8,000曲のテストを足した。IR は本文の上限に 64KiB の余裕を足し、ファイルそのものは handler で 20MiB と比べるようにした。設定画面は 413 のとき上限を示す文言を出すようにした。",
+      "verified_against_source": "httpServer.js、handlers.js、pulseStore.js、CurrentAudioList.vue、SettingEffectComponent.vue、base.js とテストを照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
