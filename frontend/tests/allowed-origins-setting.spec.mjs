@@ -170,6 +170,33 @@ test('after Backend Server is changed, the card shows and saves the list of the 
   expect(requests).toEqual([]);
 });
 
+test('changing Backend Server closes an open save confirmation, so the old list is not sent to the new backend', async ({ page }, testInfo) => {
+  const newBackend = 'http://soundowl-new-backend.test:3000/';
+  const pageOrigin = new URL(testInfo.project.use.baseURL).origin;
+  const requests = await openSettings(page, testInfo, { environment: [], saved: [pageOrigin] });
+  await page.route('**/front-api/settings', (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ backendServer: newBackend, websocketServer: 'ws://soundowl-new-backend.test:8080' }),
+  }));
+  await page.route(`${newBackend}api/get_setting.php`, (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ db_ip_address: 'db', db_name: 'sound', db_user: 'sound', db_pass: 'sound', exclusionPaths: [] }),
+  }));
+  await card(page).getByRole('button', { name: `Remove ${pageOrigin}` }).click();
+  await updateButton(page).click();
+  const dialog = page.locator('sw-message-button').filter({ hasText: LOCK_OUT_TEXT });
+  await expect(dialog).toBeVisible();
+  // 確認を開いたまま、Backend Server を変える。
+  await page.locator('input[name="backend_server"]').fill(newBackend);
+  await page.getByRole('button', { name: 'backend update' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(updateButton(page)).toBeEnabled();
+  await page.waitForTimeout(300);
+  expect(requests).toEqual([]);
+});
+
 test('a late answer from the previous backend does not replace the list of the new backend', async ({ page }, testInfo) => {
   const newBackend = 'http://soundowl-new-backend.test:3000/';
   const frontendUrl = testInfo.project.use.baseURL;

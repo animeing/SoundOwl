@@ -117,6 +117,8 @@ export default {
     // 読み込みと保存を始めたときのバックエンドの世代。Backend Server を変えるたびに進め、
     // 前のバックエンドの応答が後から届いても、表示や読み込み中の状態を変えないようにする。
     this.backendGeneration = 0;
+    // 締め出しになる保存の確認。Backend Server を変えたら閉じる。
+    this.confirmWindow = null;
   },
   mounted() {
     this.load();
@@ -129,6 +131,9 @@ export default {
     beginBackendChange() {
       this.backendGeneration += 1;
       this.loading = true;
+      // 前のバックエンドの一覧で出した保存の確認は、変えた先へ送らないよう閉じる。
+      this.confirmWindow?.close();
+      this.confirmWindow = null;
     },
     async load() {
       const generation = ++this.backendGeneration;
@@ -191,27 +196,36 @@ export default {
         environment: this.environment,
         saved: this.saved,
       };
+      const generation = this.backendGeneration;
       if (!locksOutPage(current, origins)) {
-        this.save(origins, false);
+        this.save(origins, false, generation);
         return;
       }
       const confirm = new MessageButtonWindow();
+      this.confirmWindow = confirm;
       confirm.setAttribute('role', 'alertdialog');
       confirm.classList.add('allowed-origins-confirm');
       confirm.value = `After saving, ${this.pageOrigin} is no longer allowed, so this page cannot use the backend. Save anyway?`;
       confirm.addItem('Save', () => {
         confirm.close();
-        this.save(origins, true);
+        this.confirmWindow = null;
+        this.save(origins, true, generation);
       });
-      confirm.addItem('Cancel', () => confirm.close());
+      confirm.addItem('Cancel', () => {
+        confirm.close();
+        this.confirmWindow = null;
+      });
       confirm.open();
     },
     /**
      * @param {string[]} origins 保存する追加の送信元。
      * @param {boolean} locksOut 保存でこのページが受け付けられなくなる（確認で Save を選んだ）か。
+     * @param {number} generation 保存の一覧を作ったときのバックエンドの世代。今と違えば送らない。
      */
-    async save(origins, locksOut) {
-      const generation = this.backendGeneration;
+    async save(origins, locksOut, generation) {
+      if (generation !== this.backendGeneration) {
+        return;
+      }
       this.saving = true;
       try {
         const response = await new UpdateAllowedOriginsAction().execute(origins);
