@@ -51,7 +51,7 @@ test('createHttpServer refuses cross-site requests before calling any handler', 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
-    const crossSitePost = await fetch(`${baseUrl}/api/setup_database_table.php`, {
+    const crossSitePost = await fetch(`${baseUrl}/api/setup_database_table`, {
       method: 'POST',
       headers: { origin: 'https://example.com', 'content-type': 'application/x-www-form-urlencoded' },
       body: 'a=1',
@@ -59,22 +59,22 @@ test('createHttpServer refuses cross-site requests before calling any handler', 
     assert.equal(crossSitePost.status, 403);
     assert.equal(crossSitePost.headers.get('access-control-allow-origin'), null);
 
-    const crossSiteRead = await fetch(`${baseUrl}/api/get_setting.php`, { headers: { origin: 'https://example.com' } });
+    const crossSiteRead = await fetch(`${baseUrl}/api/get_setting`, { headers: { origin: 'https://example.com' } });
     assert.equal(crossSiteRead.status, 403);
     assert.equal(crossSiteRead.headers.get('access-control-allow-origin'), null);
 
-    const crossSitePreflight = await fetch(`${baseUrl}/api/get_setting.php`, {
+    const crossSitePreflight = await fetch(`${baseUrl}/api/get_setting`, {
       method: 'OPTIONS',
       headers: { origin: 'https://example.com', 'access-control-request-method': 'POST' },
     });
     assert.equal(crossSitePreflight.status, 403);
     assert.equal(calls, 0);
 
-    const sameHost = await fetch(`${baseUrl}/api/get_setting.php`, { headers: { origin: 'http://127.0.0.1:8081' } });
+    const sameHost = await fetch(`${baseUrl}/api/get_setting`, { headers: { origin: 'http://127.0.0.1:8081' } });
     assert.equal(sameHost.status, 200);
     assert.equal(sameHost.headers.get('access-control-allow-origin'), 'http://127.0.0.1:8081');
 
-    const noOrigin = await fetch(`${baseUrl}/api/setup_database_table.php`, { method: 'POST' });
+    const noOrigin = await fetch(`${baseUrl}/api/setup_database_table`, { method: 'POST' });
     assert.equal(noOrigin.status, 200);
     assert.equal(calls, 2);
   } finally {

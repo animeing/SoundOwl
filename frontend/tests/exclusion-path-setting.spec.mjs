@@ -34,12 +34,12 @@ async function openSettings(page, testInfo, exclusionPaths, saveResponse = { sta
   const saved = [];
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
   await installSyntheticFrontendConfigMock(page, frontendUrl, DEFAULT_SYNTHETIC_BACKEND_URL);
-  await page.route('**/api/get_setting.php', (route) => route.fulfill({
+  await page.route('**/api/get_setting', (route) => route.fulfill({
     status: 200,
     headers: JSON_HEADERS,
     body: JSON.stringify({ ...baseSettings, exclusionPaths }),
   }));
-  await page.route('**/api/update_setting.php', async (route) => {
+  await page.route('**/api/update_setting', async (route) => {
     const body = route.request().postData() || '';
     saved.push([...body.matchAll(/name="exclusionPaths\[\]"\r\n\r\n([^\r]*)\r\n/g)].map((match) => match[1]));
     await route.fulfill({ status: saveResponse.status, headers: JSON_HEADERS, body: JSON.stringify(saveResponse.body) });
@@ -149,8 +149,8 @@ test('many exclusion paths scroll inside the list without making the Sound card 
   await openSettings(page, testInfo, ['Temporary Files', 'Ignore This Folder']);
   const twoEntryHeight = (await soundCard(page).boundingBox()).height;
 
-  await page.unroute('**/api/get_setting.php');
-  await page.route('**/api/get_setting.php', (route) => route.fulfill({
+  await page.unroute('**/api/get_setting');
+  await page.route('**/api/get_setting', (route) => route.fulfill({
     status: 200,
     headers: JSON_HEADERS,
     body: JSON.stringify({ ...baseSettings, exclusionPaths: manyPaths }),
