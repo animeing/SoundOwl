@@ -663,11 +663,13 @@ paths:
     get:
       tags: [WebSocket]
       summary: WebSocket server contract.
-      description: Ratchet WebSocket server runs separately on port 8080. On open and every 5 seconds it sends an envelope with time and context. Client messages are broadcast as context.message.
+      description: The Node.js backend runs the WebSocket server separately on port 8080. On open, every 5 seconds, and when the lock state or registered data changes, it sends an envelope with time and context. Client messages are ignored and not relayed, and messages larger than 1024 bytes close the connection with 1009. A browser page whose Origin is not allowed by CORS_ALLOW_ORIGINS (and the origins added by /api/update_allowed_origins) is refused with 403.
       x-websocket-url: ws://{host}:8080
       responses:
         "101":
           description: WebSocket upgrade.
+        "403":
+          description: The page origin is not allowed.
 components:
   parameters:
     SoundHash:

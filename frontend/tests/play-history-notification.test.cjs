@@ -12,7 +12,6 @@ const source = readFileSync(
 async function playbackFixture() {
   const requests = [];
   const notices = [];
-  const socketMessages = [];
   const playedClips = [];
   const context = vm.createContext({ EventTarget, JSON });
   const module = new vm.SourceTextModule(source, { context });
@@ -43,16 +42,10 @@ async function playbackFixture() {
     close(delay) { this.closeDelay = delay; }
   }
 
+  // #543: 再生完了を WebSocket で中継しなくなったため、'../websocket' は読み込まない（読み込めば Unexpected import で失敗する）。
   const exportsByImport = {
     '../base': { BaseFrameWork: {}, MessageWindow },
     '../page': { SoundPlayedAction },
-    '../websocket': {
-      SoundOwlProperty: {
-        WebSocket: {
-          Socket: { send(message) { socketMessages.push(JSON.parse(message)); } }
-        }
-      }
-    },
     './enum/AudioPlayStateEnum': { AudioPlayStateEnum: { STOP: 'stopped' } },
     './enum/AudioStateEnum': { AudioStateEnum: {} },
     './Playlist': { Playlist: class {} }
@@ -73,7 +66,7 @@ async function playbackFixture() {
   };
   playback.play = (clip) => playedClips.push(clip);
   playback.handlePlayedAction();
-  return { playback, requests, notices, socketMessages, playedClips };
+  return { playback, requests, notices, playedClips };
 }
 
 test('successful play recording advances playback without a failure notice', async () => {
@@ -85,7 +78,6 @@ test('successful play recording advances playback without a failure notice', asy
   assert.equal(request.executeCount, 1);
   assert.equal(fixture.notices.length, 0);
   assert.equal(fixture.playback.currentPlayState, 'stopped');
-  assert.deepEqual(fixture.socketMessages, [{ eventType: 'played', soundHash: 'fixture-sound' }]);
   assert.deepEqual(fixture.playedClips, []);
 });
 

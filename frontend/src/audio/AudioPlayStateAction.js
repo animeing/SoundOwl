@@ -1,6 +1,5 @@
 import { BaseFrameWork, MessageWindow } from "../base";
 import { SoundPlayedAction } from "../page";
-import { SoundOwlProperty } from "../websocket";
 import { AudioPlayStateEnum } from "./enum/AudioPlayStateEnum";
 import { AudioStateEnum } from "./enum/AudioStateEnum";
 import { Playlist } from "./Playlist";
@@ -256,7 +255,7 @@ export class AudioPlayStateAction extends EventTarget{
   }
 
   /**
-   * 再生完了時のアクションを処理し、次のクリップの再生やWebSocket通知を行います。
+   * 再生完了時のアクションを処理し、再生履歴を保存して次のクリップを再生します。
    */
   handlePlayedAction(){
     const playHistoryRequest = new SoundPlayedAction;
@@ -269,12 +268,6 @@ export class AudioPlayStateAction extends EventTarget{
       failureNotice.close(4500);
     });
     playHistoryRequest.execute();
-    SoundOwlProperty.WebSocket.Socket.send(JSON.stringify(
-      {
-        'eventType':'played',
-        'soundHash':this.playList.currentAudioClip.soundHash,
-      }
-    ));
     let clip = this.playList.next();
     if(clip == null)
     {

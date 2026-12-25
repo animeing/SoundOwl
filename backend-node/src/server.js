@@ -154,6 +154,8 @@ async function buildRuntime(env = process.env) {
     port: config.websocket.port,
     host: config.websocket.host,
     intervalMs: config.websocket.intervalMs,
+    // HTTP API と同じ送信元の許可一覧で、外部サイトのページからの接続を断る（#543）。
+    cors: allowedOrigins,
     statusProvider: () => handlers.siteStatus().then((response) => response.body),
   }) : null;
   if (websocket) {

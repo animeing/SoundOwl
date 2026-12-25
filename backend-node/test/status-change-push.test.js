@@ -351,7 +351,4 @@ test('an older status that finishes collecting late is not sent over a newer one
   await startBroadcast;
   assert.deepEqual(client.sent.map((message) => message.context.regist_status), [false],
     'the finished state stays on the screen');
-
-  await websocket.broadcastStatus('hello');
-  assert.equal(client.sent.at(-1).context.message, 'hello', 'client messages are still relayed');
 });

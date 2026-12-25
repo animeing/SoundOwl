@@ -45,7 +45,7 @@ chmod 755 make.sh
 - Backend API: `http://<server-ip>:3000/`
 - WebSocket: `ws://<server-ip>:8080/`
 
-Backend API は、ブラウザから届いた要求のうち、API と同じホスト名（ポート違いは可）のページからの要求だけを処理します。フロントエンドとバックエンドを別のホスト名や別のサーバーで動かす場合は、次のどちらかでフロントエンドの URL を許可してください。
+Backend API と WebSocket は、ブラウザから届いた要求のうち、API と同じホスト名（ポート違いは可）のページからの要求だけを処理します。フロントエンドとバックエンドを別のホスト名や別のサーバーで動かす場合は、次のどちらかでフロントエンドの URL を許可してください。
 
 - `.env` に `CORS_ALLOW_ORIGINS=*,http://soundowl.lan` のように書き、バックエンドを起動し直す（`*` は同じホスト名のページを許可する指定です。`make.sh` を再実行しても残ります）
 - バックエンドを再起動せずに足す場合は、許可済みのページか、Origin を付けない要求（`curl` など）から `/api/update_allowed_origins` へ `origins[]=http://soundowl.lan` を POST する（送った一覧で置き換わり、`backend-node/config/allowed-origins.json` に保存されます。今の一覧は `/api/allowed_origins` で確認できます）
