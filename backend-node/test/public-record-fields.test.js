@@ -11,6 +11,20 @@ import {
   queryRows,
 } from '../src/db/repositories/common.js';
 
+// 公開する項目の期待値は、実装の一覧を使わずに書く。一覧から項目を消すと、ここで気付けるようにするため。
+const EXPECTED_SOUND_FIELDS = [
+  'sound_hash', 'add_time', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count', 'loudness_target', 'bpm',
+];
+const EXPECTED_HISTORY_FIELDS = [
+  'id', 'sound_hash', 'play_date', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count', 'loudness_target',
+];
+const EXPECTED_PLAYLIST_SOUND_FIELDS = [
+  'play_list', 'sound_point', 'sound_hash', 'title', 'genre', 'lyrics', 'album_hash', 'album_title',
+  'artist_id', 'artist_name', 'track_no', 'play_count',
+];
+
 // #480: DB の行を展開せず、公開する列だけを曲・履歴・プレイリストの応答に写すことを確かめる。
 
 const SOUND_HASH = '0123456789012345678901234567890123456789';
@@ -39,7 +53,7 @@ const soundRow = () => ({
 
 test('mapSoundRecord returns exactly the public sound fields and the album object', () => {
   const record = mapSoundRecord(soundRow());
-  assert.deepEqual(Object.keys(record), [...SOUND_RECORD_FIELDS, 'album']);
+  assert.deepEqual(Object.keys(record), [...EXPECTED_SOUND_FIELDS, 'album']);
   assert.equal(record.sound_hash, compressHash(SOUND_HASH));
   assert.equal(record.album_hash, compressHash(ALBUM_HASH));
   assert.equal(record.artist_id, compressHash(ARTIST_ID));
@@ -61,7 +75,7 @@ test('mapSoundRecord keeps null hashes and text dates, and does not add missing 
 test('mapHistoryRecord returns only the public history fields', () => {
   const played = new Date(2026, 11, 24, 23, 59, 0);
   const record = mapHistoryRecord({ ...soundRow(), id: 7, play_date: played });
-  assert.deepEqual(Object.keys(record), HISTORY_RECORD_FIELDS);
+  assert.deepEqual(Object.keys(record), EXPECTED_HISTORY_FIELDS);
   assert.equal(record.play_date, '2026-12-24 23:59:00');
   assert.equal(record.sound_hash, compressHash(SOUND_HASH));
   assert.equal(record.id, 7);
@@ -69,7 +83,7 @@ test('mapHistoryRecord returns only the public history fields', () => {
 
 test('mapPlaylistSoundRecord returns only the public playlist fields', () => {
   const record = mapPlaylistSoundRecord({ ...soundRow(), play_list: 'Mix', sound_point: 0 });
-  assert.deepEqual(Object.keys(record), PLAYLIST_SOUND_RECORD_FIELDS);
+  assert.deepEqual(Object.keys(record), EXPECTED_PLAYLIST_SOUND_FIELDS);
   assert.equal(record.play_list, 'Mix');
   assert.equal(record.sound_point, 0);
   assert.equal(record.album_hash, compressHash(ALBUM_HASH));
