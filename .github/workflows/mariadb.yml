@@ -77,6 +77,16 @@ jobs:
         check "SHOW TRIGGERS FROM test_db;"                            trigger "$triggers"
         check "SHOW FULL TABLES FROM test_db WHERE Table_type='VIEW';"  view    "$views"
 
+    - name: Verify the query indexes of the initial SQL (#475)
+      run: |
+        idx() { $MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='test_db' AND TABLE_NAME='$1' AND INDEX_NAME='$2'"; }
+        test "$(idx sound_link add_time)" = 1
+        test "$(idx sound_link artist_id)" = 1
+        test "$(idx sound_play_history play_date)" = 1
+        test "$(idx playlist play_list)" = 0
+        test "$(idx playlist idx_playlist_play_list)" = 0
+        test "$(idx playlist Uni_Playlist)" = 2
+
     - name: Verify initial history partition without legacy event
       run: |
         test "$($MYSQL -N -D test_db -e "SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA='test_db' AND TABLE_NAME='sound_play_history' AND PARTITION_NAME='p_initial'")" = 1
