@@ -15,8 +15,8 @@ const MAX_CLIENT_MESSAGE_BYTES = 1024;
  * 画面から届いたメッセージは処理しません。件数やロックの変化はサーバー側から通知するため、中継は不要になった（#543）。
  * 接続時には HTTP API と同じ許可一覧で送信元（Origin）を確かめ、許可しないページからの接続は 403 で断ります。
  * 重なった配信では、後から始まった配信が先に送られていれば、それより古い状態は送りません。
- * @param {{statusProvider:()=>Promise<Record<string, any>>,cors?:{allowOrigins?:string[]},intervalMs?:number,WebSocketServerImpl?:typeof WebSocketServer,clock?:()=>number,setIntervalImpl?:(callback:()=>void,delayMs:number)=>any,clearIntervalImpl?:(timer:any)=>void,server?:import('node:http').Server,port?:number,host?:string}} options
- *   状態取得関数、送信元の許可一覧（httpServer と同じ cors 設定。要求ごとに allowOrigins を読む）、待受設定、テスト差し替え用の WebSocket/timer 実装。
+ * @param {{statusProvider:()=>Promise<Record<string, any>>,cors?:{allowOrigins?:string[]},logger?:{error:Function},intervalMs?:number,WebSocketServerImpl?:typeof WebSocketServer,clock?:()=>number,setIntervalImpl?:(callback:()=>void,delayMs:number)=>any,clearIntervalImpl?:(timer:any)=>void,server?:import('node:http').Server,port?:number,host?:string}} options
+ *   状態取得関数、送信元の許可一覧（httpServer と同じ cors 設定。要求ごとに allowOrigins を読む）、初回の状態が取れないときのログ出力先、待受設定、テスト差し替え用の WebSocket/timer 実装。
  * @returns {{server:any,formatPayload:(context:Record<string, any>)=>string,broadcastStatus:()=>Promise<string>,start:()=>void,stop:()=>Promise<void>}} WebSocket サーバと制御関数。
  */
 function createStatusWebSocket(options) {
@@ -28,6 +28,7 @@ function createStatusWebSocket(options) {
     clock = Date.now,
     setIntervalImpl = setInterval,
     clearIntervalImpl = clearInterval,
+    logger = console,
   } = options;
   const listenOptions = options.server ? { server: options.server } : { port: options.port, host: options.host };
   const server = new WebSocketServerImpl({
@@ -69,7 +70,17 @@ function createStatusWebSocket(options) {
     // 上限を超えたメッセージや壊れたフレームでは ws が接続を閉じ、その接続に error を出す。
     // error の受け手が無いと Node の process ごと落ちるため、受け取って閉じるのを ws に任せる。
     connection.on('error', () => {});
-    connection.send(formatPayload(await statusProvider()));
+    let initialStatus;
+    try {
+      initialStatus = await statusProvider();
+    } catch (error) {
+      // DB の一時障害などで初回の状態が取れないとき、拒否を listener の外へ出すと process ごと落ちて
+      // 他の端末の接続も切れる。この接続だけを 1011 で閉じ、画面の再接続処理に任せる。
+      logger.error('WebSocket initial status could not be read:', error);
+      connection.close(1011, 'Status unavailable');
+      return;
+    }
+    connection.send(formatPayload(initialStatus));
   });
 
   return {

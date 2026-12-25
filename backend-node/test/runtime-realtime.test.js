@@ -73,6 +73,37 @@ test('createStatusWebSocket attaches to an HTTP server and skips closed clients'
   await websocket.stop();
 });
 
+test('createStatusWebSocket closes only that connection with 1011 when the first status read fails', async () => {
+  const logs = [];
+  let failNext = true;
+  const websocket = createStatusWebSocket({
+    port: 8080,
+    clock: () => 1,
+    logger: { error: (...args) => logs.push(args) },
+    statusProvider: async () => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('db down');
+      }
+      return { ok: true };
+    },
+    WebSocketServerImpl: FakeWebSocketServer,
+  });
+  const first = new FakeConnection();
+  websocket.server.emit('connection', first);
+  await nextTick();
+  assert.deepEqual(first.closed, [1011, 'Status unavailable']);
+  assert.equal(first.sent.length, 0);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0][1].message, /db down/);
+
+  const second = new FakeConnection();
+  websocket.server.emit('connection', second);
+  await nextTick();
+  assert.deepEqual(JSON.parse(second.sent[0]), { time: 1, context: { ok: true } });
+  assert.equal(second.closed, null);
+});
+
 test('createStatusWebSocket checks the page origin with the current allow list on each connection', () => {
   const cors = { allowOrigins: ['*'] };
   const websocket = createStatusWebSocket({
@@ -226,10 +257,15 @@ class FakeConnection extends EventEmitter {
     super();
     this.readyState = 1;
     this.sent = [];
+    this.closed = null;
   }
 
   send(payload) {
     this.sent.push(payload);
+  }
+
+  close(code, reason) {
+    this.closed = [code, reason];
   }
 }
 
