@@ -43,17 +43,14 @@ function toAudioClip(response, index) {
 }
 
 /**
- * 読み込んだ分の最後の曲で次へ進もうとして止まった後に、再生の順番の続きが届いたら、次の曲へ進む。
+ * 読み込んだ分の最後の曲で次へ進もうとして止まった後に、再生の順番の続きが届いたら、今の曲の次へ進む。
  * 聞き終えた・読めなかったときと、再生中に「次へ」を押したときは次の曲を再生し、止めている間に「次へ」を押したときは選ぶだけにする。
- * その後に利用者が再生・停止・曲の選び直しをした場合や、途中の曲を再生している場合は何もしない。
- * @param {number} previousLength 続きを足す前の再生の順番の曲数。
+ * その後に利用者が再生・停止・曲の選び直しをした場合は何もしない。待つ間に足した曲（「Play Next」）があれば、その曲へ進む。
  */
-function resumeAfterQueueBoundary(previousLength) {
+function resumeAfterQueueBoundary() {
   const action = queueBoundaryAction({
     pendingAdvance: audio.playList.pendingAdvance,
     playing: audio.currentPlayState === AudioPlayStateEnum.PLAY,
-    currentPosition: audio.playList.findAudioClipPosition(audio.currentAudioClip),
-    previousLength,
   });
   if (action === 'none') {
     return;

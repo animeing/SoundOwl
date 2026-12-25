@@ -167,6 +167,22 @@ test('removing another song from the play order while waiting at the end of the 
   await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 101', { timeout: 15000 });
 });
 
+test('a song added with Play Next while waiting at the end of the loaded songs plays next once the rest arrives', async ({ page }, testInfo) => {
+  const requests = await openSearch(page, testInfo, 250, { delayOffsets: [100], delayMs: 6000 });
+  await expect(items(page)).toHaveCount(100);
+  await items(page).nth(99).scrollIntoViewIfNeeded();
+  await play(page, 99);
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
+  await expect.poll(() => requests.length).toBe(2);
+  await page.locator('.audio-controller-bar .control-button[data-hint="Next"]').click();
+  // 続きを待つ間に、ほかの曲を今の曲の次に足す（再生の順番の曲数は増えるが、今の曲は止まった曲のまま）。
+  await items(page).nth(5).locator('.audio-title').click({ button: 'right' });
+  await page.getByText('Play Next', { exact: true }).locator('visible=true').first().click();
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 100');
+  // 続きが届いたら、今の曲の次（足した曲）へ進む。
+  await expect(nowPlayingTitle(page)).toHaveAttribute('title', 'Paging Track 6', { timeout: 15000 });
+});
+
 test('leaving the search screen while playing keeps adding the rest of the result to the play order', async ({ page }, testInfo) => {
   const requests = await openSearch(page, testInfo, 450, { delayOffsets: [100] });
   await expect(items(page)).toHaveCount(100);
