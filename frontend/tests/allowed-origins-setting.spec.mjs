@@ -170,6 +170,50 @@ test('after Backend Server is changed, the card shows and saves the list of the 
   expect(requests).toEqual([]);
 });
 
+test('a late answer from the previous backend does not replace the list of the new backend', async ({ page }, testInfo) => {
+  const newBackend = 'http://soundowl-new-backend.test:3000/';
+  const frontendUrl = testInfo.project.use.baseURL;
+  await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
+  await installSyntheticFrontendConfigMock(page, frontendUrl, DEFAULT_SYNTHETIC_BACKEND_URL);
+  // 前のバックエンドの一覧は、変えた先の一覧を出した後に返す。
+  let releaseOld;
+  const oldReleased = new Promise((resolve) => {
+    releaseOld = resolve;
+  });
+  let oldAnswered = false;
+  await page.route('**/api/allowed_origins', async (route) => {
+    if (new URL(route.request().url()).origin === new URL(newBackend).origin) {
+      await route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ environment: ['*'], saved: ['http://new-backend-list.lan'] }) });
+      return;
+    }
+    await oldReleased;
+    await route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ environment: ['*'], saved: ['http://old-backend-list.lan'] }) });
+    oldAnswered = true;
+  });
+  await page.route('**/front-api/settings', (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ backendServer: newBackend, websocketServer: 'ws://soundowl-new-backend.test:8080' }),
+  }));
+  await page.route(`${newBackend}api/get_setting.php`, (route) => route.fulfill({
+    status: 200,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ db_ip_address: 'db', db_name: 'sound', db_user: 'sound', db_pass: 'sound', exclusionPaths: [] }),
+  }));
+  await page.goto(buildRouteUrl(frontendUrl, '/setting'), { waitUntil: 'domcontentloaded' });
+  await expect(updateButton(page)).toBeDisabled();
+  await page.locator('input[name="backend_server"]').fill(newBackend);
+  await page.getByRole('button', { name: 'backend update' }).click();
+  await expect(fields(page).first()).toHaveValue('http://new-backend-list.lan');
+  await expect(updateButton(page)).toBeEnabled();
+  releaseOld();
+  await expect.poll(() => oldAnswered).toBe(true);
+  await page.waitForTimeout(300);
+  await expect(fields(page)).toHaveCount(1);
+  await expect(fields(page).first()).toHaveValue('http://new-backend-list.lan');
+  await expect(updateButton(page)).toBeEnabled();
+});
+
 test('with * the same host name stays allowed, so removing added origins does not ask', async ({ page }, testInfo) => {
   const requests = await openSettings(page, testInfo, { environment: ['*'], saved: ['http://soundowl.lan'] });
   await card(page).getByRole('button', { name: 'Remove http://soundowl.lan' }).click();

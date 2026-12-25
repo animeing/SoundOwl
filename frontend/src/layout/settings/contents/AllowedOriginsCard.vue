@@ -113,6 +113,11 @@ export default {
       return this.loading || this.saving;
     },
   },
+  created() {
+    // 読み込みと保存を始めたときのバックエンドの世代。Backend Server を変えるたびに進め、
+    // 前のバックエンドの応答が後から届いても、表示や読み込み中の状態を変えないようにする。
+    this.backendGeneration = 0;
+  },
   mounted() {
     this.load();
   },
@@ -122,20 +127,29 @@ export default {
      * 前のバックエンドの一覧を、変えた先へ保存してしまわないため。
      */
     beginBackendChange() {
+      this.backendGeneration += 1;
       this.loading = true;
     },
     async load() {
+      const generation = ++this.backendGeneration;
       this.loading = true;
+      let response;
+      let failed = false;
       try {
-        const response = await new AllowedOriginsAction().execute();
-        this.apply(response.data);
-        this.loadFailed = false;
+        response = await new AllowedOriginsAction().execute();
       } catch {
-        // 別ホスト名のページは送信元確認で 403 になる。その場合の直し方を出す。
-        this.loadFailed = true;
-      } finally {
-        this.loading = false;
+        failed = true;
       }
+      if (generation !== this.backendGeneration) {
+        // 後から始めた読み込み（変えた先のバックエンド）が表示を決める。
+        return;
+      }
+      if (!failed) {
+        this.apply(response.data);
+      }
+      // 別ホスト名のページは送信元確認で 403 になる。その場合の直し方を出す。
+      this.loadFailed = failed;
+      this.loading = false;
     },
     /**
      * API の応答で表示を置き換える。保存後もファイルの中身と表示がずれないよう、応答を正とする。
@@ -197,9 +211,14 @@ export default {
      * @param {boolean} locksOut 保存でこのページが受け付けられなくなる（確認で Save を選んだ）か。
      */
     async save(origins, locksOut) {
+      const generation = this.backendGeneration;
       this.saving = true;
       try {
         const response = await new UpdateAllowedOriginsAction().execute(origins);
+        if (generation !== this.backendGeneration) {
+          // 保存中に Backend Server を変えた。表示は変えた先の一覧のままにする。
+          return;
+        }
         this.apply(response.data);
         if (locksOut) {
           // 保存の応答までは読めるが、以後この画面からの API 要求は断られる。
@@ -211,6 +230,9 @@ export default {
         message.open();
         message.close(700);
       } catch (error) {
+        if (generation !== this.backendGeneration) {
+          return;
+        }
         const invalid = error?.response?.data?.invalid;
         if (Array.isArray(invalid) && invalid.length > 0) {
           this.rejected = invalid;
