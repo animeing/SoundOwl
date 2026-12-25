@@ -61,7 +61,7 @@ export class SearchSession {
    *   items?:unknown[], onAppend?:()=>void, onQueueExtended?:(previousLength:number)=>void}} options
    *   fetchPage は検索 API、toItem は応答1件を表示・再生用の値にする関数（index は検索結果の中の通し番号）、
    *   queue は再生の順番、items は結果を足す配列（画面が表示に使う）、onAppend は結果を足した後に呼ぶ関数、
-   *   onQueueExtended は再生の順番を伸ばした後に、伸ばす前の曲数を渡して呼ぶ関数。
+   *   onQueueExtended は再生の順番を伸ばした後に伸ばす前の曲数を渡して呼ぶ関数（結果の終わりが分かったときも、今の曲数を渡して呼ぶ）。
    */
   constructor({ fetchPage, toItem, queue, items = [], onAppend = () => {}, onQueueExtended = () => {} }) {
     this.pager = new SearchResultPager(fetchPage);
@@ -129,6 +129,10 @@ export class SearchSession {
    */
   append(page) {
     if (page.length === 0) {
+      // 結果の終わりが分かった。区切りで止めていた再生に、もう続きが無いことを知らせる（繰り返しなら先頭へ戻れる）。
+      if (this.ownsQueue()) {
+        this.onQueueExtended(this.queue.length);
+      }
       return;
     }
     const start = this.items.length;

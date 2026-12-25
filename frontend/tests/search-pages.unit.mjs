@@ -278,3 +278,17 @@ test('at the end of the loaded songs, continuesAfterEnd reads the rest when ther
   assert.equal(queue.items.length, 250);
   assert.equal(searchSession.continuesAfterEnd(), false);
 });
+
+test('when the last read finds no more songs, onQueueExtended is still called so a stopped repeat can go back to the start', async () => {
+  const { searchSession, queue, extended } = session(100);
+  await searchSession.load();
+  queue.updatePlaylist(searchSession.items, searchSession);
+  await searchSession.fillQueue();
+  assert.equal(searchSession.hasMore, false);
+  assert.deepEqual(extended, [100]);
+  // 持ち主でない検索の終わりは知らせない。
+  const other = session(100);
+  await other.searchSession.load();
+  await other.searchSession.load();
+  assert.deepEqual(other.extended, []);
+});
