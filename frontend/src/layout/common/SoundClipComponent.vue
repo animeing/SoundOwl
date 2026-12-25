@@ -38,7 +38,7 @@
             <span>{{ soundClip.title }}</span>
           </v-tooltip>
 
-          <div v-if="nameChips" class="name-chips d-flex flex-column align-start ga-1">
+          <div class="name-chips d-flex flex-column align-start ga-1">
             <NameChip
               v-if="soundClip.artist"
               :label="soundClip.artist"
@@ -54,35 +54,6 @@
               icon="mdi-album"
             />
           </div>
-          <template v-else>
-            <v-tooltip bottom>
-              <template #activator="{ props }">
-                <router-link
-                  v-bind="props"
-                  :to="{ name: 'artist', query: { ArtistHash: soundClip.artistKey } }"
-                  class="audio-information"
-                  @click.stop
-                >
-                  {{ soundClip.artist }}
-                </router-link>
-              </template>
-              <span>{{ soundClip.artist }}</span>
-            </v-tooltip>
-
-            <v-tooltip bottom v-if="hasAlbumData">
-              <template #activator="{ props }">
-                <router-link
-                  v-bind="props"
-                  :to="{ name: 'album', query: { AlbumHash: soundClip.albumKey } }"
-                  class="audio-information audio-description"
-                  @click.stop
-                >
-                  {{ soundClip.album }}
-                </router-link>
-              </template>
-              <span>{{ soundClip.album }}</span>
-            </v-tooltip>
-          </template>
         </v-col>
       </v-row>
     </v-card>
@@ -123,11 +94,6 @@ export default defineComponent({
     albumWidth: {
       type: Number,
       default: () => (isMobile() ? 99 : 199),
-    },
-    /** アーティスト名とアルバム名を、それぞれの画面へのリンクを持つチップで表示する。 */
-    nameChips: {
-      type: Boolean,
-      default: false,
     },
   },
   data() {
@@ -251,30 +217,7 @@ export default defineComponent({
   font-size: 0.9rem;
 }
 
-.audio-information {
-  font-size: 0.9rem;
-  color: var(--text-color);
-  text-decoration: none;
-  display: inline;
-}
-
-.sound-clip-container.small-height .audio-information {
-  font-size: 0.8rem;
-}
-
-.audio-description {
-  font-size: 0.8rem;
-  color: var(--subtext-color);
-  display: inline;
-}
-
-.sound-clip-container.small-height .audio-description {
-  font-size: 0.7rem;
-}
-
-.audio-title,
-.audio-information,
-.audio-description {
+.audio-title {
   margin-bottom: 0;
 }
 

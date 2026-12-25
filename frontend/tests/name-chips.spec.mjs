@@ -83,22 +83,32 @@ test('the keyboard moves from one album row to the next without stopping on arti
   await expect(page).toHaveURL(/#\/album\?AlbumHash=no-artist-id-album$/);
 });
 
-for (const screen of [
-  { name: 'history', path: '/history_list', list: '.history-list' },
-  { name: 'search', path: '/search?SearchWord=Synthetic', list: '.audio-list' },
-]) {
-  test(`${screen.name} shows the artist and the album as chips that open their pages`, async ({ page }, testInfo) => {
+// 曲の一覧は共通部品 SoundClipComponent を使うので、どの画面でも同じチップになる。
+const SOUND_LIST_SCREENS = [
+  { name: 'history', path: '/history_list', list: '.history-list', followLinks: true },
+  { name: 'search', path: '/search?SearchWord=Synthetic', list: '.audio-list', followLinks: true },
+  { name: 'album sounds', path: '/album?AlbumHash=synthetic-album-01', list: '.audio-list' },
+  { name: 'artist sounds', path: '/artist?ArtistHash=synthetic-artist-01', list: '.audio-list' },
+  { name: 'playlist sounds', path: '/playlists/sounds?list=Layout%20Review%20Queue', list: '.audio-list' },
+];
+
+for (const screen of SOUND_LIST_SCREENS) {
+  test(`${screen.name} shows the artist and the album as chips that link to their pages`, async ({ page }, testInfo) => {
     await openRoute(page, testInfo, screen.path);
     const firstItem = page.locator(`${screen.list} > button.audio-item`).first();
     const chips = firstItem.locator('.name-chips .name-chip');
     await expect(chips).toHaveText(['Synthetic Artist 01', 'Synthetic Album 01 Responsive Width Trial']);
     await expect(chips.nth(0).locator('.mdi-account-music')).toHaveCount(1);
     await expect(chips.nth(1).locator('.mdi-album')).toHaveCount(1);
-    await expect(firstItem.locator('a.audio-information')).toHaveCount(0);
+    await expect(chips.nth(0)).toHaveAttribute('href', /#\/artist\?ArtistHash=synthetic-artist-01$/);
+    await expect(chips.nth(1)).toHaveAttribute('href', /#\/album\?AlbumHash=synthetic-album-01$/);
     // どの画面幅でも、アルバム名のチップはアーティスト名のチップの下の行に並ぶ。
     const [artistBox, albumBox] = [await chips.nth(0).boundingBox(), await chips.nth(1).boundingBox()];
     expect(albumBox.y).toBeGreaterThanOrEqual(artistBox.y + artistBox.height);
 
+    if (!screen.followLinks) {
+      return;
+    }
     await chips.nth(0).click();
     await expect(page).toHaveURL(/#\/artist\?ArtistHash=synthetic-artist-01$/);
 
@@ -107,13 +117,6 @@ for (const screen of [
     await expect(page).toHaveURL(/#\/album\?AlbumHash=synthetic-album-01$/);
   });
 }
-
-test('other sound lists keep the artist and album as plain links', async ({ page }, testInfo) => {
-  await openRoute(page, testInfo, '/album?AlbumHash=synthetic-album-01');
-  const firstItem = page.locator('button.audio-item').first();
-  await expect(firstItem.locator('a.audio-information').first()).toHaveText('Synthetic Artist 01');
-  await expect(page.locator('.name-chip')).toHaveCount(0);
-});
 
 test('the header search field keeps its own background when the browser autofills it', async ({ page }, testInfo) => {
   await openRoute(page, testInfo, '/');
