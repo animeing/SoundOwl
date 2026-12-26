@@ -75,6 +75,16 @@ function mapPlaylistSoundRecord(row) {
 }
 
 /**
+ * プレイリスト一覧の DB 行を、一覧 API の応答用レコードへ整形します（#586）。
+ * 曲数は COUNT の結果で、設定によって BIGINT の文字列で返ることがあるため数値に直します。
+ * @param {DbRow} row play_list と sound_count を持つ 1 行。
+ * @returns {{play_list:string,sound_count:number}} プレイリスト名と曲数だけを持つレコード。
+ */
+function mapPlaylistNameRecord(row) {
+  return { play_list: row.play_list, sound_count: Number(row.sound_count) };
+}
+
+/**
  * 公開する列だけを DB 行から写し、hash と日時をフロント互換形式へ変換します。
  * 行に無い列は足しません（SELECT する列が変わっても、無い項目を null で作らない）。
  * 再生・再登録など内部処理は、整形前の DB 行から data_link などを読みます。
@@ -166,6 +176,7 @@ export {
   compressNullableHash,
   formatDateTime,
   mapHistoryRecord,
+  mapPlaylistNameRecord,
   mapPlaylistSoundRecord,
   mapSoundRecord,
   mimeFromPath,

@@ -1,4 +1,4 @@
-import { mapPlaylistSoundRecord, queryRows } from './common.js';
+import { mapPlaylistNameRecord, mapPlaylistSoundRecord, queryRows } from './common.js';
 
 /**
  * playlistとplaylist_dataを扱うDAO。
@@ -23,12 +23,19 @@ class PlaylistRepository {
   }
 
   /**
-   * playlist名一覧を取得する。
+   * playlist名一覧を、各playlistの曲数とともに取得する（#586）。
+   * playlist の sound_point は曲の並び順の値で曲数ではないため、playlist の行を数える。
+   * 曲が消えた行は外部キーの ON DELETE CASCADE で消えるので、数えるのは今も再生できる曲だけになる。
    *
-   * @returns {Promise<Object[]>} playlist名一覧。
+   * @returns {Promise<{play_list:string,sound_count:number}[]>} 更新日時の新しい順のplaylist名と曲数。
    */
   async listPlaylistNames() {
-    return queryRows(this.db, 'SELECT play_list FROM playlist_data ORDER BY update_datetime DESC');
+    const rows = await queryRows(this.db, `SELECT d.play_list, COUNT(p.sound_hash) AS sound_count
+      FROM playlist_data d
+      LEFT JOIN playlist p ON p.play_list = d.play_list
+      GROUP BY d.play_list, d.update_datetime
+      ORDER BY d.update_datetime DESC`);
+    return rows.map(mapPlaylistNameRecord);
   }
 
   /**

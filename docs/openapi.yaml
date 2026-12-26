@@ -510,6 +510,10 @@ paths:
                   - $ref: "#/components/schemas/SuccessDetailStatus"
                   - $ref: "#/components/schemas/ErrorDetailStatus"
                   - type: array
+                    description: method=names. Playlists newest first, each with its number of sounds.
+                    items:
+                      $ref: "#/components/schemas/PlaylistName"
+                  - type: array
                     items:
                       type: object
                       additionalProperties: true
@@ -985,6 +989,17 @@ components:
           type: array
           items:
             type: string
+    PlaylistName:
+      type: object
+      required: [play_list, sound_count]
+      additionalProperties: false
+      properties:
+        play_list:
+          type: string
+        sound_count:
+          type: integer
+          minimum: 0
+          description: Number of sounds in the playlist (#586). Sounds removed from the library are not counted.
     PlaylistNamesRequest:
       type: object
       required: [method]
