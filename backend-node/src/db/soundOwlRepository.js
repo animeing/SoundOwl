@@ -110,7 +110,7 @@ class SoundOwlRepository {
   deletePlaylist(name) { return this.playlist.deletePlaylist(name); }
 
   /** @param {number} start 取得開始位置。 @param {number} end 取得件数。 @returns {Promise<Array<Record<string, any>>>} 再生履歴一覧。 */
-  listHistory(start, end) { return this.history.listHistory(start, end); }
+  listHistory(start, end, cursor = null) { return this.history.listHistory(start, end, cursor); }
 
   /** @returns {Promise<number>} 登録済み楽曲数。 */
   countSounds() { return this.metrics.countSounds(); }
