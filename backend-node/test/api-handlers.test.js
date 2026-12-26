@@ -243,7 +243,12 @@ test('handlers cover artist album history playlist pulse media and binary paths'
   assert.deepEqual((await handlers.albumCountList()).body, ['albumCount']);
   assert.deepEqual((await handlers.historyRangeList({ body: {} })).body, []);
   assert.deepEqual((await handlers.historyRangeList({ body: { start: 0, end: 50 } })).body, ['history']);
-  assert.deepEqual(repository.listHistory.mock.calls[0], [0, 50]);
+  assert.deepEqual(repository.listHistory.mock.calls[0], [0, 50, null]);
+  assert.deepEqual((await handlers.historyRangeList({ body: { start: 50, end: 50, before_date: '2026-12-26 10:00:05', before_id: 42 } })).body, ['history']);
+  assert.deepEqual(repository.listHistory.mock.calls[1], [50, 50, { playDate: '2026-12-26 10:00:05', id: 42 }]);
+  const badCursor = await handlers.historyRangeList({ body: { start: 50, end: 50, before_id: 42 } });
+  assert.equal(badCursor.status, 400);
+  assert.equal(repository.listHistory.mock.calls.length, 2);
 
   assert.equal((await handlers.playlistAction({ form: {} })).status, 400);
   assert.deepEqual((await handlers.playlistAction({ form: { method: 'names' } })).body, ['names']);

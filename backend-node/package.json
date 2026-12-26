@@ -14,7 +14,8 @@
     "test:coverage:search-paging": "vitest run --coverage --config vitest.search-paging-coverage.config.js",
     "test:coverage:public-fields": "vitest run --coverage --config vitest.public-fields-coverage.config.js",
     "test:coverage:query-index": "vitest run --coverage --config vitest.query-index-coverage.config.js",
-    "test:coverage:retention": "vitest run --coverage --config vitest.retention-coverage.config.js"
+    "test:coverage:retention": "vitest run --coverage --config vitest.retention-coverage.config.js",
+    "test:coverage:history-paging": "vitest run --coverage --config vitest.history-paging-coverage.config.js"
   },
   "engines": {
     "node": ">=26 <27"

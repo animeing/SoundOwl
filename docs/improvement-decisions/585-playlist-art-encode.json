@@ -1,0 +1,81 @@
+{
+  "title": "プレイリストの代表画像のURLで、名前をURL用にエンコードする（#585）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#585 の不具合について、代表画像のURLに名前をそのまま入れていた処理を直す判断を残す。実行時には読み込まない。",
+  "baseline": "main / a185e160197a93fe122aef209973e3b33aec9bed",
+  "concern": "プレイリスト一覧の代表画像のURLに名前をそのまま入れていたため、& + # % などを含む名前は別の名前としてサーバーに届いた。R&B は R、A+B は「A B」、Mix#1 は Mix になり、代替画像が出るか、切れた後の名前のプレイリストがあればその画像が出た。",
+  "existing": {
+    "behavior": "PlaylistClipComponent.vue の createImageSrc が img/playlist_art?playlist= の後に名前をそのまま付けていた。バックエンドは URLSearchParams で読み、playlistArt が query.playlist の名前で画像を探す。",
+    "reason_checked": "PlaylistClipComponent.vue、PlayListNames.vue、backend-node/src/api/httpServer.js の query の作り方、handlers.js の playlistArt と playlist_action の create を確認した。",
+    "intent": "名前に記号を使わない前提を示す記述は無く、作成時に名前の文字を制限する処理も無い。"
+  },
+  "keep_current": "英数字や日本語だけの名前では、ブラウザがURLを補って正しく表示されていた。",
+  "scenarios": {
+    "used": {
+      "current": "記号を含む名前は、別の名前として届いた。",
+      "proposed": "encodeURIComponent で名前をエンコードしてからURLに入れる。バックエンドは変えない。",
+      "tradeoff": "記号を含む名前の画像のURLが変わるため、ブラウザのキャッシュは一度取り直しになる。"
+    },
+    "unused": {
+      "current": "記号を含まない名前には影響しなかった。",
+      "proposed": "空白や日本語は、ブラウザが補っていたのと同じ形にエンコードされる。",
+      "tradeoff": "記号を含まない名前の画像はこれまでどおり表示される。"
+    },
+    "first": {
+      "current": "作成した直後の一覧から影響した。",
+      "proposed": "作成した直後から正しい画像を要求する。",
+      "tradeoff": "作成の処理は変えない。"
+    },
+    "reuse": {
+      "current": "同じ名前である限り、表示するたびに影響した。",
+      "proposed": "既存のプレイリストもそのまま正しく表示される。",
+      "tradeoff": "データの移行は要らない。"
+    },
+    "failure": {
+      "current": "画像が無ければ代替画像、切れた後の名前のプレイリストがあればその画像が出た。",
+      "proposed": "画像が無い場合の代替画像は変えない。",
+      "tradeoff": "失敗時の扱いは増えない。"
+    },
+    "concurrent": {
+      "current": "並行要求には関係しない。",
+      "proposed": "変えない。",
+      "tradeoff": "新しい状態は増えない。"
+    }
+  },
+  "costs": "URLを作る1か所の変更と、Playwright の試験1件。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "サーバーは名前をURLのクエリとして読むため、画面がエンコードして渡すのが正しい形で、他に変えるところが無い。",
+  "comparison_result": "記号を含む5つの名前の一覧で、変更前は代表画像の要求に届く名前が3つ一覧と食い違い（試験が失敗）、変更後はすべての要求が一覧と同じ名前を1つだけ持った。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/playlistList/parts/PlaylistClipComponent.vue @ a185e16（58〜60行目）",
+      "finding": "名前をエンコードせずにURLへ入れていた。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/playlist-art-url.spec.mjs（Playwright 1.65.2、chromium、1920x1080）",
+      "finding": "R&B、A+B、Mix#1、100% Hits、ジャズ 名曲の一覧で、変更後はすべての要求が一覧と同じ名前を持った。変更前のコードでは失敗した。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "記号を含むプレイリスト名でも、一覧の代表画像を正しく取得する（#585）",
+        "delivered": "代表画像のURLで名前を encodeURIComponent でエンコードする。",
+        "evidence": "playlist-art-url.spec.mjs が変更後に成功し、変更前のコードで失敗した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "記号を含まない名前の画像が変わらないか、バックエンドが二重にデコードしないか、を反証した。",
+      "finding": "バックエンドは URLSearchParams で1回だけデコードする。空白や日本語は、ブラウザが補っていたのと同じ形になる。",
+      "response": "記号を含まない日本語と空白の名前も試験に入れ、同じ名前が届くことを確かめた。",
+      "verified_against_source": "PlaylistClipComponent.vue、httpServer.js、handlers.js、手元の Playwright の実行結果を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
