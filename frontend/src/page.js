@@ -16,16 +16,6 @@ export class AlbumCountAction extends BaseFrameWork.Network.RequestServerBase {
 /**
  * @deprecated
  */
-export class SoundSearchAction extends BaseFrameWork.Network.RequestServerBase {
-  constructor() {
-    super(null, BASE.API+'sound_search', BaseFrameWork.Network.HttpResponseType.JSON, BaseFrameWork.Network.HttpRequestType.POST);
-
-  }
-}
-
-/**
- * @deprecated
- */
 export class AlbumSoundListAction extends BaseFrameWork.Network.RequestServerBase {
   constructor() {
     super(null, BASE.API+'album_sounds', BaseFrameWork.Network.HttpResponseType.JSON, BaseFrameWork.Network.HttpRequestType.GET);

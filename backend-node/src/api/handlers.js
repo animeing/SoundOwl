@@ -4,6 +4,7 @@ import { decompressHash } from '../utils/hash.js';
 import { describeInvalidExclusionPatterns, findInvalidExclusionPatterns } from '../services/exclusionPatterns.js';
 import { createAllowedOriginHandlers } from './allowedOrigins.js';
 import { MAX_IMPULSE_RESPONSE_FILE_BYTES } from './bodyLimits.js';
+import { SEARCH_PAGE_SIZE_MAX, parseSearchPage } from './searchPaging.js';
 import {
   SETTINGS_SOURCE,
   databaseCacheNamespace,
@@ -260,11 +261,19 @@ function createApiHandlers(deps) {
       return json(await repository.findSoundDetail(hash) || []);
     },
 
+    /**
+     * 検索語に一致する曲を、limit 件ずつのページで返す（#477）。limit を省くと SEARCH_PAGE_SIZE_DEFAULT 件。
+     * どの要求も SEARCH_PAGE_SIZE_MAX 件までしか返さないので、一致が多くても1回の応答の大きさが決まる。
+     */
     async soundSearch({ form }) {
       if (!Object.hasOwn(form, 'SearchWord')) {
         return json([]);
       }
-      return json(await repository.searchSounds(form.SearchWord));
+      const page = parseSearchPage(form);
+      if (!page) {
+        return json({ status: 'error', detail: `Use a text SearchWord, limit from 1 to ${SEARCH_PAGE_SIZE_MAX} and offset from 0.` }, 400);
+      }
+      return json(await repository.searchSounds(form.SearchWord, page));
     },
 
     /**

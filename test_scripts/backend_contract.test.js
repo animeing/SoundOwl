@@ -448,6 +448,31 @@ test('sound_search handles missing and empty SearchWord according to current API
   }
 });
 
+test('sound_search returns one page at a time without duplicates or gaps (#477)', async () => {
+  const all = await fetchJson('/api/sound_search', formRequest({ SearchWord: '', limit: '200' }));
+  assert.ok(all.json.length > 0);
+  assert.ok(all.json.length <= 200);
+  const paged = [];
+  for (let offset = 0; offset < all.json.length + 3; offset += 3) {
+    const page = await fetchJson('/api/sound_search', formRequest({ SearchWord: '', limit: '3', offset: String(offset) }));
+    assert.ok(page.json.length <= 3);
+    paged.push(...page.json.map((record) => record.sound_hash));
+    if (page.json.length < 3) {
+      break;
+    }
+  }
+  assert.deepEqual(paged, all.json.map((record) => record.sound_hash));
+
+  const defaultPage = await fetchJson('/api/sound_search', formRequest({ SearchWord: '' }));
+  assert.ok(defaultPage.json.length <= 100);
+  assert.deepEqual(defaultPage.json.map((record) => record.sound_hash), all.json.slice(0, 100).map((record) => record.sound_hash));
+
+  for (const body of [{ SearchWord: '', limit: '201' }, { SearchWord: '', limit: '0' }, { SearchWord: '', offset: '-1' }]) {
+    const refused = await fetch(`${BASE_URL}/api/sound_search`, formRequest(body));
+    assert.equal(refused.status, 400, JSON.stringify(body));
+  }
+});
+
 test('sound_played increments play_count for a discovered sound', async () => {
   const { playableSound } = await getFixture();
   const before = await fetchJson(`/api/sound_data?SoundHash=${encodeHash(playableSound.sound_hash)}`);

@@ -224,7 +224,12 @@ paths:
   /api/sound_search:
     post:
       tags: [Sounds]
-      summary: Search sounds by word.
+      summary: Search sounds by word, one page at a time.
+      description: >-
+        Returns at most limit matching sounds after skipping offset of them. An empty SearchWord
+        matches every sound. Exact matches come first, then shorter names; sounds with the same
+        order are ordered by sound_hash, so reading the pages in turn gives no duplicates or gaps
+        while the library does not change. A page shorter than limit is the last one.
       requestBody:
         required: false
         content:
@@ -234,15 +239,31 @@ paths:
               properties:
                 SearchWord:
                   type: string
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                  default: 100
+                offset:
+                  type: integer
+                  minimum: 0
+                  default: 0
       responses:
         "200":
-          description: Matching sounds, or an empty array when SearchWord is missing.
+          description: Matching sounds (at most limit), or an empty array when SearchWord is missing.
           content:
             application/json:
               schema:
                 type: array
+                maxItems: 200
                 items:
                   $ref: "#/components/schemas/SoundWithAlbum"
+        "400":
+          description: SearchWord is not text, limit is not from 1 to 200, or offset is not a whole number from 0.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetailStatus'
   /api/sound_data:
     get:
       tags: [Sounds]

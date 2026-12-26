@@ -43,8 +43,8 @@ class SoundOwlRepository {
   /** @param {string} soundHash 詳細を取得する sound_hash。 @returns {Promise<(SoundRow & {mime:string})|null>} API 応答用に整形した楽曲詳細。存在しない場合は null。 */
   findSoundDetail(soundHash) { return this.soundCatalog.findSoundDetail(soundHash); }
 
-  /** @param {string} word 検索語。曲名、アーティスト名、アルバム名を部分一致検索します。 @returns {Promise<SoundRow[]>} 検索語に一致した楽曲一覧。 */
-  searchSounds(word) { return this.soundCatalog.searchSounds(word); }
+  /** @param {string} word 検索語。曲名、アーティスト名、アルバム名を部分一致検索します。 @param {{limit:number, offset:number}} page 1ページの件数と飛ばす件数。 @returns {Promise<SoundRow[]>} 検索語に一致した楽曲のうち、そのページの分。 */
+  searchSounds(word, page) { return this.soundCatalog.searchSounds(word, page); }
 
   /** @param {string} soundHash 再生済みにする sound_hash。 @param {Date} playedAt 再生日時。 @returns {Promise<void>} 再生回数と履歴を更新し、値は返しません。 */
   incrementPlayCount(soundHash, playedAt) { return this.soundCatalog.incrementPlayCount(soundHash, playedAt); }
