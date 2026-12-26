@@ -21,6 +21,7 @@
 /backend-node/coverage-search-paging/
 /backend-node/coverage-public-fields/
 /backend-node/coverage-retention/
+/backend-node/coverage-schema/
 /test-results/
 /backend-node/test-results/
 **/test-results/
