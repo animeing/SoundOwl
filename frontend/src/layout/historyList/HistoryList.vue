@@ -37,6 +37,8 @@ export default {
       historyClips: [],
       currentPlaySoundClip: audio.currentAudioClip,
       start: 0,
+      // 最後に受け取った履歴の play_date と id。続きはこの履歴より古いものから取る（#587）。
+      lastHistory: null,
       isMoreLoad: true,
       isLoading: false
     };
@@ -64,7 +66,14 @@ export default {
           return;
         }
         let historyAction = new HistoryDataListAction();
-        historyAction.execute({ start: this.start, end: 50 }).then(event => {
+        // 件数で位置を決めると、読み進める間に再生が増えたり履歴が消えたりしたときに境界の履歴が重複・欠落するため、
+        // 2ページ目からは最後に受け取った履歴を基準に続きを取る（#587）。
+        const params = { start: this.start, end: 50 };
+        if (this.lastHistory) {
+          params.before_date = this.lastHistory.play_date;
+          params.before_id = this.lastHistory.id;
+        }
+        historyAction.execute(params).then(event => {
           if (Array.isArray(event.data)) {
             for (const response of event.data) {
               this.isMoreLoad = true;
@@ -77,6 +86,9 @@ export default {
               audioClip.artistKey = response['artist_id'];
               audioClip.no = this.start;
               this.start++;
+              if (response['play_date'] !== undefined && response['id'] !== undefined) {
+                this.lastHistory = { play_date: response['play_date'], id: response['id'] };
+              }
               this.historyClips = [...this.historyClips, audioClip];
             }
           }
