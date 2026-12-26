@@ -85,3 +85,27 @@ test('a successful setup reconnects after the retry limit was reached and closes
   // つながったので、上限の警告は閉じる。
   await expect(maxRetryMessage(page)).toHaveCount(0);
 });
+
+test('reaching the retry limit again leaves only one warning, and it closes once connected', async ({ page }, testInfo) => {
+  let databaseReady = false;
+  let setupRequests = 0;
+  const connections = await routeClosingWebSocket(page, () => (databaseReady ? statusWithRetry(2, 100) : null));
+  await page.route('**/api/setup_database_table', async (route) => {
+    setupRequests += 1;
+    // 1回目のセットアップの後も状態はまだ届かず、もう一度上限に届く。2回目で届くようになる。
+    databaseReady = setupRequests >= 2;
+    await route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ status: 'success' }) });
+  });
+  await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/setup'), { waitUntil: 'domcontentloaded' });
+  await expect(maxRetryMessage(page)).toBeVisible({ timeout: GIVE_UP_TIMEOUT_MS });
+  const firstLimit = connections.count;
+  await page.locator('input[value="SetUp"]').click();
+  await expect.poll(() => connections.count, { timeout: GIVE_UP_TIMEOUT_MS }).toBeGreaterThanOrEqual(firstLimit * 2);
+  // 最後の接続が閉じられてから、再接続の間隔（1秒）の後に2回目の警告が出る。
+  await page.waitForTimeout(1500);
+  expect(connections.count).toBe(firstLimit * 2);
+  await expect(maxRetryMessage(page)).toHaveCount(1);
+  await page.locator('input[value="SetUp"]').click();
+  await expect.poll(() => connections.count).toBeGreaterThan(firstLimit * 2);
+  await expect(maxRetryMessage(page)).toHaveCount(0);
+});
