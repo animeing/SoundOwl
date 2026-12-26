@@ -127,7 +127,10 @@ export default {
   watch: {
     openPanel(value) {
       if (value !== null && value !== undefined) {
-        this.refresh();
+        // Once records are shown, check again in the background: the taller loading message would move the
+        // analysis list below it, and a click aimed at its Refresh results button would land elsewhere.
+        if (this.failureStatusReady) this.refreshOnStatusUpdate();
+        else this.refresh();
         if (this.$refs.analysisList && !this.$refs.analysisList.loading) this.refreshAnalysisList();
         this.$nextTick(() => this.$el.closest('.current-status-card')?.scrollIntoView({ block: 'start' }));
       }

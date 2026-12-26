@@ -288,6 +288,63 @@ test('a count gap with an empty list explains the mismatch and can be refreshed'
   await expect(page.getByText('Analysis Count differs, but no matching sounds were returned.')).toHaveCount(0);
 });
 
+test('reopening Detail keeps the loaded failure records in place while they are checked again', async ({ page }, testInfo) => {
+  let holdNextLookup = false;
+  let releaseLookup;
+  let signalLookupStarted;
+  let soundsAvailable = false;
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' }, async () => {
+    if (holdNextLookup) {
+      holdNextLookup = false;
+      signalLookupStarted();
+      await new Promise((resolve) => { releaseLookup = resolve; });
+    }
+    return { counts: { step1: 0, step2: 0 }, total: 0, failures: [] };
+  }, () => soundsAvailable
+    ? { total: 2, sounds: [
+      { hash: 'one', title: 'Found track one', path: '/music/one.wav' },
+      { hash: 'two', title: 'Found track two', path: '/music/two.wav' },
+    ] }
+    : { total: 0, sounds: [] });
+  await expect(page.getByText(/no failed files recorded/)).toBeVisible();
+  const lookupStarted = new Promise((resolve) => { signalLookupStarted = resolve; });
+  holdNextLookup = true;
+  await page.locator('.status-detail-title').click();
+  await lookupStarted;
+  const refreshButton = page.getByRole('button', { name: 'Refresh results' });
+  await expect(refreshButton).toBeVisible();
+  await expect(page.getByText('No unresolved failures recorded.')).toBeVisible();
+  await expect(page.getByText('Loading failure details…')).toHaveCount(0);
+  const before = await refreshButton.boundingBox();
+  const lookupFinished = page.waitForResponse((response) => response.url().includes('/api/registration_failures'));
+  releaseLookup();
+  await lookupFinished;
+  await expect(page.getByText('No unresolved failures recorded.')).toBeVisible();
+  expect(await refreshButton.boundingBox()).toEqual(before);
+  soundsAvailable = true;
+  await refreshButton.click();
+  await expect(page.getByRole('heading', { name: 'Outside Analysis Count (2)' })).toBeVisible();
+});
+
+test('opening Detail before the first failure lookup finishes shows that records are loading', async ({ page }, testInfo) => {
+  const heldLookups = [];
+  let signalLookupStarted;
+  let lookupStarted = new Promise((resolve) => { signalLookupStarted = resolve; });
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' }, async () => {
+    signalLookupStarted();
+    await new Promise((resolve) => { heldLookups.push(resolve); });
+    return { counts: { step1: 0, step2: 0 }, total: 0, failures: [] };
+  });
+  await lookupStarted;
+  lookupStarted = new Promise((resolve) => { signalLookupStarted = resolve; });
+  await page.locator('.status-detail-title').click();
+  await lookupStarted;
+  await expect(page.getByText('Loading failure details…')).toBeVisible();
+  for (const release of heldLookups) release();
+  await expect(page.getByText('No unresolved failures recorded.')).toBeVisible();
+  await expect(page.getByText('Loading failure details…')).toHaveCount(0);
+});
+
 test('analysis list load error is visible and Refresh results recovers', async ({ page }, testInfo) => {
   let available = false;
   await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' }, null, () => available
