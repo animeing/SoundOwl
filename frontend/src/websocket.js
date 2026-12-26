@@ -25,6 +25,8 @@ const minRetryInterval = 100;
 const maxRetryInterval = 5000;
 let retryCount = 0;
 let reconnectTimer = null;
+// 上限の警告。状態を受け取れたら（つながったら）閉じる。
+let maxRetryMessage = null;
 
 export const connectWebSocket = () =>{
   if (reconnectTimer != null) {
@@ -41,6 +43,10 @@ export const connectWebSocket = () =>{
     let websocketData = JSON.parse(event.data);
     // 開いただけでは戻さない。DB が使えない間は、開いた直後に 1011 で閉じられる（#584）。
     retryCount = 0;
+    if (maxRetryMessage) {
+      maxRetryMessage.close();
+      maxRetryMessage = null;
+    }
     const serverRetryCount = Number(websocketData.context.websocket.retry_count);
     SoundOwlProperty.WebSocket.retryCount = Number.isInteger(serverRetryCount) && serverRetryCount >= 0
       ? Math.min(serverRetryCount, maxRetryLimit)
@@ -71,12 +77,15 @@ export const connectWebSocket = () =>{
     reconnectTimer = setTimeout(()=>{
       retryCount++;
       if(retryCount >= SoundOwlProperty.WebSocket.retryCount || retryCount >= maxRetryLimit){
-        let message = document.createElement('sw-message-button');
+        const message = document.createElement('sw-message-button');
         message.addItem('Close', ()=>{
           message.close();
+          maxRetryMessage = null;
         });
-        message.value = 'Failed to connect to the server after maximum retries. Reload the page to reconnect.';
+        // 初回セットアップの前は表が無く、再読み込みしても同じ警告に戻るので、先にセットアップを案内する。
+        message.value = 'Failed to connect to the server after maximum retries. If the database is not set up yet, finish the setup. Otherwise, reload the page to reconnect.';
         message.open();
+        maxRetryMessage = message;
         return;
       }
       connectWebSocket();

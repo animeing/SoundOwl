@@ -9,7 +9,7 @@ import { LAYOUT_WEBSOCKET_STATUS } from './mocks/layout-websocket/status.mjs';
 
 const JSON_HEADERS = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
 const WEBSOCKET_PATTERN = /^ws:\/\/127\.0\.0\.1:8080\//;
-const MAX_RETRY_TEXT = 'Failed to connect to the server after maximum retries. Reload the page to reconnect.';
+const MAX_RETRY_TEXT = 'Failed to connect to the server after maximum retries. If the database is not set up yet, finish the setup. Otherwise, reload the page to reconnect.';
 
 // 状態を送らずに閉じる接続は、既定の回数（7回）と間隔（1秒）で上限に届く。
 const GIVE_UP_TIMEOUT_MS = 20_000;
@@ -69,7 +69,7 @@ test('connections that deliver a status keep reconnecting past the retry count',
   await expect(maxRetryMessage(page)).toHaveCount(0);
 });
 
-test('a successful setup reconnects after the retry limit was reached', async ({ page }, testInfo) => {
+test('a successful setup reconnects after the retry limit was reached and closes the warning', async ({ page }, testInfo) => {
   let databaseReady = false;
   const connections = await routeClosingWebSocket(page, () => (databaseReady ? statusWithRetry(2, 100) : null));
   await page.route('**/api/setup_database_table', async (route) => {
@@ -82,4 +82,6 @@ test('a successful setup reconnects after the retry limit was reached', async ({
   await page.locator('input[value="SetUp"]').click();
   await expect(page.getByText('Created DB')).toBeVisible();
   await expect.poll(() => connections.count).toBeGreaterThan(attemptsAtLimit);
+  // つながったので、上限の警告は閉じる。
+  await expect(maxRetryMessage(page)).toHaveCount(0);
 });
