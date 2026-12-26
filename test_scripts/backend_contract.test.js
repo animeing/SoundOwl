@@ -638,6 +638,41 @@ test('history_range_list returns fixture history in descending play_date order',
   }
 });
 
+test('history_range_list continues after the last history it returned (#587)', async () => {
+  if (!IS_FIXTURE) {
+    return;
+  }
+  const historyRange = (body) => fetchJson('/api/history_range_list', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const firstThree = await historyRange({ start: 0, end: 3 });
+  assert.equal(firstThree.json.length, 3);
+  assert.deepEqual(firstThree.json.slice(0, 2).map((record) => record.title), FIXTURE.historyTitles);
+  // 2ページ目からは件数ではなく、最後に受け取った履歴の play_date と id を基準に1件ずつ取る。
+  const pages = [];
+  let lastRecord = null;
+  for (let page = 0; page < 3; page += 1) {
+    const body = lastRecord
+      ? { start: page, end: 1, before_date: lastRecord.play_date, before_id: lastRecord.id }
+      : { start: 0, end: 1 };
+    const result = await historyRange(body);
+    assertJsonContentType(result.response);
+    assert.equal(result.json.length, 1);
+    assertHistoryRecord(result.json[0]);
+    [lastRecord] = result.json;
+    pages.push(lastRecord);
+  }
+  assert.deepEqual(pages.map((record) => record.id), firstThree.json.map((record) => record.id));
+  const halfCursor = await fetch(`${BASE_URL}/api/history_range_list`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ start: 1, end: 1, before_date: pages[0].play_date }),
+  });
+  assert.equal(halfCursor.status, 400);
+});
+
 test('playlist_action covers names, sounds, create, validation, and delete', async () => {
   if (!IS_FIXTURE) {
     return;

@@ -5,6 +5,7 @@ import { describeInvalidExclusionPatterns, findInvalidExclusionPatterns } from '
 import { createAllowedOriginHandlers } from './allowedOrigins.js';
 import { MAX_IMPULSE_RESPONSE_FILE_BYTES } from './bodyLimits.js';
 import { SEARCH_PAGE_SIZE_MAX, parseSearchPage } from './searchPaging.js';
+import { parseHistoryCursor } from './historyCursor.js';
 import {
   SETTINGS_SOURCE,
   databaseCacheNamespace,
@@ -377,11 +378,21 @@ function createApiHandlers(deps) {
       return json(await repository.listAlbumsByPlayCount());
     },
 
+    /**
+     * 再生履歴を新しい順に返す。before_date と before_id があれば、その履歴より古いものから end 件を返す（#587）。
+     * 位置が無ければ従来どおり start 件目から end 件を返す。
+     * @param {{body:Record<string, unknown>}} request start・end と、続きを取る位置を含む JSON 本文。
+     * @returns {Promise<ApiResponse>} 再生履歴の一覧、または位置の形が違うときの 400。
+     */
     async historyRangeList({ body }) {
       if (!hasRange(body)) {
         return json([]);
       }
-      return json(await repository.listHistory(Number(body.start), Number(body.end)));
+      const { valid, cursor } = parseHistoryCursor(body);
+      if (!valid) {
+        return json({ status: 'error', detail: 'Give before_date (YYYY-MM-DD HH:MM:SS) and before_id (a whole number) together.' }, 400);
+      }
+      return json(await repository.listHistory(Number(body.start), Number(body.end), cursor));
     },
 
     /**
