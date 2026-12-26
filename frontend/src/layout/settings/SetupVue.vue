@@ -140,8 +140,10 @@ export default {
           createTableAction.formDataMap.append('confirm_database', databaseId);
         }
         createTableAction.httpRequestor.addEventListener('success', event=>{
+          // 本文が JSON として読めないと response は null になる（HTTP 200 で HTML を返すプロキシなど）。
+          // その場合も作成の失敗として理由を出せるよう、status は null を考慮して読む。
           let data = event.detail.response;
-          if(data.status == 'confirm_required') {
+          if(data?.status == 'confirm_required') {
             let confirmWindow = new MessageButtonWindow();
             confirmWindow.value = `The database already contains data.
                         Rebuilding it deletes all registered sounds, playlists, play history and registration failure history.

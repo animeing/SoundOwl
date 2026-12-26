@@ -41,7 +41,7 @@
       "tradeoff": "新しい状態は増やさない。"
     }
   },
-  "costs": "SetupVue.vue の分岐の整理（行数はほぼ同じ）、registrationFeedback.js の通知1つ、Playwright の試験1ファイル（6件）、共通モックの応答1つ。",
+  "costs": "SetupVue.vue の分岐の整理（行数はほぼ同じ）、registrationFeedback.js の通知1つ、Playwright の試験1ファイル（7件）と、作り直しの確認の判定を共有する試験用の関数、共通モックの応答1つ。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "作成に失敗したDBへ登録を始めても成功しないため、止めて理由を出すほうが利用者の手間が少ない。変更前のコードで新しい試験を動かすと、失敗の4件が落ちることを確かめた。",
@@ -77,8 +77,8 @@
     ],
     "review": {
       "challenge": "成功時や CANCEL 時の登録が止まらないか、status を見るようにしたことで共通モックを使う既存の試験が落ちないか、を反証した。",
-      "finding": "共通モックは setup_database_table に status の無い応答を返していたため、そのままでは SetUp を押す既存の試験が失敗扱いになる。",
-      "response": "共通モックを実際の API と同じ status: success に合わせ、成功時と CANCEL 時に登録が1回だけ始まる試験を足した。",
+      "finding": "共通モックは setup_database_table に status の無い応答を返していたため、そのままでは SetUp を押す既存の試験が失敗扱いになる。 レビューで、本文が JSON として読めない応答（response が null）では確認の判定で TypeError になり、失敗が表示されないまま止まることが分かった。",
+      "response": "共通モックを実際の API と同じ status: success に合わせ、成功時と CANCEL 時に登録が1回だけ始まる試験を足した。 確認の判定も null を考慮して読むようにし、本文が null の試験を足した。",
       "verified_against_source": "SetupVue.vue、registrationFeedback.js、handlers.js の setupDatabaseTable、layout-synthetic-mocks.mjs、手元の Playwright の実行結果を照合した。"
     },
     "remaining": [],
