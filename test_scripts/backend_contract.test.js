@@ -647,21 +647,28 @@ test('history_range_list continues after the last history it returned (#587)', a
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const first = await historyRange({ start: 0, end: 1 });
-  assert.equal(first.json.length, 1);
-  assert.equal(first.json[0].title, FIXTURE.historyTitles[0]);
-  // 2ページ目は件数ではなく、最後に受け取った履歴の play_date と id を基準に取る。
-  const next = await historyRange({ start: 1, end: 1, before_date: first.json[0].play_date, before_id: first.json[0].id });
-  assertJsonContentType(next.response);
-  assert.equal(next.json.length, 1);
-  assertHistoryRecord(next.json[0]);
-  assert.equal(next.json[0].title, FIXTURE.historyTitles[1]);
-  const last = await historyRange({ start: 2, end: 1, before_date: next.json[0].play_date, before_id: next.json[0].id });
-  assert.deepEqual(last.json, []);
+  const firstThree = await historyRange({ start: 0, end: 3 });
+  assert.equal(firstThree.json.length, 3);
+  assert.deepEqual(firstThree.json.slice(0, 2).map((record) => record.title), FIXTURE.historyTitles);
+  // 2ページ目からは件数ではなく、最後に受け取った履歴の play_date と id を基準に1件ずつ取る。
+  const pages = [];
+  let lastRecord = null;
+  for (let page = 0; page < 3; page += 1) {
+    const body = lastRecord
+      ? { start: page, end: 1, before_date: lastRecord.play_date, before_id: lastRecord.id }
+      : { start: 0, end: 1 };
+    const result = await historyRange(body);
+    assertJsonContentType(result.response);
+    assert.equal(result.json.length, 1);
+    assertHistoryRecord(result.json[0]);
+    [lastRecord] = result.json;
+    pages.push(lastRecord);
+  }
+  assert.deepEqual(pages.map((record) => record.id), firstThree.json.map((record) => record.id));
   const halfCursor = await fetch(`${BASE_URL}/api/history_range_list`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ start: 1, end: 1, before_date: first.json[0].play_date }),
+    body: JSON.stringify({ start: 1, end: 1, before_date: pages[0].play_date }),
   });
   assert.equal(halfCursor.status, 400);
 });

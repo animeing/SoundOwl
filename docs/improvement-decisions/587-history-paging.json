@@ -72,7 +72,7 @@
     {
       "kind": "test",
       "reference": "test_scripts/backend_contract.test.js「history_range_list continues after the last history it returned (#587)」（Backend Contract、実際の MariaDB）",
-      "finding": "1件目の play_date と id を before_date と before_id に渡すと fixture の2件目が返り、その次は空で、片方だけの位置は400になることを CI の実DBで確かめる。"
+      "finding": "最初の1件から、受け取った履歴の play_date と id を before_date と before_id に渡して1件ずつ3件取ると、位置を使わずに3件取った結果と同じ順に並び、片方だけの位置は400になることを CI の実DBで確かめる。"
     }
   ],
   "completion": {
