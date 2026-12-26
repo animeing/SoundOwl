@@ -29,7 +29,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "@ffmpeg/core": "^0.12.4",
+    "@ffmpeg/core": "^0.13.0",
     "@ffmpeg/ffmpeg": "^0.12.7",
     "@ffmpeg/util": "^0.12.1",
     "axios": "^1.6.2",
