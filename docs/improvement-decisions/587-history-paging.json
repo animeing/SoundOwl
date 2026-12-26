@@ -1,0 +1,102 @@
+{
+  "title": "再生履歴の続きを、最後に受け取った履歴を基準に取る（#587）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#587 の不具合について、OFFSET で続きを取っていた再生履歴の一覧を、最後に受け取った履歴の play_date と id を基準に取る判断を残す。実行時には読み込まない。",
+  "baseline": "main / a185e160197a93fe122aef209973e3b33aec9bed",
+  "concern": "再生履歴は50件ずつ OFFSET で取得して後ろに足していた。取得の合間に新しい履歴が1件増えると境界の1件が重複し、履歴が消えると1件欠けた。1台で曲を聞きながら履歴を読み進めるだけでも起きる（再生が終わるたびに1件増える）。play_date は秒単位で、同じ秒の履歴の順序も決まっていなかった。",
+  "existing": {
+    "behavior": "historyRepository.js は v_history を play_date の降順に LIMIT と OFFSET で取り、HistoryList.vue は受け取った件数だけ start を進めて、重複を除かずに後ろに足していた。",
+    "reason_checked": "historyRepository.js、soundOwlRepository.js、handlers.js の historyRangeList、HistoryList.vue、AudioPlayStateAction.js の handlePlayedAction、common.js の HISTORY_RECORD_FIELDS と formatDateTime、初期化SQLの sound_play_history（日ごとのパーティション、play_date の索引）を確かめ、MariaDB 11.8 で実行した。",
+    "intent": "追加や削除の最中の取得を考慮した記述は無い。"
+  },
+  "keep_current": "表示だけの問題でデータは壊れない。play_date だけで並べるため、索引の順に読めて1ページ目が速い（3万件で約1.4ミリ秒）。",
+  "scenarios": {
+    "used": {
+      "current": "読み進める間に再生が終わると、境界の1件が二重に表示された。",
+      "proposed": "画面は最後に受け取った履歴の play_date と id を before_date と before_id として送り、APIはその履歴より古いものを play_date、id の降順で返す。",
+      "tradeoff": "id でも並べるため、日ごとのパーティションの表では索引の順に読めず並べ替えが入る。3万件で1ページあたり約10ミリ秒（変更前の1ページ目は約1.4ミリ秒、60ページ目は約7ミリ秒）。保持期間が1年なので件数には上限がある。"
+    },
+    "unused": {
+      "current": "履歴の画面を開かない利用には関係しない。",
+      "proposed": "変わらない。",
+      "tradeoff": "他の画面とAPIに影響しない。"
+    },
+    "first": {
+      "current": "最初の50件は start=0 で取る。",
+      "proposed": "最初の50件は従来どおり start で取る。位置を渡さない呼び出しはこれまでと同じ結果になる（同じ秒の履歴の順序だけ id の降順に決まる）。",
+      "tradeoff": "古いフロントエンドや他の呼び出し元もそのまま動く。"
+    },
+    "reuse": {
+      "current": "画面を開き直すと正しい並びに戻った。",
+      "proposed": "画面を開き直すと位置を忘れ、1ページ目から取り直す。",
+      "tradeoff": "開き直しの動きは変わらない。"
+    },
+    "failure": {
+      "current": "取得の合間に履歴が消えると、境界の1件が表示されなかった。",
+      "proposed": "位置は消えた履歴の値でも比べられるため、欠けない。before_date と before_id の片方だけ、または形が違う要求は400で断る。",
+      "tradeoff": "断る要求は、この変更で足した項目を誤って送った場合だけ。"
+    },
+    "concurrent": {
+      "current": "同じ秒の履歴が多いと、ページをまたぐ順序が保証されなかった。",
+      "proposed": "play_date に続けて id で並べるため、同じ秒の履歴も順序が決まる。",
+      "tradeoff": "並べ替えの負担は「機能を使う」の行と同じ。"
+    }
+  },
+  "costs": "位置を読む小さな関数（historyCursor.js）と単体テスト、リポジトリのSQLの分岐、ハンドラーの400の分岐、画面の位置の記憶、Playwright の試験1件、網羅率の CI 手順1つ。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "件数で位置を決める限り、取得の合間の追加と削除で境界がずれるのは避けられない。最後の履歴を基準にすれば、追加・削除・同じ秒のどれでも重複と欠落が無くなる。代わりに1ページあたり数ミリ秒の並べ替えが増えるが、家庭内で1年分の履歴を表示する用途では体感に出ない程度と見ている（推定、実機の体感は未確認）。",
+  "comparison_result": "MariaDB 11.8 で100件の履歴を使い、1ページ目の後に1件足すと、変更前は境界の1件が重複し、変更後は100件が重複なく並んだ。1ページ目の後に1ページ目の中の2件を消すと、変更前は境界の後の1件が欠け、変更後は欠けなかった。同じ秒に3件ずつ並ぶ履歴でも id の降順に並んだ。3万件の表では1ページあたり約10ミリ秒（変更前の1ページ目は約1.4ミリ秒）だった。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/historyRepository.js @ a185e16（22行目）と frontend/src/layout/historyList/HistoryList.vue",
+      "finding": "OFFSET で続きを取り、画面は重複を除かずに後ろに足していた。"
+    },
+    {
+      "kind": "test",
+      "reference": "MariaDB 11.8（Docker）で HistoryRepository.listHistory と parseHistoryCursor を実際に使った",
+      "finding": "1ページ目の後の追加でも削除でも、変更後は100件が重複・欠落なく並んだ。同じ秒の履歴は id の降順になった。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "MariaDB 11.8（Docker）、3万件の sound_play_history、同じSQLを20回流した平均",
+      "finding": "変更前の1ページ目 1.41ミリ秒、60ページ目 7.04ミリ秒。変更後の1ページ目 10.30ミリ秒、続きの位置を使った60ページ目 11.65ミリ秒。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/history-cursor.test.js、api-handlers.test.js、frontend/tests/history-paging.spec.mjs",
+      "finding": "位置の読み取りと400、SQLに OFFSET を使わないこと、画面が2ページ目に最後の履歴を送り100件が重複しないことを確かめた。historyCursor.js と historyRepository.js の C0・C1 は100%。変更前の画面では Playwright の試験が失敗した。"
+    },
+    {
+      "kind": "test",
+      "reference": "test_scripts/backend_contract.test.js「history_range_list continues after the last history it returned (#587)」（Backend Contract、実際の MariaDB）",
+      "finding": "最初の1件から、受け取った履歴の play_date と id を before_date と before_id に渡して1件ずつ3件取ると、位置を使わずに3件取った結果と同じ順に並び、片方だけの位置は400になることを CI の実DBで確かめる。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "読み進める間に再生が増えても、境界の履歴が重複しない（#587）",
+        "delivered": "2ページ目からは最後に受け取った履歴の play_date と id を基準に続きを取る。",
+        "evidence": "history-paging.spec.mjs と MariaDB 11.8 での追加の試験。",
+        "status": "met"
+      },
+      {
+        "requested": "取得の合間に履歴が消えても、境界の履歴が欠けない",
+        "delivered": "位置は消えた履歴の値でも比べられ、件数に頼らない。",
+        "evidence": "MariaDB 11.8 で1ページ目の中の2件を消した後も欠けなかった。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "日時の形がバックエンドとDBの間で変わって位置がずれないか、位置を送らない古い呼び出し元が壊れないか、並べ替えが重くならないか、を反証した。 PRレビューで、SQL が CI の実DBで実行されていないこと、画面が1件ごとに位置を上書きして項目が欠けると黙って件数での取得に戻ること、位置の判定が否定の並びで読みにくいことを指摘された。",
+      "finding": "API が返す play_date は formatDateTime の形で、そのまま送り返すと同じ日時として比べられた。位置が無ければ従来の OFFSET で返す。id でも並べると並べ替えが入り、3万件で1ページ約10ミリ秒になる。",
+      "response": "日時の形を正規表現で確かめ、片方だけの位置は400にした。並べ替えの費用は測った値を記録した。 契約試験に2ページ目を取る試験を足し、画面は最後の1件から一度だけ位置を取り（欠けた項目を黙って捨てない）、判定は isDateTime と isHistoryId の肯定形にした。",
+      "verified_against_source": "historyRepository.js、historyCursor.js、handlers.js、HistoryList.vue、common.js、手元の MariaDB と Playwright の実行結果を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
