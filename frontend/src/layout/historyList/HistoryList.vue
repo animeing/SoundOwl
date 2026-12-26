@@ -86,10 +86,12 @@ export default {
               audioClip.artistKey = response['artist_id'];
               audioClip.no = this.start;
               this.start++;
-              if (response['play_date'] !== undefined && response['id'] !== undefined) {
-                this.lastHistory = { play_date: response['play_date'], id: response['id'] };
-              }
               this.historyClips = [...this.historyClips, audioClip];
+            }
+            // 続きは最後に受け取った履歴を基準に取る。
+            const lastRow = event.data.at(-1);
+            if (lastRow) {
+              this.lastHistory = { play_date: lastRow.play_date, id: lastRow.id };
             }
           }
           resolve();

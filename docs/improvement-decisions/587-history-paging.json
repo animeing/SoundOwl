@@ -68,6 +68,11 @@
       "kind": "test",
       "reference": "backend-node/test/history-cursor.test.js、api-handlers.test.js、frontend/tests/history-paging.spec.mjs",
       "finding": "位置の読み取りと400、SQLに OFFSET を使わないこと、画面が2ページ目に最後の履歴を送り100件が重複しないことを確かめた。historyCursor.js と historyRepository.js の C0・C1 は100%。変更前の画面では Playwright の試験が失敗した。"
+    },
+    {
+      "kind": "test",
+      "reference": "test_scripts/backend_contract.test.js「history_range_list continues after the last history it returned (#587)」（Backend Contract、実際の MariaDB）",
+      "finding": "1件目の play_date と id を before_date と before_id に渡すと fixture の2件目が返り、その次は空で、片方だけの位置は400になることを CI の実DBで確かめる。"
     }
   ],
   "completion": {
@@ -86,9 +91,9 @@
       }
     ],
     "review": {
-      "challenge": "日時の形がバックエンドとDBの間で変わって位置がずれないか、位置を送らない古い呼び出し元が壊れないか、並べ替えが重くならないか、を反証した。",
+      "challenge": "日時の形がバックエンドとDBの間で変わって位置がずれないか、位置を送らない古い呼び出し元が壊れないか、並べ替えが重くならないか、を反証した。 PRレビューで、SQL が CI の実DBで実行されていないこと、画面が1件ごとに位置を上書きして項目が欠けると黙って件数での取得に戻ること、位置の判定が否定の並びで読みにくいことを指摘された。",
       "finding": "API が返す play_date は formatDateTime の形で、そのまま送り返すと同じ日時として比べられた。位置が無ければ従来の OFFSET で返す。id でも並べると並べ替えが入り、3万件で1ページ約10ミリ秒になる。",
-      "response": "日時の形を正規表現で確かめ、片方だけの位置は400にした。並べ替えの費用は測った値を記録した。",
+      "response": "日時の形を正規表現で確かめ、片方だけの位置は400にした。並べ替えの費用は測った値を記録した。 契約試験に2ページ目を取る試験を足し、画面は最後の1件から一度だけ位置を取り（欠けた項目を黙って捨てない）、判定は isDateTime と isHistoryId の肯定形にした。",
       "verified_against_source": "historyRepository.js、historyCursor.js、handlers.js、HistoryList.vue、common.js、手元の MariaDB と Playwright の実行結果を照合した。"
     },
     "remaining": [],

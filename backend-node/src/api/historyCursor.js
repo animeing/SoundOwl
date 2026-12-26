@@ -16,7 +16,9 @@ function parseHistoryCursor(body) {
     return { valid: true, cursor: null };
   }
   const id = Number(beforeId);
-  if (!DATE_TIME_PATTERN.test(String(beforeDate)) || !ID_PATTERN.test(String(beforeId)) || !Number.isSafeInteger(id)) {
+  const isDateTime = DATE_TIME_PATTERN.test(String(beforeDate));
+  const isHistoryId = ID_PATTERN.test(String(beforeId)) && Number.isSafeInteger(id);
+  if (!isDateTime || !isHistoryId) {
     return { valid: false, cursor: null };
   }
   return { valid: true, cursor: { playDate: String(beforeDate), id } };
