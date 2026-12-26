@@ -4,6 +4,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSchema, databaseHasData, splitMariaDbSql } from '../src/db/schema.js';
 
+/**
+ * getConnection を持つ pool の代わり。pool と借りた接続のそれぞれに流れた SQL と、接続を捨てた回数を記録する。
+ * @param {(sql:string)=>void} [onConnectionQuery] 借りた接続で SQL を受けたときに呼ぶ（例外で失敗を作る）。
+ */
+function poolWithDedicatedConnection(onConnectionQuery = () => {}) {
+  const record = { poolCalls: [], connectionCalls: [], borrowed: 0, destroyed: 0 };
+  const pool = {
+    query: async (sql) => record.poolCalls.push(sql),
+    getConnection: async () => {
+      record.borrowed += 1;
+      return {
+        query: async (sql) => {
+          record.connectionCalls.push(sql);
+          onConnectionQuery(sql);
+        },
+        destroy: () => { record.destroyed += 1; },
+      };
+    },
+  };
+  return { pool, record };
+}
+
 test('splitMariaDbSql handles semicolon statements and custom delimiter blocks', () => {
   const statements = splitMariaDbSql(`
 -- ignored
@@ -26,12 +48,11 @@ test('createSchema creates database, uses it, and executes parsed statements in 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-schema-'));
   const schemaPath = path.join(dir, 'schema.sql');
   await fs.writeFile(schemaPath, 'CREATE TABLE t (id int);');
-  const calls = [];
-  const db = { query: async (sql) => calls.push(sql) };
+  const { pool, record } = poolWithDedicatedConnection();
 
-  await createSchema(db, { schemaPath, databaseName: 'sound' });
+  await createSchema(pool, { schemaPath, databaseName: 'sound' });
 
-  assert.deepEqual(calls, [
+  assert.deepEqual(record.connectionCalls, [
     'CREATE DATABASE IF NOT EXISTS `sound` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci',
     'USE `sound`',
     'CREATE TABLE t (id int)',
@@ -45,9 +66,9 @@ test('createSchema runs several schema files in the given order, including the r
   const retention = path.join(dir, 'retention.sql');
   await fs.writeFile(tables, 'CREATE TABLE t (id int);');
   await fs.writeFile(retention, 'DROP PROCEDURE IF EXISTS p;\nDELIMITER //\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND //\nDELIMITER ;\nCREATE EVENT e ON SCHEDULE EVERY 1 DAY DO CALL p();\n');
-  const calls = [];
-  await createSchema({ query: async (sql) => calls.push(sql) }, { schemaPath: [tables, retention], databaseName: 'sound' });
-  assert.deepEqual(calls.slice(2), [
+  const { pool, record } = poolWithDedicatedConnection();
+  await createSchema(pool, { schemaPath: [tables, retention], databaseName: 'sound' });
+  assert.deepEqual(record.connectionCalls.slice(2), [
     'CREATE TABLE t (id int)',
     'DROP PROCEDURE IF EXISTS p',
     'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND',
@@ -94,28 +115,6 @@ test('databaseHasData ignores empty and missing tables and reports the first tab
   const broken = { query: async () => Promise.reject(Object.assign(new Error('down'), { errno: 2002 })) };
   await assert.rejects(databaseHasData(broken), /down/);
 });
-
-/**
- * getConnection を持つ pool の代わり。pool と借りた接続のそれぞれに流れた SQL と、接続を捨てた回数を記録する。
- * @param {(sql:string)=>void} [onConnectionQuery] 借りた接続で SQL を受けたときに呼ぶ（例外で失敗を作る）。
- */
-function poolWithDedicatedConnection(onConnectionQuery = () => {}) {
-  const record = { poolCalls: [], connectionCalls: [], borrowed: 0, destroyed: 0 };
-  const pool = {
-    query: async (sql) => record.poolCalls.push(sql),
-    getConnection: async () => {
-      record.borrowed += 1;
-      return {
-        query: async (sql) => {
-          record.connectionCalls.push(sql);
-          onConnectionQuery(sql);
-        },
-        destroy: () => { record.destroyed += 1; },
-      };
-    },
-  };
-  return { pool, record };
-}
 
 test('createSchema runs every statement on one borrowed connection and discards it afterwards (#583)', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-schema-'));

@@ -41,7 +41,7 @@
       "tradeoff": "初期化中に他の要求が来ても pool の残りの接続で処理されるだけで、新しい状態やロックは増えない。"
     }
   },
-  "costs": "schema.js の接続の扱い（10行ほど）と単体テスト、DB初期化の網羅率の CI 手順、MariaDB の試験に限定した権限のユーザーでの初期化を1手順足す。",
+  "costs": "schema.js の接続の扱い（数行）と単体テスト、DB初期化の網羅率の CI 手順、MariaDB の試験に限定した権限のユーザーでの初期化を1手順足す。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "限定した権限のユーザーで初期化が止まり、データが消えたまま残るのは実害がある。外す文は既定の Docker 構成では既に root が持つ権限を付け直すだけで、固定の定義者も既定の構成以外では読めなくなる原因なので、外しても既定の構成の動きは変わらない。接続を捨てる方式は、途中失敗と並行要求の両方で設定が漏れる経路を断てる。",
@@ -92,8 +92,8 @@
       }
     ],
     "review": {
-      "challenge": "既定の Docker 構成でイベントの保持やプレイリストが壊れないか、既存のDBの v_playlist が読めなくならないか、getConnection を持たない呼び出し元（試験の偽物）が壊れないか、を反証した。",
-      "finding": "既定の構成の root は全権限を持ち、外した文が付けていた権限を既に持つ。既存のDBのビューは作り直すまで変わらない。getConnection が無ければ従来どおり db.query で流す。",
+      "challenge": "既定の Docker 構成でイベントの保持やプレイリストが壊れないか、既存のDBの v_playlist が読めなくならないか、を反証した。",
+      "finding": "既定の構成の root は全権限を持ち、外した文が付けていた権限を既に持つ。既存のDBのビューは作り直すまで変わらない。呼び出し元（server.js）は常に pool を渡すため、createSchema は getConnection だけを前提にした（レビューの提案で、getConnection の無い経路を消した）。",
       "response": "既定の構成は Backend Contract の通し試験で確かめる。既存のDBのビューは起動時には作り直さず、セットアップで作り直したとき（登録データも消える）に新しい定義になることをPRに書く。",
       "verified_against_source": "schema.js、初期化SQL、server.js、docker-compose.yml、mariadb.yml、backend-contract.yml、手元の MariaDB 11.8・10.5 の実行結果を照合した。"
     },

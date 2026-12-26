@@ -42,26 +42,26 @@ function splitMariaDbSql(sql) {
  * 初期化SQLは外部キー検査など接続ごとの設定を途中で変え、最後の文で戻します。pool の接続で流すと、
  * 途中で失敗したときや、並行する要求で文が別の接続に分かれたときに、設定を変えたままの接続が pool に残ります（#583）。
  * そのため pool からは1本だけ借りてすべての文をその接続で流し、終わったら成否にかかわらず pool へ返さずに捨てます。
- * @param {{query:(sql:string)=>Promise<any>,getConnection?:()=>Promise<{query:(sql:string)=>Promise<any>,destroy:()=>void}>}} db
- * mysql2 互換の DB クライアント。getConnection を持つ pool なら専用の接続で流し、持たなければ db.query で流します。
+ * @param {{getConnection:()=>Promise<{query:(sql:string)=>Promise<any>,destroy:()=>void}>}} pool
+ * 初期化に使う接続を1本借りる mysql2 互換の pool。
  * @param {{schemaPath:string|string[],databaseName?:string}} options schema ファイルパス（複数なら並べた順に実行）と作成対象 DB 名。
  * @returns {Promise<void>} schema 作成完了後に解決します。
  */
-async function createSchema(db, { schemaPath, databaseName = 'sound' }) {
+async function createSchema(pool, { schemaPath, databaseName = 'sound' }) {
   const schemaPaths = Array.isArray(schemaPath) ? schemaPath : [schemaPath];
   const sqlFiles = await Promise.all(schemaPaths.map((filePath) => fs.readFile(filePath, 'utf8')));
-  const connection = typeof db.getConnection === 'function' ? await db.getConnection() : null;
-  const target = connection ?? db;
+  const connection = await pool.getConnection();
   try {
-    await target.query(`CREATE DATABASE IF NOT EXISTS \`${databaseName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
-    await target.query(`USE \`${databaseName}\``);
+    await connection.query(`CREATE DATABASE IF NOT EXISTS \`${databaseName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
+    await connection.query(`USE \`${databaseName}\``);
     for (const sql of sqlFiles) {
       for (const statement of splitMariaDbSql(sql)) {
-        await target.query(statement);
+        await connection.query(statement);
       }
     }
   } finally {
-    connection?.destroy();
+    // 接続ごとの設定を変えたままの可能性があるので、release せずに捨てる。
+    connection.destroy();
   }
 }
 
