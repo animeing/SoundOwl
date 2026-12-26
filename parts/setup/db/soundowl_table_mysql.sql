@@ -187,9 +187,6 @@ ORDER BY
 
 DELIMITER ;
 
--- Enable the event scheduler
-GRANT EVENT ON *.* TO 'root'@'%';
-FLUSH PRIVILEGES;
 
 
 --
@@ -230,7 +227,6 @@ SET character_set_client = @saved_cs_client;
 /*!50001 SET character_set_results     = utf8mb3 */;
 /*!50001 SET collation_connection      = utf8mb3_general_ci */;
 /*!50001 CREATE ALGORITHM=UNDEFINED */
-/*!50013 DEFINER=`sound`@`localhost` SQL SECURITY DEFINER */
 /*!50001 VIEW `v_playlist` AS select `playlist`.`play_list` AS `play_list`,`playlist`.`sound_point` AS `sound_point`,`sound_link`.`sound_hash` AS `sound_hash`,`sound_link`.`title` AS `title`,`sound_link`.`genre` AS `genre`,`sound_link`.`lyrics` AS `lyrics`,`sound_link`.`album_hash` AS `album_hash`,`sound_link`.`album_title` AS `album_title`,`sound_link`.`artist_id` AS `artist_id`,`sound_link`.`artist_name` AS `artist_name`,`sound_link`.`track_no` AS `track_no`,`sound_link`.`play_count` AS `play_count`,`sound_link`.`data_link` AS `data_link` from (`playlist` left join `sound_link` on(`sound_link`.`sound_hash` = `playlist`.`sound_hash`)) */;
 /*!50001 SET character_set_client      = @saved_cs_client */;
 /*!50001 SET character_set_results     = @saved_cs_results */;

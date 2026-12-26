@@ -42,6 +42,18 @@ jobs:
     - name: Apply initial SQL
       run: $MYSQL test_db < parts/setup/db/soundowl_table_mysql.sql
 
+    - name: Apply initial SQL as a user that only has rights on its own database (#582)
+      run: |
+        # The settings page accepts any DB user. The initial SQL must finish with rights on its own database only,
+        # leave the server's accounts as they were, and create v_playlist so that the same user can read it.
+        $MYSQL -e "CREATE DATABASE db_only; CREATE USER 'db_only'@'%' IDENTIFIED BY 'p'; GRANT ALL ON db_only.* TO 'db_only'@'%'"
+        accounts_before=$($MYSQL -N -e "SELECT GROUP_CONCAT(CONCAT(user, '@', host) ORDER BY user, host) FROM mysql.user")
+        mysql -h 127.0.0.1 -P 3306 -udb_only -pp db_only < parts/setup/db/soundowl_table_mysql.sql
+        test "$($MYSQL -N -e "SELECT GROUP_CONCAT(CONCAT(user, '@', host) ORDER BY user, host) FROM mysql.user")" = "$accounts_before"
+        mysql -h 127.0.0.1 -P 3306 -udb_only -pp db_only -N -e "SELECT COUNT(*) FROM v_playlist"
+        test "$($MYSQL -N -e "SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA='db_only' AND TABLE_NAME='v_playlist'")" = "db_only@%"
+        $MYSQL -e "DROP DATABASE db_only; DROP USER 'db_only'@'%'"
+
     - name: Apply play history retention SQL
       run: |
         # Run it twice: existing databases may receive it more than once.

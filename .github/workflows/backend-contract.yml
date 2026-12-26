@@ -72,6 +72,9 @@ jobs:
       - name: Check play history retention setup unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:retention --prefix backend-node
 
+      - name: Check DB initialization unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:schema --prefix backend-node
+
       - name: Create fixture files and settings
         run: |
           mkdir -p test_scripts/fixtures/music/contract-fixture api/lock parts backend-node/config
