@@ -12,8 +12,8 @@
   "scenarios": {
     "used": {
       "current": "DBの障害中は再接続が上限で止まらず、上限のメッセージも出なかった。",
-      "proposed": "接続が開いた後に最初の状態を受け取ったときだけ回数を戻す。開いた直後に閉じられた接続は、開かなかった接続と同じく1回と数える。",
-      "tradeoff": "状態を受け取れない間は、設定の回数（既定7回、最大10回）で再接続をやめる。DBが直った後は、設定画面の接続し直しか、画面の再読み込みが要る。"
+      "proposed": "回数を戻すのを、接続が開いたときから状態を受け取ったときへ移す。開いた直後に閉じられた接続は、開かなかった接続と同じく1回と数える。",
+      "tradeoff": "状態を受け取れない間は、設定の回数（既定7回、最大10回）で再接続をやめる。DBが直った後は、設定画面の接続し直しか、画面の再読み込みが要る。上限のメッセージに再読み込みの案内を足した。"
     },
     "unused": {
       "current": "状態取得が成功する通常時は影響しない。",
@@ -22,8 +22,8 @@
     },
     "first": {
       "current": "初回のセットアップ前は表が無いため、画面を開いている間ずっと再接続していた。",
-      "proposed": "設定の回数で止まり、上限のメッセージを出す。",
-      "tradeoff": "セットアップの後に状態を表示するには、接続し直しか再読み込みが要る。"
+      "proposed": "設定の回数で止まり、上限のメッセージを出す。セットアップでDBの作成が済んだら接続し直す。",
+      "tradeoff": "セットアップ画面で値を入力している間に上限に届いても、セットアップの後は自動で接続し直すので、登録の進み具合と件数が表示される。"
     },
     "reuse": {
       "current": "利用者が設定画面から接続し直すと回数が0に戻る。",
@@ -33,7 +33,7 @@
     "failure": {
       "current": "接続そのものが開かない場合は、上限で止まってメッセージが出ていた。",
       "proposed": "変わらない。開いてから閉じられる場合も同じく止まる。",
-      "tradeoff": "失敗時の表示の文言は変えない。"
+      "tradeoff": "上限のメッセージに「Reload the page to reconnect.」を足した。"
     },
     "concurrent": {
       "current": "開いている端末の数だけ、状態取得とバックエンドのエラーログが繰り返された。",
@@ -41,11 +41,11 @@
       "tradeoff": "バックエンドの負担は端末あたり上限の回数までになる。新しい状態はバックエンドに増えない。"
     }
   },
-  "costs": "回数を数える小さな部品（frontend/src/utilization/websocketRetry.js）とその単体テスト、CI の手順1つ。websocket.js の差し替えは数行。",
+  "costs": "websocket.js で回数を0に戻す場所を onopen から onmessage へ移す1行と、上限のメッセージの案内、SetupVue.vue のDB作成後の接続し直し。通らない分岐だった接続できたときのメッセージは消した。Playwright の試験を1ファイル追加。",
   "decision": "adopt",
   "performance_claim": false,
-  "rationale": "つながったと言えるのは状態を受け取れたときなので、そこで回数を戻せば上限が意図どおりに効く。開くたびに閉じられるサーバーで、変更前は12秒で12回接続し続け、変更後は7回で止まって上限のメッセージが出ることを確かめた。",
-  "comparison_result": "毎回1011で閉じる ws のサーバーに実際の websocket.js をつなぐと、変更前は12秒で12回接続してメッセージが出ず、変更後は7回目で止まって上限のメッセージが出た。状態を受け取る接続と1011で閉じる接続が交互に来る場合は、変更後も状態を受け取るたびに回数が戻り、再接続を続けた。",
+  "rationale": "つながったと言えるのは状態を受け取れたときなので、そこで回数を戻せば上限が意図どおりに効く。上限で止まると初回セットアップの後に状態が届かなくなるため、DBの作成が済んだら接続し直す。",
+  "comparison_result": "毎回1011で閉じる接続では、変更前は接続し続けて上限のメッセージが出ず、変更後は7回目で止まって案内付きのメッセージが出た。状態を受け取ってから閉じる接続では、変更後も再接続を続けた。上限に届いた後にセットアップを成功させると、変更後は新しい接続が始まり、SetupVue.vue の変更が無いと始まらなかった。",
   "unresolved": [],
   "next_check": "本PRの確認はcompletionに記録した。",
   "evidence": [
@@ -61,30 +61,36 @@
     },
     {
       "kind": "test",
-      "reference": "frontend/tests/websocket-retry.unit.mjs（npm run test:websocket-retry）",
-      "finding": "開いて閉じられる接続を数えること、最初の状態で戻すこと、2回目以降の受信と開いていない接続の受信で戻さないこと、reset を確かめ、websocketRetry.js の C0・C1 が100%。"
+      "reference": "frontend/tests/websocket-retry.spec.mjs（Playwright、画面チェックCIで実行）",
+      "finding": "状態を送らずに閉じる接続が7回で止まり案内付きのメッセージが出ること、状態を送る接続では止まらないこと、上限の後にセットアップが成功すると接続し直すことを確かめた。1件目は websocket.js を、3件目は SetupVue.vue を main に戻すと失敗した。"
     }
   ],
   "completion": {
     "criteria": [
       {
         "requested": "最初の状態取得が失敗し続けるとき、再接続を設定の上限で止める（#584）",
-        "delivered": "再接続の回数は、接続が開いた後に最初の状態を受け取ったときだけ戻す。",
-        "evidence": "1011で閉じるサーバーで7回で止まり、上限のメッセージが出た。単体テストで開いて閉じられる接続が上限に数えられることを確かめた。",
+        "delivered": "再接続の回数は、状態を受け取ったときだけ戻す。上限のメッセージに再読み込みの案内を足した。",
+        "evidence": "websocket-retry.spec.mjs で、1011で閉じる接続が7回で止まり、案内付きのメッセージが出た。",
         "status": "met"
       },
       {
         "requested": "通常の接続と、利用者の接続し直しの動きは変えない",
         "delivered": "状態を受け取れば回数が戻り、reconnectWebSocket は回数を0に戻す。",
-        "evidence": "単体テストの reset と最初の状態の試験、交互に成功するサーバーで再接続が続いたこと、Playwright の header-footer-behavior・settings-db-connection・exclusion-path-setting の13件が成功したこと。",
+        "evidence": "websocket-retry.spec.mjs の状態を送る接続の試験、setup-rebuild-confirm・sound-directory-setting の Playwright 試験が成功したこと。",
+        "status": "met"
+      },
+      {
+        "requested": "初回セットアップの後に、登録の進み具合と件数が表示される（PRレビューの指摘）",
+        "delivered": "セットアップでDBの作成が済んだら reconnectWebSocket を呼ぶ。",
+        "evidence": "websocket-retry.spec.mjs で、上限に届いた後のセットアップ成功で新しい接続が始まった。",
         "status": "met"
       }
     ],
     "review": {
-      "challenge": "状態の JSON が壊れていた場合に回数が戻らなくならないか、上限の計算が変わらないか、成功のメッセージの条件が変わらないか、を反証した。",
-      "finding": "回数は JSON を読めた後に戻すため、壊れた状態では戻らない。上限は従来の「設定の回数か10回の小さいほう」と同じ。成功のメッセージは戻す前の回数で判定する。",
-      "response": "上限の計算は Math.min(設定の回数, 10) にまとめ、成功のメッセージの判定は最初の状態を受け取ったときへ移した。",
-      "verified_against_source": "websocket.js の変更前後と websocketRetry.js、statusWebSocket.js、手元の Node.js の実行結果を照合した。"
+      "challenge": "状態の JSON が壊れていた場合に回数が戻らなくならないか、上限の計算が変わらないか、初回セットアップで上限に届いた後に状態が戻るか、を反証した（PRレビューの指摘を含む）。",
+      "finding": "回数は JSON を読めた後に戻すため、壊れた状態では戻らない。上限は従来の「設定の回数か10回」のまま。初回セットアップで上限に届くと、そのままでは状態が戻らなかった。接続できたときのメッセージは、上限に届く前に回数が戻るため通らない分岐だった。",
+      "response": "回数を数える部品をやめて onmessage で0に戻すだけにし、セットアップのDB作成後に接続し直す処理と、上限のメッセージの案内を足した。通らない分岐は消した。",
+      "verified_against_source": "websocket.js と SetupVue.vue の変更前後、statusWebSocket.js、Playwright の実行結果を照合した。"
     },
     "remaining": [],
     "application": "applied"
