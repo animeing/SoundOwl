@@ -65,12 +65,15 @@ class SoundCatalogRepository {
   }
 
   /**
-   * artist/title/album_titleから音源を検索する。
+   * artist/title/album_titleから音源を検索し、指定した範囲の1ページ分を返す。
+   * 並び順は、完全一致を先に、名前の短い順に並べ、同じ長さの曲は sound_hash で決める。
+   * 順序が毎回同じになるので、ページを続けて読んでも曲が重複・欠落しない（読む間に曲が増減しない限り）。
    *
-   * @param {string} word 検索語。
+   * @param {string} word 検索語。空文字ならすべての曲が一致する。
+   * @param {{limit:number, offset:number}} page 1ページの件数と、先頭から飛ばす件数。
    * @returns {Promise<Object[]>} API表示用sound DTO配列。
    */
-  async searchSounds(word) {
+  async searchSounds(word, { limit, offset }) {
     const like = `%${word}%`;
     return mapSoundRows(await queryRows(
       this.db,
@@ -78,8 +81,9 @@ class SoundCatalogRepository {
        WHERE artist_name LIKE ? OR title LIKE ? OR album_title LIKE ?
        ORDER BY
          CASE WHEN artist_name = ? THEN 1 WHEN title = ? THEN 1 WHEN album_title = ? THEN 1 ELSE 2 END,
-         CHAR_LENGTH(artist_name), CHAR_LENGTH(title), CHAR_LENGTH(album_title)`,
-      [like, like, like, word, word, word],
+         CHAR_LENGTH(artist_name), CHAR_LENGTH(title), CHAR_LENGTH(album_title), sound_hash
+       LIMIT ? OFFSET ?`,
+      [like, like, like, word, word, word, limit, offset],
     ));
   }
 

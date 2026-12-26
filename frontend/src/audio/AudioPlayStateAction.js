@@ -231,7 +231,7 @@ export class AudioPlayStateAction extends EventTarget{
    * @private
    */
   #advanceToNextClip() {
-    const next = this.playList.next();
+    const next = this.playList.next(true);
     if (!next) {
       this.pause();
       this.dispatchEvent(this.audioUpdatedEvent);
@@ -268,7 +268,7 @@ export class AudioPlayStateAction extends EventTarget{
       failureNotice.close(4500);
     });
     playHistoryRequest.execute();
-    let clip = this.playList.next();
+    let clip = this.playList.next(true);
     if(clip == null)
     {
       this.currentPlayState = AudioPlayStateEnum.STOP;

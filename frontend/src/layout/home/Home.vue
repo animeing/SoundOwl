@@ -106,7 +106,8 @@ export default {
         return;
       }
       let audioBeforeClip = audio.currentAudioClip;
-      if(!audio.playList.isSamePlaylist(this.newSoundClips)) {
+      // 中身が同じでも、検索の結果から続きを足している再生の順番（owner あり）なら、この一覧に置き換えて持ち主を外す（#477）。
+      if(!audio.playList.isSamePlaylist(this.newSoundClips) || audio.playList.owner !== null) {
         audio.playList.updatePlaylist(this.newSoundClips);
       }
       if(audioBeforeClip == null) {
@@ -131,7 +132,8 @@ export default {
         return;
       }
       let audioBeforeClip = audio.currentAudioClip;
-      if(!audio.playList.isSamePlaylist(this.soundClips)) {
+      // 中身が同じでも、検索の結果から続きを足している再生の順番（owner あり）なら、この一覧に置き換えて持ち主を外す（#477）。
+      if(!audio.playList.isSamePlaylist(this.soundClips) || audio.playList.owner !== null) {
         audio.playList.updatePlaylist(this.soundClips);
       }
       if(audioBeforeClip == null) {

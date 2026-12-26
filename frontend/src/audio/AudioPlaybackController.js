@@ -56,6 +56,8 @@ export class AudioPlaybackController {
     if(audioClip == undefined && this.audioPlayer.playList.currentAudioClip == undefined) {
       return;
     }
+    // 再生し直したら、検索結果の区切りで止まっていた「次へ」は済んだものとする（#477）。
+    this.audioPlayer.playList.pendingAdvance = null;
     this.audioPlayer.audioPlayStateAction.lockEventTarget.action('setStopUpdate');
     if(audioClip != undefined && this.audioPlayer.playList.findAudioClipPosition(audioClip) == -1) {
       this.audioPlayer.playList.appendAudioClipNext(audioClip);
@@ -105,6 +107,8 @@ export class AudioPlaybackController {
     }
     this.audioPlayer.audio.pause();
     this.audioPlayer.audio.currentTime = 0;
+    // 利用者が止めたら、検索結果の区切りで止まっていた「次へ」も取り消す（#477）。
+    this.audioPlayer.playList.pendingAdvance = null;
     this.audioPlayer.audioPlayStateAction.currentPlayState = AudioPlayStateEnum.STOP;
     this.audioPlayer.eventSupport.dispatchEvent(new CustomEvent('stop'));
   }
