@@ -18,6 +18,7 @@
     "test:search-pages": "node --test --experimental-test-coverage --test-coverage-include=src/utilization/searchPages.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/search-pages.unit.mjs",
     "test:host-policy": "node --test --experimental-test-coverage --test-coverage-include=hostPolicy.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/host-policy.unit.mjs",
     "test:allowed-origins": "node --test --experimental-test-coverage --test-coverage-include=src/utilization/allowedOrigins.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/allowed-origins.unit.mjs",
+    "test:websocket-retry": "node --test --experimental-test-coverage --test-coverage-include=src/utilization/websocketRetry.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/websocket-retry.unit.mjs",
     "test:album-artists": "node --test --experimental-test-coverage --test-coverage-include=src/layout/albumList/parts/albumArtistNames.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/album-artist-names.unit.mjs",
     "test:layout-ci-jobs": "node --test --experimental-test-coverage --test-coverage-include=tests/scripts/layout-ci-jobs.mjs --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/layout-ci-jobs.unit.mjs",
     "test:layout": "playwright test --config playwright.config.mjs",

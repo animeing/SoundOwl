@@ -1,5 +1,6 @@
 
 import { BASE } from './utilization/path';
+import { createReconnectCounter } from './utilization/websocketRetry.js';
 
 export const SoundOwlProperty = {};
 SoundOwlProperty.WebSocket = {};
@@ -23,7 +24,8 @@ const maxRetryLimit = 10;
 const defaultRetryInterval = 1000;
 const minRetryInterval = 100;
 const maxRetryInterval = 5000;
-let retryCount = 0;
+// 接続後に最初の状態を受け取るまでは回数を戻さない（#584）。
+const reconnectCounter = createReconnectCounter();
 let reconnectTimer = null;
 
 export const connectWebSocket = () =>{
@@ -34,7 +36,15 @@ export const connectWebSocket = () =>{
   SoundOwlProperty.WebSocket.Socket = new WebSocket(BASE.WEBSOCKET_URL);
 
   SoundOwlProperty.WebSocket.Socket.onopen = function() {
-    if(retryCount > SoundOwlProperty.WebSocket.retryCount){
+    reconnectCounter.opened();
+    SoundOwlProperty.WebSocket.EventTarget.dispatchEvent(new Event('connect'));
+  };
+
+  SoundOwlProperty.WebSocket.Socket.onmessage = function(event) {
+    let websocketData = JSON.parse(event.data);
+    // 状態を受け取れたので、つながったとみなして再接続の回数を戻す。
+    const failuresBeforeConnect = reconnectCounter.received();
+    if(failuresBeforeConnect !== null && failuresBeforeConnect > SoundOwlProperty.WebSocket.retryCount){
       let message = document.createElement('sw-message-button');
       message.addItem('Close', ()=>{
         message.close();
@@ -43,12 +53,6 @@ export const connectWebSocket = () =>{
       message.close(10000);
       message.open();
     }
-    retryCount = 0;
-    SoundOwlProperty.WebSocket.EventTarget.dispatchEvent(new Event('connect'));
-  };
-
-  SoundOwlProperty.WebSocket.Socket.onmessage = function(event) {
-    let websocketData = JSON.parse(event.data);
     const serverRetryCount = Number(websocketData.context.websocket.retry_count);
     SoundOwlProperty.WebSocket.retryCount = Number.isInteger(serverRetryCount) && serverRetryCount >= 0
       ? Math.min(serverRetryCount, maxRetryLimit)
@@ -77,8 +81,7 @@ export const connectWebSocket = () =>{
     }
     const retryInterval = safeRetryInterval(SoundOwlProperty.WebSocket.retryInterval);
     reconnectTimer = setTimeout(()=>{
-      retryCount++;
-      if(retryCount >= SoundOwlProperty.WebSocket.retryCount || retryCount >= maxRetryLimit){
+      if(reconnectCounter.closed(Math.min(SoundOwlProperty.WebSocket.retryCount, maxRetryLimit))){
         let message = document.createElement('sw-message-button');
         message.addItem('Close', ()=>{
           message.close();
@@ -105,7 +108,7 @@ const safeRetryInterval = (value) => {
 };
 
 export const reconnectWebSocket = () => {
-  retryCount = 0;
+  reconnectCounter.reset();
   if (reconnectTimer != null) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
