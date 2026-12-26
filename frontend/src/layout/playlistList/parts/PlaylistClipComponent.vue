@@ -55,8 +55,14 @@ export default {
     },
   },
   methods: {
+    /**
+     * プレイリストの代表画像の URL を作る。名前の & + # % などがそのまま入ると別の名前として届くため、
+     * URL 用にエンコードする（#585）。
+     * @param {string} playlistName プレイリスト名。
+     * @returns {string} 代表画像の URL。
+     */
     createImageSrc(playlistName) {
-      return `${BASE.HOME}img/playlist_art?playlist=${playlistName}`;
+      return `${BASE.HOME}img/playlist_art?playlist=${encodeURIComponent(playlistName)}`;
     },
   },
 };
