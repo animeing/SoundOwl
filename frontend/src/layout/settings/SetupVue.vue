@@ -14,7 +14,7 @@
 import { MessageButtonWindow, toBoolean } from '../../base';
 import { LockStatus, SetupDataBase, SoundRegistAction, UpdateSetting } from '../../page';
 import SettingFormComponent from './contents/SettingFormComponent.vue';
-import { showInvalidExclusionPaths, showSoundRegistrationError, showSoundRegistrationResult } from './registrationFeedback.js';
+import { showDatabaseSetupError, showInvalidExclusionPaths, showSoundRegistrationError, showSoundRegistrationResult } from './registrationFeedback.js';
 
 export default {
   name:'SetupVue',
@@ -123,12 +123,17 @@ export default {
     /**
      * DBのテーブルを作成する。登録済みのデータがあるDBは、作り直す前に確認する。
      * 作り直さないを選んだ場合も、既存のDBのまま後続の登録処理へ進む。
+     * 作成に失敗した場合は理由を表示し、後続の登録処理へ進まない（#581）。
      * @param {boolean} confirmRebuild 作り直しの確認を受けた要求なら true。
      * @param {string} databaseId 確認したときにバックエンドが示した DB の識別子。確認の後に DB が切り替わっていれば、改めて確認を求められる。
-     * @returns {Promise<void>} 作成・確認・失敗表示のいずれかが済んだら解決する。
+     * @returns {Promise<void>} 作成か、作り直さない選択が済んだら解決し、作成に失敗したら reject する。
      */
     createDatabase(confirmRebuild = false, databaseId = '') {
-      return new Promise(resolve=>{
+      return new Promise((resolve, reject)=>{
+        const fail = (response) => {
+          showDatabaseSetupError(response);
+          reject(new Error('Could not create the database tables.'));
+        };
         let createTableAction = new SetupDataBase;
         if (confirmRebuild) {
           createTableAction.formDataMap.append('confirm_rebuild', '1');
@@ -143,7 +148,7 @@ export default {
                         Do you want to rebuild the database?`;
             confirmWindow.addItem('OK', ()=>{
               confirmWindow.close();
-              this.createDatabase(true, data.database_id || '').then(resolve);
+              this.createDatabase(true, data.database_id || '').then(resolve, reject);
             });
             confirmWindow.addItem('CANCEL', ()=>{
               confirmWindow.close();
@@ -158,26 +163,20 @@ export default {
             confirmWindow.open();
             return;
           }
-          if(data.status == 'error') {
-            let messageButtonWindow = new MessageButtonWindow();
-            messageButtonWindow.value = `Create DB Error
-                        Code : ${data.errorNo}`;
-            messageButtonWindow.addItem('Close', ()=>{
-              messageButtonWindow.close();
-            });
-            messageButtonWindow.open();
-          } else if(data.status == 'success'){
-            let messageButtonWindow = new MessageButtonWindow();
-            messageButtonWindow.value = 'Created DB';
-            messageButtonWindow.addItem('Close', ()=>{
-              messageButtonWindow.close();
-            });
-            messageButtonWindow.open();
+          if(data?.status != 'success') {
+            fail(data);
+            return;
           }
+          let messageButtonWindow = new MessageButtonWindow();
+          messageButtonWindow.value = 'Created DB';
+          messageButtonWindow.addItem('Close', ()=>{
+            messageButtonWindow.close();
+          });
+          messageButtonWindow.open();
           resolve();
         });
-        createTableAction.httpRequestor.addEventListener('error', ()=>{
-          resolve();
+        createTableAction.httpRequestor.addEventListener('error', event=>{
+          fail(event.detail?.response);
         });
         let messageButtonWindow = new MessageButtonWindow();
         messageButtonWindow.value = confirmRebuild ? 'DB Rebuild start.' : 'DB Create start.';

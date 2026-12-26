@@ -1,0 +1,87 @@
+{
+  "title": "DB作成に失敗したら理由を表示し、曲の登録を始めない（#581）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#581 の不具合について、セットアップのDB作成の失敗を成功と同じに扱っていた画面の処理を直す判断を残す。実行時には読み込まない。",
+  "baseline": "main / a185e160197a93fe122aef209973e3b33aec9bed",
+  "concern": "SetUpでテーブルの作成が失敗しても、1秒後に音楽フォルダの登録が始まり、画面には作成の失敗が出なかった。利用者は登録側のエラーや空の一覧から原因をたどることになる。",
+  "existing": {
+    "behavior": "SetupVue.vue の createDatabase は HTTP エラーの error リスナーで resolve() だけを呼び、成功と同じく後続の登録へ進んでいた。status が error のときに errorNo を表示する分岐は、今のバックエンドが返さない応答の形を前提にしていた。",
+    "reason_checked": "SetupVue.vue、registrationFeedback.js、frontend/src/base.js の HTTP 状態の判定、backend-node/src/api/httpServer.js の errorResponse、handlers.js の setupDatabaseTable、frontend/tests の SetUp を押す既存のテストと共通のモックを確認した。",
+    "intent": "作成の失敗後も登録へ進める意図を示す記述は無い。#538 が意図して登録へ進むとしたのは作り直しの確認で CANCEL を選んだ場合だけで、その動きは変えない。"
+  },
+  "keep_current": "作成の失敗が一時的でテーブルが残っていれば、登録だけは進んでいた。",
+  "scenarios": {
+    "used": {
+      "current": "作成が成功すれば登録へ進む。",
+      "proposed": "変えない。status が success の応答のときだけ作成の成功として扱う。",
+      "tradeoff": "実際の API は成功時に status: success を返すため、成功時の流れは変わらない。共通のモックも実際の API と同じ応答に合わせた。"
+    },
+    "unused": {
+      "current": "SetUpを押さない利用には関係しない。",
+      "proposed": "変わらない。",
+      "tradeoff": "他の画面に影響しない。"
+    },
+    "first": {
+      "current": "初回のセットアップで作成に失敗すると、テーブルが無いまま登録が始まり、登録のエラーだけが出た。",
+      "proposed": "作成に失敗したことと、登録を始めなかったことを表示して止める。",
+      "tradeoff": "利用者は原因を直してからもう一度SetUpを押す必要がある。"
+    },
+    "reuse": {
+      "current": "作り直しの確認で OK を選んだ後に失敗しても、登録が始まった。",
+      "proposed": "OK の後の作成が失敗した場合も、同じく表示して止める。CANCEL は従来どおり既存のDBのまま登録へ進む。",
+      "tradeoff": "CANCEL の動き（#538）は変えないため、既存の利用者の手順は変わらない。"
+    },
+    "failure": {
+      "current": "HTTP 500 でも画面に何も出なかった。",
+      "proposed": "応答に公開用の detail があればそれを、無ければ既定の文言を出す。内部エラーの message は表示しない。",
+      "tradeoff": "既定の文言は原因を特定しないため、詳しい原因はバックエンドのログで確かめることになる。"
+    },
+    "concurrent": {
+      "current": "作成と登録の間に排他は無い。",
+      "proposed": "変えない。",
+      "tradeoff": "新しい状態は増やさない。"
+    }
+  },
+  "costs": "SetupVue.vue の分岐の整理（行数はほぼ同じ）、registrationFeedback.js の通知1つ、Playwright の試験1ファイル（6件）、共通モックの応答1つ。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "作成に失敗したDBへ登録を始めても成功しないため、止めて理由を出すほうが利用者の手間が少ない。変更前のコードで新しい試験を動かすと、失敗の4件が落ちることを確かめた。",
+  "comparison_result": "変更前は HTTP 500、409、status が success でない200、OK の後の500 のいずれでも登録の要求が送られ、作成の失敗は表示されなかった（新しい試験の4件が失敗）。変更後は4件とも失敗を表示して登録の要求を送らず、成功時と CANCEL 時は従来どおり1回だけ登録の要求を送った。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/SetupVue.vue @ a185e16",
+      "finding": "error リスナーは resolve() だけを呼び、1秒後に SoundRegistAction が実行されていた。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/setup-create-failure.spec.mjs（Playwright 1.65.2、chromium、1920x1080）",
+      "finding": "変更後は6件すべて成功。変更前の SetupVue.vue では失敗を扱う4件が失敗した。既存の setup-rebuild-confirm・sound-directory-setting・settings-db-connection の試験も含めた41件が成功した。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "DB作成に失敗したら曲の登録を始めない（#581）",
+        "delivered": "createDatabase は作成の失敗で reject し、後続の登録へ進まない。作り直しの OK の後の失敗も同じ。",
+        "evidence": "setup-create-failure.spec.mjs の失敗4件で、登録の要求が0回だった。",
+        "status": "met"
+      },
+      {
+        "requested": "作成の失敗を画面に出す",
+        "delivered": "公開用の detail か既定の文言を通知し、内部エラーの message は出さない。",
+        "evidence": "setup-create-failure.spec.mjs で、既定の文言と detail の表示、内部エラーの文言が出ないことを確かめた。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "成功時や CANCEL 時の登録が止まらないか、status を見るようにしたことで共通モックを使う既存の試験が落ちないか、を反証した。",
+      "finding": "共通モックは setup_database_table に status の無い応答を返していたため、そのままでは SetUp を押す既存の試験が失敗扱いになる。",
+      "response": "共通モックを実際の API と同じ status: success に合わせ、成功時と CANCEL 時に登録が1回だけ始まる試験を足した。",
+      "verified_against_source": "SetupVue.vue、registrationFeedback.js、handlers.js の setupDatabaseTable、layout-synthetic-mocks.mjs、手元の Playwright の実行結果を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
