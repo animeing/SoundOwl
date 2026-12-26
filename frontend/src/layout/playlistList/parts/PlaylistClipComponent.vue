@@ -26,7 +26,7 @@
             <p class="audio-uploader">
                 <span
                     class="audio-infomation"
-                    :data-hint="playlist.sound_count">{{ playlist.sound_count }} sounds</span>
+                    :data-hint="playlist.sound_count">{{ playlist.sound_count }} {{ playlist.sound_count === 1 ? 'sound' : 'sounds' }}</span>
             </p>
         </div>
     </div>

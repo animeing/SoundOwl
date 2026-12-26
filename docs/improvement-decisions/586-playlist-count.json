@@ -18,7 +18,7 @@
     "unused": {
       "current": "プレイリストを開かない利用には関係しない。",
       "proposed": "変わらない。",
-      "tradeoff": "他の画面とAPIに影響しない。"
+      "tradeoff": "0 sounds と表示される。1曲のときは 1 sound と表示する。"
     },
     "first": {
       "current": "曲の無いプレイリストは作れないが、行が消えると空になりうる。",
@@ -56,13 +56,13 @@
     },
     {
       "kind": "test",
-      "reference": "MariaDB 11.8（Docker）に初期化SQLと backend_contract_seed.sql を入れて PlaylistRepository.listPlaylistNames を実行",
+      "reference": "MariaDB 11.8（Docker）に初期化SQLと backend_contract_seed.sql を入れて PlaylistRepository.listPlaylistSummaries（変更前の名前は listPlaylistNames） を実行",
       "finding": "fixture-list は2、曲の無いプレイリストは0、曲を1つ消すと1。playlist は索引 Uni_Playlist で引かれた。"
     },
     {
       "kind": "test",
-      "reference": "backend-node/test/playlist-names.test.js、public-record-fields.test.js、frontend/tests/playlist-count.spec.mjs",
-      "finding": "SQLの形と文字列の件数の数値化、整形で名前と曲数だけが残ること、画面に「12 sounds」「0 sounds」が出ることを確かめた。common.js の C0・C1 は100%のまま。"
+      "reference": "backend-node/test/playlist-summaries.test.js、public-record-fields.test.js、frontend/tests/playlist-count.spec.mjs",
+      "finding": "SQLの形と文字列の件数の数値化、整形で名前と曲数だけが残ること、画面に「12 sounds」「1 sound」「0 sounds」が出ることを確かめた。common.js の C0・C1 は100%のまま。"
     }
   ],
   "completion": {
@@ -81,9 +81,9 @@
       }
     ],
     "review": {
-      "challenge": "曲数に消えた曲が入らないか、プレイリストが多いと遅くならないか、画面の基準画像が変わらないか、を反証した。",
+      "challenge": "曲数に消えた曲が入らないか、プレイリストが多いと遅くならないか、画面の基準画像が変わらないか、を反証した。 PRレビューで、関数名が中身と合わないこと、openapi の応答の oneOf が汎用の配列とも一致すること、1曲のときの表記を指摘された。",
       "finding": "消えた曲の行は外部キーの連動で消えるので数に入らない。集計は既存の索引で引ける。モックの値は同じなので、表示される数は変わらない。",
-      "response": "曲を消した後の数を実DBで確かめ、EXPLAIN で索引を確かめた。基準画像は CI の画面チェックで確かめる。",
+      "response": "曲を消した後の数を実DBで確かめ、EXPLAIN で索引を確かめた。基準画像は CI の画面チェックで確かめる。 関数と型を listPlaylistSummaries・mapPlaylistSummaryRecord・PlaylistSummary に改め（API の method=names は互換のためそのまま）、openapi は汎用の配列を消して anyOf にし、1曲は「1 sound」と表示する。",
       "verified_against_source": "playlistRepository.js、common.js、初期化SQL、layout-synthetic-mocks.mjs、手元の MariaDB と Playwright の実行結果を照合した。"
     },
     "remaining": [],

@@ -392,7 +392,7 @@ function createApiHandlers(deps) {
     async playlistAction({ form }) {
       switch (form.method) {
         case 'names':
-          return json(await repository.listPlaylistNames());
+          return json(await repository.listPlaylistSummaries());
         case 'sounds':
           if (!form.name) {
             return json({ status: 'error', detail: 'name is required.' }, 400);

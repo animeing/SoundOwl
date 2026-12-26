@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { PlaylistRepository } from '../src/db/repositories/playlistRepository.js';
 
-test('listPlaylistNames returns each playlist with the number of its sounds, newest first (#586)', async () => {
+test('listPlaylistSummaries returns each playlist with the number of its sounds, newest first (#586)', async () => {
   const calls = [];
   const db = {
     query: async (sql, params) => {
@@ -14,7 +14,7 @@ test('listPlaylistNames returns each playlist with the number of its sounds, new
     },
   };
 
-  const names = await new PlaylistRepository(db).listPlaylistNames();
+  const names = await new PlaylistRepository(db).listPlaylistSummaries();
 
   assert.deepEqual(names, [
     { play_list: 'newest', sound_count: 2 },

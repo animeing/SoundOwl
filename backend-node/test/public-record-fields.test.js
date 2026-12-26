@@ -5,7 +5,7 @@ import {
   PLAYLIST_SOUND_RECORD_FIELDS,
   SOUND_RECORD_FIELDS,
   mapHistoryRecord,
-  mapPlaylistNameRecord,
+  mapPlaylistSummaryRecord,
   mapPlaylistSoundRecord,
   mapSoundRecord,
   mimeFromPath,
@@ -121,9 +121,9 @@ test('a row without hash or date columns is copied without adding them', () => {
 });
 
 test('a playlist name record keeps only the name and the sound count as a number (#586)', () => {
-  assert.deepEqual(mapPlaylistNameRecord({ play_list: 'R&B', sound_count: '12', update_datetime: '2026-12-26', art: 'binary' }), {
+  assert.deepEqual(mapPlaylistSummaryRecord({ play_list: 'R&B', sound_count: '12', update_datetime: '2026-12-26', art: 'binary' }), {
     play_list: 'R&B',
     sound_count: 12,
   });
-  assert.deepEqual(mapPlaylistNameRecord({ play_list: 'empty', sound_count: 0 }), { play_list: 'empty', sound_count: 0 });
+  assert.deepEqual(mapPlaylistSummaryRecord({ play_list: 'empty', sound_count: 0 }), { play_list: 'empty', sound_count: 0 });
 });

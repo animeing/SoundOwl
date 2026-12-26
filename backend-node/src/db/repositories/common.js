@@ -80,7 +80,7 @@ function mapPlaylistSoundRecord(row) {
  * @param {DbRow} row play_list と sound_count を持つ 1 行。
  * @returns {{play_list:string,sound_count:number}} プレイリスト名と曲数だけを持つレコード。
  */
-function mapPlaylistNameRecord(row) {
+function mapPlaylistSummaryRecord(row) {
   return { play_list: row.play_list, sound_count: Number(row.sound_count) };
 }
 
@@ -176,7 +176,7 @@ export {
   compressNullableHash,
   formatDateTime,
   mapHistoryRecord,
-  mapPlaylistNameRecord,
+  mapPlaylistSummaryRecord,
   mapPlaylistSoundRecord,
   mapSoundRecord,
   mimeFromPath,

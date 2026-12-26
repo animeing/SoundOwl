@@ -92,7 +92,7 @@ class SoundOwlRepository {
   findPlaylistData(playList) { return this.playlist.findPlaylistData(playList); }
 
   /** @returns {Promise<Array<{play_list:string}>>} 更新日時の新しい順に並んだプレイリスト名一覧。 */
-  listPlaylistNames() { return this.playlist.listPlaylistNames(); }
+  listPlaylistSummaries() { return this.playlist.listPlaylistSummaries(); }
 
   /** @param {string} name プレイリスト名。 @returns {Promise<Array<Record<string, any>>>} 指定プレイリストに含まれる楽曲一覧。 */
   listPlaylistSounds(name) { return this.playlist.listPlaylistSounds(name); }
