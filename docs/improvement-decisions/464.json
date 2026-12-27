@@ -47,7 +47,7 @@
   "rationale": "利用者が12月15日の案どおり進めると決めた。成功時の表示は変えずに、失敗時と並行要求の状態のずれだけを直せる。#498 は閉じたので、まとめる案は使えない。",
   "comparison_result": "変更前は play() が拒否されても PLAY のまま残り、準備中の一時停止や曲の差し替えの後に古い曲が鳴り得た。変更後は失敗で一時停止に戻して知らせ、古い要求の完了・失敗は無視する。成功時の状態・イベント・タイトルは変わらない。単体テストで変更前に10件が失敗し、変更後に12件が通ることを確かめた。",
   "unresolved": [],
-  "next_check": "PR の CI（Webpack の単体テスト手順、画面チェック）の結果を completion に記録する。実ブラウザの自動再生制限での確認は CI に無いため、単体テストの模擬で確かめる。",
+  "next_check": "マージ後は追加の確認は要らない。実ブラウザの自動再生制限での表示は、単体テストの模擬で確かめた範囲に留まる。",
   "evidence": [
     {
       "kind": "code",
@@ -64,5 +64,41 @@
       "reference": "frontend/tests/audio-play-failure.test.cjs（node --experimental-vm-modules --test）",
       "finding": "変更前のコードでは12件中10件が失敗し、変更後は12件が通った。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "play() が拒否されたら再生中の表示と成功イベントを残さない（#464 の完了条件）",
+        "delivered": "拒否されたら一時停止に戻して pause イベントを出し、メッセージで知らせる。準備の時間切れも同じ。",
+        "evidence": "PR #595 の NodeJS with Webpack run 52080993489 の『Test play failure returns to pause』で、NotAllowedError・その他の拒否・準備の時間切れの単体テストが成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "正常再生では今までどおり更新される",
+        "delivered": "成功時は押した時点で再生中にし、play イベントとタイトルの設定も変えない。",
+        "evidence": "同 run の単体テスト「a play() that starts keeps the play state…」と「play() returning nothing…」が成功した。Frontend Layout Regression run 52080993499 で画面の見た目が基準画像のままであることを確かめた。",
+        "status": "met"
+      },
+      {
+        "requested": "連続した曲切替で古い要求の完了が新曲の状態を上書きしない（古い再生要求は捨てる）",
+        "delivered": "再生・一時停止・停止・曲の差し替えのたびに番号を進め、古い番号の準備完了と失敗を無視する。",
+        "evidence": "同 run の単体テスト「an older play request finishing late…」「an older play() rejecting after a newer song…」「pause or stop during preparation…」「switching the song without playing…」が成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "失敗後に再操作できる",
+        "delivered": "失敗後は一時停止の表示に戻り、更新処理のロックも戻すので、再生を押せば再試行する。",
+        "evidence": "同 run の単体テスト「the player can be played again after a failure」が成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "曲の切替で前の play() が AbortError になったとき新しい曲を止めないか、一時停止中に準備が済んで鳴り出さないか、準備の失敗で更新処理のロックが戻らないか、play() が Promise を返さない古いブラウザで失敗扱いにしないか、画面の見た目が変わらないかを反証した。",
+      "finding": "準備の拒否は今まで未処理の拒否になっていた。番号を play() の中の audioDeployment で進めると自分の要求を捨ててしまうため、曲の差し替えでは setCurrentAudioClip だけで進める必要があった。",
+      "response": "準備の拒否も playFailed で扱い、finally でロックを戻す。番号は play()・pause()・stop()・setCurrentAudioClip で進めた。それぞれを単体テストにし、変更前のコードで10件が失敗することを確かめた。",
+      "verified_against_source": "frontend/src/audio/AudioPlaybackController.js、AudioPlayStateAction.js（次の曲への進行と一時停止）、footer の AudioController.vue・AudioIconControl.vue を照合し、PR #595 の head 4b7017e で NodeJS with Webpack run 52080993489、Frontend Layout Regression run 52080993499、Backend Contract run 52080993481、Docker run 52080993483、判断記録 run 52080993492 の成功を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
