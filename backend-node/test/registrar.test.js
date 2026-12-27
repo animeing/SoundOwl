@@ -391,10 +391,11 @@ test('SoundRegistrar 全体登録: BPM だけのジョブを積めない → 登
   }
 });
 
-test('album matching follows artist, artwork, and year compatibility rules', () => {
+test('album matching follows artist and artwork rules, not the year alone (#468)', () => {
   const art = Buffer.from('same-art');
   assert.equal(isSameAlbum({ artist_id: 'artist-a' }, { artistId: 'artist-a', metadata: {} }), true);
-  assert.equal(isSameAlbum({ artist_id: 'artist-b', year: '2026' }, { artistId: 'artist-a', metadata: { year: '2026' } }), true);
+  // 同名・同年でも、アーティストも画像も違えば別のアルバム。
+  assert.equal(isSameAlbum({ artist_id: 'artist-b', year: '2026' }, { artistId: 'artist-a', metadata: { year: '2026' } }), false);
   assert.equal(hasSameArtwork({
     album_art: art,
     art_mime: 'image/png',

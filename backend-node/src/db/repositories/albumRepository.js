@@ -1,5 +1,17 @@
 import { compressNullableHash, queryRows } from './common.js';
 
+/** 列が無い時の MariaDB のエラー番号。 */
+const ER_BAD_FIELD_ERROR = 1054;
+
+/**
+ * LIKE の検索語で、% と _ と区切りの ! を文字として扱うようにします。
+ * @param {string} value 検索語。
+ * @returns {string} ! で逃がした検索語。
+ */
+function escapeLike(value) {
+  return String(value).replace(/[!%_]/g, (character) => `!${character}`);
+}
+
 /**
  * AlbumRepositoryを扱う class です。
  */
@@ -118,27 +130,59 @@ class AlbumRepository {
   }
 
     /**
+     * アルバムの曲のうち、指定したフォルダの直下にあるものが1曲でもあるか確かめます（#468）。
+     * 同名アルバムを、タグや画像で決まらない時に同じフォルダの曲でまとめるために使います。
+     * @param {string} albumKey 確かめるアルバムの album_key。
+     * @param {string} folder 区切りが / のフォルダのパス（末尾の / は無し）。
+     * @returns {Promise<boolean>} 直下に曲があれば true。
+     */
+    async albumHasSoundInFolder(albumKey, folder) {
+    const prefix = `${escapeLike(folder)}/`;
+    const rows = await queryRows(
+      this.db,
+      "SELECT 1 AS found FROM sound_link WHERE album_hash = ? AND data_link LIKE ? ESCAPE '!' AND data_link NOT LIKE ? ESCAPE '!' LIMIT 1",
+      [albumKey, `${prefix}%`, `${prefix}%/%`],
+    );
+    return rows.length > 0;
+  }
+
+    /**
      * insertAlbum は、新規レコードを DB に追加します。
      * @param {Record<string, unknown>} album insertAlbum の処理で使用する album。
      * @returns {Promise<unknown>} insertAlbum の処理結果。
      */
     async insertAlbum(album) {
-    await queryRows(
-      this.db,
-      `INSERT INTO album
-       (album_key, album_id, title, artist_id, album_art, art_mime, art_length, year)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        album.album_key,
-        album.album_id,
-        album.title,
-        album.artist_id ?? null,
-        album.album_art ?? null,
-        album.art_mime ?? null,
-        album.art_length ?? null,
-        album.year ?? null,
-      ],
-    );
+    const values = [
+      album.album_key,
+      album.album_id,
+      album.title,
+      album.artist_id ?? null,
+      album.album_art ?? null,
+      album.art_mime ?? null,
+      album.art_length ?? null,
+      album.year ?? null,
+    ];
+    try {
+      await queryRows(
+        this.db,
+        `INSERT INTO album
+         (album_key, album_id, title, artist_id, album_artist, album_art, art_mime, art_length, year)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [...values.slice(0, 4), album.album_artist ?? null, ...values.slice(4)],
+      );
+    } catch (error) {
+      // 起動時の保守で album_artist 列を足せなかった DB でも、曲の登録は止めない（アルバムアーティストだけ保存しない）。
+      if (error?.errno !== ER_BAD_FIELD_ERROR) {
+        throw error;
+      }
+      await queryRows(
+        this.db,
+        `INSERT INTO album
+         (album_key, album_id, title, artist_id, album_art, art_mime, art_length, year)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        values,
+      );
+    }
     return album;
   }
 }
@@ -158,4 +202,4 @@ function orderAlbumArtists(representative, soundArtists) {
   return ordered.map((artist) => ({ artist_id: artist.artist_id, artist_name: artist.artist_name }));
 }
 
-export { AlbumRepository, orderAlbumArtists };
+export { AlbumRepository, escapeLike, orderAlbumArtists };

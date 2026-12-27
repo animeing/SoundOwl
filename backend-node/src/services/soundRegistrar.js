@@ -220,7 +220,7 @@ class SoundRegistrar {
     }
 
     if (soundMetadata.album) {
-      const album = await this.findOrCreateAlbum(soundMetadata.album, soundRecord.artist_id, soundMetadata);
+      const album = await this.findOrCreateAlbum(soundMetadata.album, soundRecord.artist_id, soundMetadata, filePath);
       soundRecord.album_hash = album.album_key;
       soundRecord.album_title = album.title;
     } else if (soundMetadata.album === false) {
@@ -247,25 +247,45 @@ class SoundRegistrar {
   }
 
   /**
-   * アルバム名、アーティスト、画像、年の情報から同一アルバムを探し、無ければ作成します。
+   * アルバム名と、アルバムアーティスト・曲のアーティスト・画像・フォルダの情報から同一アルバムを探し、無ければ作成します（#468）。
+   * 年が同じというだけではまとめません。
    * @param {string} albumTitle 登録または検索するアルバム名。
-   * @param {string|null} artistId アルバムアーティストの artist_id。タグが無い場合は null。
-   * @param {{year?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}} metadata 正規化済みタグ情報。画像と年の同一判定にも使います。
+   * @param {string|null} artistId 曲のアーティストの artist_id。タグが無い場合は null。
+   * @param {{albumArtist?:string|false,year?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}} metadata 正規化済みタグ情報。
+   * @param {string|null} [filePath=null] 登録する音源のパス。画像もアーティストも決め手にならない時、同じフォルダの曲を探すのに使います。
    * @returns {Promise<Record<string, unknown>>} 登録済みまたは新規作成したアルバム。
    */
-  async findOrCreateAlbum(albumTitle, artistId, metadata) {
+  async findOrCreateAlbum(albumTitle, artistId, metadata, filePath = null) {
     const existing = await this.repository.findAlbumByTitle(albumTitle);
-    const match = existing.find((album) => isSameAlbum(album, { artistId, metadata }));
-    if (match) {
-      return match;
+    const context = { artistId, metadata };
+    const undecided = [];
+    for (const album of existing) {
+      const decision = albumMatch(album, context);
+      if (decision === true) {
+        return album;
+      }
+      if (decision === null) {
+        undecided.push(album);
+      }
+    }
+    // タグや画像で決まらない時は、同じフォルダに入っている同名アルバムの曲があればまとめる（画像の無いコンピレーションなど）。
+    const folder = filePath ? soundFolder(filePath) : null;
+    if (folder && this.repository.albumHasSoundInFolder) {
+      for (const album of undecided) {
+        if (await this.repository.albumHasSoundInFolder(album.album_key, folder)) {
+          return album;
+        }
+      }
     }
 
     const albumId = sha1(albumTitle);
+    const albumArtist = metadata.albumArtist || null;
     const album = {
-      album_key: artistId ? `${albumId}${artistId}` : `${albumId}${sha1(`${albumTitle}:${Date.now()}`)}`,
+      album_key: newAlbumKey(albumTitle, albumId, artistId, albumArtist, filePath),
       album_id: albumId,
       title: albumTitle,
       artist_id: artistId,
+      album_artist: albumArtist,
       album_art: metadata.picture?.data ?? null,
       art_mime: metadata.picture?.mime ?? null,
       art_length: metadata.picture?.length ?? null,
@@ -276,19 +296,62 @@ class SoundRegistrar {
 }
 
 /**
- * 既存アルバムが今回登録する音源のアルバムと同一か判定します。
- * @param {{artist_id:string|null,album_art?:Buffer,art_length?:number|null,art_mime?:string|null,year?:string|null}} album DB から取得した同名アルバム候補。
- * @param {{artistId:string|null,metadata:{year?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}}} context 今回登録する音源のアーティスト ID とメタデータ。
- * @returns {boolean} アーティスト ID、画像ハッシュ、年のいずれかが一致すれば true。
+ * 新しく作るアルバムの album_key を作ります。
+ * 曲のアーティストが同じでもアルバムアーティストが違えば別のアルバムになるため、アルバムアーティストがあればそれを使います。
+ * 既存のアルバムの album_key（アルバム名と曲のアーティスト）とは重ならないよう、アルバムアーティストには接頭辞を付けます。
+ * @param {string} albumTitle アルバム名。
+ * @param {string} albumId アルバム名の sha1。
+ * @param {string|null} artistId 曲のアーティストの artist_id。
+ * @param {string|null} albumArtist アルバムアーティスト。
+ * @param {string|null} filePath 最初に登録する音源のパス。アーティストの無いアルバムを、同じ時刻に作っても重ならないようにします。
+ * @returns {string} album_key。
  */
-function isSameAlbum(album, { artistId, metadata }) {
-  if (album.artist_id === artistId) {
+function newAlbumKey(albumTitle, albumId, artistId, albumArtist, filePath) {
+  if (albumArtist) {
+    return `${albumId}${sha1(`album-artist:${albumArtist}`)}`;
+  }
+  return artistId ? `${albumId}${artistId}` : `${albumId}${sha1(`${albumTitle}:${filePath ?? ''}:${Date.now()}`)}`;
+}
+
+/**
+ * 既存アルバムが今回登録する音源のアルバムかどうかを、タグと画像から判定します（#468）。
+ * - 両方にアルバムアーティストがあれば、それが同じかどうかで決めます。
+ * - そうでなければ、曲のアーティストが同じ（どちらも未設定の場合は除く）か、画像が同じならまとめます。
+ * - 年が同じというだけではまとめません。
+ * @param {{artist_id:string|null,album_artist?:string|null,album_art?:Buffer,art_length?:number|null,art_mime?:string|null}} album DB から取得した同名アルバム候補。
+ * @param {{artistId:string|null,metadata:{albumArtist?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}}} context 今回登録する音源のアーティスト ID とメタデータ。
+ * @returns {boolean|null} 同じなら true、別なら false、タグと画像では決まらない（フォルダで判断する）なら null。
+ */
+function albumMatch(album, { artistId, metadata }) {
+  if (metadata.albumArtist && album.album_artist) {
+    return metadata.albumArtist === album.album_artist;
+  }
+  if (artistId && album.artist_id === artistId) {
     return true;
   }
   if (hasSameArtwork(album, metadata.picture)) {
     return true;
   }
-  return Boolean(metadata.year && album.year === metadata.year);
+  return null;
+}
+
+/**
+ * 既存アルバムが今回登録する音源のアルバムとタグと画像から同一と言えるか判定します。
+ * @param {{artist_id:string|null,album_artist?:string|null,album_art?:Buffer,art_length?:number|null,art_mime?:string|null}} album DB から取得した同名アルバム候補。
+ * @param {{artistId:string|null,metadata:{albumArtist?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}}} context 今回登録する音源のアーティスト ID とメタデータ。
+ * @returns {boolean} albumMatch が true の時だけ true。
+ */
+function isSameAlbum(album, context) {
+  return albumMatch(album, context) === true;
+}
+
+/**
+ * 音源ファイルの入っているフォルダを、data_link と同じ区切り（/）で返します。
+ * @param {string} filePath 音源ファイルのパス。
+ * @returns {string} フォルダのパス。
+ */
+function soundFolder(filePath) {
+  return path.posix.dirname(String(filePath).replaceAll('\\', '/'));
 }
 
 /**
@@ -368,7 +431,9 @@ export {
   SOUND_EXTENSIONS,
   SoundRegistrar,
   formatDateTime,
+  albumMatch,
   hasSameArtwork,
   isSameAlbum,
+  soundFolder,
   listSoundFiles,
 };
