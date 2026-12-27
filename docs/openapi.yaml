@@ -510,14 +510,16 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
+                # An empty array matches both array forms, so anyOf rather than oneOf.
+                anyOf:
                   - $ref: "#/components/schemas/SuccessDetailStatus"
                   - $ref: "#/components/schemas/ErrorDetailStatus"
                   - type: array
+                    description: method=names. Playlists newest first, each with its number of sounds.
                     items:
-                      type: object
-                      additionalProperties: true
+                      $ref: "#/components/schemas/PlaylistSummary"
                   - type: array
+                    description: method=sounds.
                     items:
                       $ref: "#/components/schemas/PlaylistSound"
         "400":
@@ -1002,6 +1004,17 @@ components:
           type: array
           items:
             type: string
+    PlaylistSummary:
+      type: object
+      required: [play_list, sound_count]
+      additionalProperties: false
+      properties:
+        play_list:
+          type: string
+        sound_count:
+          type: integer
+          minimum: 0
+          description: Number of sounds in the playlist (#586). Sounds removed from the library are not counted.
     PlaylistNamesRequest:
       type: object
       required: [method]
