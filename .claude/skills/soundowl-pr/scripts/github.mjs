@@ -65,55 +65,62 @@ function cleanMergeChecker(baseRef) {
   };
 }
 
-export async function gather(number) {
-  const repo = repoSlug();
-  const base = `repos/${repo}`;
-  const owner = api(base).owner.login;
+async function fetchPull(base, number) {
   let pr = api(`${base}/pulls/${number}`);
+  // mergeable は GitHub が後から計算するので、出るまで少し待つ
   for (let i = 0; i < 5 && pr.state === 'open' && pr.mergeable === null; i += 1) {
     await sleep(3000);
     pr = api(`${base}/pulls/${number}`);
   }
-  const head = pr.head.sha;
-
   try {
     execFileSync('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${number}/head:refs/remotes/origin/pr/${number}`,
       `+refs/heads/${pr.base.ref}:refs/remotes/origin/${pr.base.ref}`], { stdio: 'ignore' });
   } catch { /* 取れなくても API だけで判定し、取り込みの確認は「確かめられない」になる */ }
+  return pr;
+}
 
+// 最後のコード変更と、それを数えた時刻。
+// コミットの日時は push より前のことがある（承認の後に、承認の前に作ったコミットを push した場合）。
+// そこで、そのコミットを含む最初の push で作られた CI の記録（check suite）の時刻と、
+// force push の時刻（前のコミットに戻すと、承認したものと違う head になる）のうち、一番遅いものを使う。
+function findCodeChange(base, number, pr) {
   const commits = apiAll(`${base}/pulls/${number}/commits`).map((c) => ({
     sha: c.sha,
     parents: c.parents.map((p) => p.sha),
     message: c.commit.message,
     date: c.commit.committer.date,
-    committerLogin: c.committer?.login ?? null,
   }));
   const checkMerge = cleanMergeChecker(pr.base.ref);
   const mergeChecks = new Map();
-  const found = lastCodeChange(commits, (commit) => {
+  const lastCommit = lastCodeChange(commits, (commit) => {
     const clean = checkMerge(commit);
     mergeChecks.set(commit.sha, clean);
     return clean;
   });
-  // コミットの日時は push より前のことがある（承認の後に、承認の前に作ったコミットを push した場合）。
-  // push で作られる CI の記録（check suite）の時刻を、そのコミットを含む最初の push の時刻として使い、遅い方を取る。
-  let codeChange = null;
-  if (found) {
-    let pushedAt = null;
-    for (const commit of commits.slice(commits.indexOf(found))) {
-      const suites = api(`${base}/commits/${commit.sha}/check-suites?per_page=100`).check_suites ?? [];
-      if (suites.length) {
-        pushedAt = suites.map((s) => s.created_at).sort()[0];
-        break;
-      }
-    }
-    const date = pushedAt && pushedAt > found.date ? pushedAt : found.date;
-    codeChange = { ...found, committedAt: found.date, pushedAt, date };
-  }
+  if (!lastCommit) return { codeChange: null, codeChangeMerge: undefined };
 
-  const checkRuns = apiAll(`${base}/commits/${head}/check-runs`, (page) => page.check_runs)
+  let pushedAt = null;
+  for (const commit of commits.slice(commits.indexOf(lastCommit))) {
+    const suites = api(`${base}/commits/${commit.sha}/check-suites?per_page=100`).check_suites ?? [];
+    if (suites.length) {
+      pushedAt = suites.map((suite) => suite.created_at).sort()[0];
+      break;
+    }
+  }
+  const forcePushedAt = apiAll(`${base}/issues/${number}/timeline`)
+    .filter((event) => event.event === 'head_ref_force_pushed').map((event) => event.created_at).sort().at(-1) ?? null;
+  const date = [lastCommit.date, pushedAt, forcePushedAt].filter(Boolean).sort().at(-1);
+  return {
+    codeChange: { ...lastCommit, committedAt: lastCommit.date, pushedAt, forcePushedAt, date },
+    // 最後のコード変更が取り込みなら、競合を直したもの等（false）か、確かめられなかったもの（null）か
+    codeChangeMerge: lastCommit.parents.length > 1 ? mergeChecks.get(lastCommit.sha) : undefined,
+  };
+}
+
+function fetchChecks(base, pr) {
+  const checkRuns = apiAll(`${base}/commits/${pr.head.sha}/check-runs`, (page) => page.check_runs)
     .map((r) => ({ name: r.name, status: r.status, conclusion: r.conclusion, url: r.html_url }));
-  const statuses = (api(`${base}/commits/${head}/status`).statuses ?? []).map((s) => ({
+  const statuses = (api(`${base}/commits/${pr.head.sha}/status`).statuses ?? []).map((s) => ({
     name: s.context,
     status: s.state === 'pending' ? 'in_progress' : 'completed',
     conclusion: s.state,
@@ -122,9 +129,43 @@ export async function gather(number) {
   const rules = api(`${base}/rules/branches/${pr.base.ref}`) ?? [];
   const required = rules.filter((r) => r.type === 'required_status_checks')
     .flatMap((r) => r.parameters.required_status_checks.map((c) => c.context));
-  const ci = summarizeChecks([...checkRuns, ...statuses], [...new Set(required)]);
+  return summarizeChecks([...checkRuns, ...statuses], [...new Set(required)]);
+}
 
-  const threads = api(`${base}/pulls/${number}/ccr/review_threads`) ?? [];
+// レビューのスレッド（解決済みか）は REST に無い。Claude Code のクラウド環境は GraphQL を通さない代わりに
+// ccr/review_threads を中継するので、まずそれを使い、無い環境（手元の gh など）では GraphQL で取る。
+export function reviewThreads(base, number) {
+  try {
+    return api(`${base}/pulls/${number}/ccr/review_threads`) ?? [];
+  } catch (ccrError) {
+    const [owner, name] = base.replace(/^repos\//, '').split('/');
+    try {
+      const out = execFileSync('gh', ['api', 'graphql', '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `number=${number}`,
+        '-f', 'query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:100){nodes{databaseId}}}}}}}'],
+      { encoding: 'utf8' });
+      return JSON.parse(out).data.repository.pullRequest.reviewThreads.nodes.map((t) => ({
+        id: t.id, resolved: t.isResolved, outdated: t.isOutdated, path: t.path, line: t.line,
+        comment_ids: t.comments.nodes.map((c) => c.databaseId),
+      }));
+    } catch {
+      throw new Error(`レビューのスレッドを取れない（ccr/review_threads も GraphQL も使えない）: ${ccrError.message}`);
+    }
+  }
+}
+
+// 返信したスレッドを解決済みにする。取り方は reviewThreads と同じく ccr、無ければ GraphQL。
+export function resolveThread(base, number, commentId) {
+  try {
+    api(`${base}/pulls/${number}/ccr/comments/${commentId}/resolve`, { method: 'POST' });
+  } catch (ccrError) {
+    const thread = reviewThreads(base, number).find((t) => t.comment_ids.includes(Number(commentId)));
+    if (!thread?.id) throw new Error(`スレッドを解決済みにできない: ${ccrError.message}`);
+    execFileSync('gh', ['api', 'graphql', '-F', `id=${thread.id}`,
+      '-f', 'query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'], { encoding: 'utf8' });
+  }
+}
+
+function fetchConversation(base, number) {
   const issueComments = apiAll(`${base}/issues/${number}/comments`).map((c) => ({
     kind: 'comment', id: c.id, user: c.user.login, body: c.body, createdAt: c.created_at, updatedAt: c.updated_at,
     url: c.html_url,
@@ -137,9 +178,19 @@ export async function gather(number) {
     kind: 'review-comment', id: c.id, user: c.user.login, body: c.body, createdAt: c.created_at,
     updatedAt: c.updated_at, url: c.html_url, path: c.path, line: c.line ?? c.original_line, inReplyTo: c.in_reply_to_id,
   }));
-  const conversation = [...issueComments, ...reviews, ...reviewComments]
+  return [...issueComments, ...reviews, ...reviewComments]
     .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+}
 
+// pr-lib.mjs の decide() に渡す状態を集める。
+export async function gather(number) {
+  const repo = repoSlug();
+  const base = `repos/${repo}`;
+  const owner = api(base).owner.login;
+  const pr = await fetchPull(base, number);
+  const { codeChange, codeChangeMerge } = findCodeChange(base, number, pr);
+  const threads = reviewThreads(base, number);
+  const conversation = fetchConversation(base, number);
   return {
     repo,
     owner,
@@ -152,19 +203,17 @@ export async function gather(number) {
       mergeable: pr.mergeable,
       mergeableState: pr.mergeable_state,
       author: pr.user.login,
-      head,
+      head: pr.head.sha,
       headRef: pr.head.ref,
       url: pr.html_url,
     },
-    commits,
     codeChange,
-    // 最後のコード変更が main の取り込みなら、競合を直したもの（false）か、確かめられなかったもの（null）か
-    codeChangeMerge: codeChange && codeChange.parents.length > 1 ? mergeChecks.get(codeChange.sha) : undefined,
-    ci,
+    codeChangeMerge,
+    ci: fetchChecks(base, pr),
     threads,
     unresolvedThreads: threads.filter((t) => !t.resolved),
     conversation,
-    approval: latestApproval([...issueComments, ...reviews], owner),
+    approval: latestApproval(conversation.filter((c) => c.kind !== 'review-comment'), owner),
     token: commentsToken(conversation),
   };
 }

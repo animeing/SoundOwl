@@ -83,10 +83,18 @@ export function isApproval(comment, owner) {
   return /^承認(します|する|です)?[。．.!！]*$/.test(body);
 }
 
-// 所有者が書いた（署名の無い）コメントのうち、承認とも言い切れないもの。読んで判断する。
+// 署名を付けずに書くボットへの指示。所有者のコメントに見えるが、所有者の意見ではない。
+export const COMMAND_COMMENTS = ['/update-layout-baselines', '@dependabot rebase'];
+
+// 所有者が書いた（署名の無い）コメントのうち、承認でもボットへの指示でもないもの。読んで判断する。
+// 本文の無い変更要求（CHANGES_REQUESTED）のレビューも含める。
 export function ownerNotes(comments, owner) {
-  return comments.filter((c) => c.user === owner && !FOOTER_PATTERN.test(c.body ?? '') && !isApproval(c, owner)
-    && (c.body ?? '').trim());
+  return comments.filter((c) => {
+    if (c.user !== owner || FOOTER_PATTERN.test(c.body ?? '') || isApproval(c, owner)) return false;
+    const body = (c.body ?? '').trim();
+    if (COMMAND_COMMENTS.includes(body)) return false;
+    return Boolean(body) || c.state === 'CHANGES_REQUESTED';
+  });
 }
 
 // 最後のコード変更のコミット。main の取り込みで、競合を直さずに済んだ（自動で作れた）ものは数えない。
@@ -101,8 +109,10 @@ export function lastCodeChange(commits, isCleanMerge) {
 }
 
 // コメント一覧の印。新しいコメントや編集があれば変わるので、読んだ時点の一覧かを確かめられる。
+// 本文のハッシュも入れるのは、レビューの本文の編集が updatedAt に出ないため。
 export function commentsToken(items) {
-  const keys = items.map((item) => `${item.kind}:${item.id}:${item.updatedAt}`).sort();
+  const hash = (text) => createHash('sha256').update(text ?? '').digest('hex').slice(0, 12);
+  const keys = items.map((item) => `${item.kind}:${item.id}:${item.updatedAt}:${hash(item.body)}`).sort();
   return createHash('sha256').update(keys.join('\n')).digest('hex').slice(0, 12);
 }
 
@@ -138,10 +148,16 @@ export function decide(state) {
   if (seen !== token) blockers.push(`コメントを読んだ印がない（一覧を読み、--seen ${token} を付けて再実行）`);
   if (blockers.length) return { verdict: 'NOT_READY', reasons: blockers };
 
+  const { approval, codeChange } = state;
+  // 承認の後に所有者が書いたこと（「待って」や変更要求）は、AI の読み方に任せずに止める。
+  // 承認の無い dependabot の PR では、所有者のコメントがあれば止める。
+  const notes = ownerNotes(state.conversation ?? [], state.owner)
+    .filter((c) => !approval || (c.createdAt ?? '') > approval.createdAt);
+  const noteReasons = notes.map((c) => `承認の後に所有者のコメントがある（対応してから、もう一度承認を依頼する）: ${c.url ?? c.id}`);
   if (pr.author === DEPENDABOT_LOGIN) {
+    if (notes.length) return { verdict: 'NOT_READY', reasons: noteReasons };
     return { verdict: 'READY_TO_MERGE', reasons: ['dependabot の PR で CI が全件成功（承認コメントの代わり）'] };
   }
-  const { approval, codeChange } = state;
   if (!approval) return { verdict: 'READY_FOR_APPROVAL_REQUEST', reasons: ['承認コメントがない'] };
   if (codeChange && approval.createdAt <= codeChange.date) {
     return {
@@ -149,6 +165,7 @@ export function decide(state) {
       reasons: [`承認（${approval.createdAt}）の後にコード変更 ${codeChange.sha.slice(0, 7)}（${codeChange.date}）がある`],
     };
   }
+  if (notes.length) return { verdict: 'READY_FOR_APPROVAL_REQUEST', reasons: noteReasons };
   return {
     verdict: 'READY_TO_MERGE',
     reasons: [`承認（${approval.createdAt}）が最後のコード変更 ${codeChange ? codeChange.sha.slice(0, 7) : '（なし）'} より後`],

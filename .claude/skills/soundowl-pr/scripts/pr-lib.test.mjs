@@ -75,7 +75,7 @@ test('isApproval accepts only the owner plain approval without the Claude signat
   assert.equal(isApproval(null, owner), false);
 });
 
-test('ownerNotes lists owner comments that are neither Claude nor a plain approval', () => {
+test('ownerNotes lists owner comments that are neither Claude, an approval nor a bot command', () => {
   const owner = 'animeing';
   const notes = ownerNotes([
     { user: owner, body: '承認します' },
@@ -83,9 +83,12 @@ test('ownerNotes lists owner comments that are neither Claude nor a plain approv
     { user: owner, body: 'ここを直して' },
     { user: owner, body: '  ' },
     { user: owner },
+    { user: owner, body: ' /update-layout-baselines ' },
+    { user: owner, body: '@dependabot rebase' },
+    { user: owner, body: '', state: 'CHANGES_REQUESTED' },
     { user: 'bot', body: 'hello' },
   ], owner);
-  assert.deepEqual(notes.map((n) => n.body), ['ここを直して']);
+  assert.deepEqual(notes.map((n) => n.body), ['ここを直して', '']);
 });
 
 test('lastCodeChange skips clean merges of main only', () => {
@@ -100,11 +103,13 @@ test('lastCodeChange skips clean merges of main only', () => {
 });
 
 test('commentsToken changes when a comment is added or edited', () => {
-  const items = [{ kind: 'comment', id: 1, updatedAt: 't1' }, { kind: 'review', id: 2, updatedAt: 't2' }];
+  const items = [{ kind: 'comment', id: 1, updatedAt: 't1', body: 'a' }, { kind: 'review', id: 2, updatedAt: 't2' }];
   const token = commentsToken(items);
   assert.match(token, /^[0-9a-f]{12}$/);
   assert.equal(commentsToken([...items].reverse()), token);
   assert.notEqual(commentsToken([{ ...items[0], updatedAt: 't3' }, items[1]]), token);
+  // レビューの本文の編集は updatedAt が変わらないので、本文で気づく
+  assert.notEqual(commentsToken([items[0], { ...items[1], body: '直した' }]), token);
   assert.notEqual(commentsToken([...items, { kind: 'comment', id: 3, updatedAt: 't4' }]), token);
 });
 
@@ -186,6 +191,32 @@ test('decide asks for an approval when none is newer than the last code change',
 test('decide allows the merge after a fresh approval', () => {
   assert.equal(decide(readyState()).verdict, 'READY_TO_MERGE');
   assert.match(decide(readyState({ rest: { codeChange: null } })).reasons[0], /（なし）/);
+});
+
+test('decide stops a merge when the owner wrote after the approval', () => {
+  const owner = 'animeing';
+  const approval = { user: owner, body: '承認します', createdAt: '2026-12-27T11:00:00Z' };
+  const rest = (conversation) => ({ owner, conversation, approval });
+  const hold = { user: owner, body: 'やっぱりマージは待ってください', createdAt: '2026-12-27T12:00:00Z', url: 'u1' };
+  const changes = { user: owner, body: '', state: 'CHANGES_REQUESTED', createdAt: '2026-12-27T12:00:00Z', id: 9 };
+  const earlier = { user: owner, body: 'ここを直して', createdAt: '2026-12-27T10:30:00Z' };
+  const command = { user: owner, body: '/update-layout-baselines', createdAt: '2026-12-27T12:00:00Z' };
+  assert.deepEqual(decide(readyState({ rest: rest([approval, hold]) })), {
+    verdict: 'READY_FOR_APPROVAL_REQUEST',
+    reasons: ['承認の後に所有者のコメントがある（対応してから、もう一度承認を依頼する）: u1'],
+  });
+  assert.match(decide(readyState({ rest: rest([approval, changes]) })).reasons[0], /: 9$/);
+  assert.equal(decide(readyState({ rest: rest([earlier, approval, command]) })).verdict, 'READY_TO_MERGE');
+  assert.equal(decide(readyState({ rest: rest([approval, { ...hold, createdAt: undefined }]) })).verdict, 'READY_TO_MERGE');
+});
+
+test('decide stops a dependabot merge while an owner comment is not followed by an approval', () => {
+  const owner = 'animeing';
+  const note = { user: owner, body: 'これは待って', createdAt: '2026-12-27T10:00:00Z', url: 'u2' };
+  const dependabot = (conversation, approval = null) => readyState({ pr: { author: 'dependabot[bot]' }, rest: { owner, conversation, approval } });
+  assert.equal(decide(dependabot([note])).verdict, 'NOT_READY');
+  const approval = { user: owner, body: '承認', createdAt: '2026-12-27T11:00:00Z' };
+  assert.equal(decide(dependabot([note, approval], approval)).verdict, 'READY_TO_MERGE');
 });
 
 test('latestApproval picks the newest approval', () => {

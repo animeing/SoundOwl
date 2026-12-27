@@ -4,7 +4,7 @@
 //   node .claude/skills/soundowl-pr/scripts/comment.mjs <PR番号> --body-file <F> --reply-to <行コメントのid> [--resolve]
 // --resolve は返信したスレッドを解決済みにする（直したか、直さない理由を返信したときだけ）。
 import fs from 'node:fs';
-import { api, repoSlug } from './github.mjs';
+import { api, repoSlug, resolveThread } from './github.mjs';
 import { withFooter } from './pr-lib.mjs';
 
 const args = process.argv.slice(2);
@@ -28,6 +28,6 @@ const posted = replyTo
   : api(`repos/${repo}/issues/${number}/comments`, { method: 'POST', input: { body } });
 console.log(`コメントしました: ${posted.html_url}`);
 if (args.includes('--resolve')) {
-  api(`repos/${repo}/pulls/${number}/ccr/comments/${replyTo}/resolve`, { method: 'POST' });
+  resolveThread(`repos/${repo}`, number, replyTo);
   console.log('スレッドを解決済みにしました');
 }

@@ -35,18 +35,26 @@ if git rev-parse --verify --quiet "refs/heads/${branch}" > /dev/null; then
   exit 1
 fi
 
+repo=$(git remote get-url origin | sed -E 's#(\.git)?$##; s#.*github\.com[:/]##')
+# Issue はブランチを作る前に取る。取れなかったときに何も残さず、そのままやり直せるようにする。
+issue_text=""
+if [ "$issue" != "-" ]; then
+  if ! issue_text=$(gh api "repos/${repo}/issues/${issue}" --jq '"状態: \(.state)\nタイトル: \(.title)\nラベル: \([.labels[].name] | join(", "))\n\n\(.body // "")"' \
+      && gh api "repos/${repo}/issues/${issue}/comments?per_page=100" --jq '.[] | "\n--- \(.user.login) \(.created_at)\n\(.body)"'); then
+    echo "Issue #${issue} を取れませんでした。ブランチは作っていません。少し待ってやり直してください" >&2
+    exit 1
+  fi
+fi
+
 git fetch --quiet origin main
 git switch --quiet -c "$branch" origin/main
 echo "ブランチ: ${branch}"
 echo "分岐点: $(git rev-parse --short HEAD) $(git log -1 --format=%s)"
 
-repo=$(git remote get-url origin | sed -E 's#(\.git)?$##; s#.*github\.com[:/]##')
 if [ "$issue" != "-" ]; then
   echo
   echo "## Issue #${issue}（本文とコメントを全部読む）"
-  gh api "repos/${repo}/issues/${issue}" --jq '"状態: \(.state)\nタイトル: \(.title)\nラベル: \([.labels[].name] | join(", "))\n\n\(.body // "")"'
-  gh api "repos/${repo}/issues/${issue}/comments?per_page=100" \
-    --jq '.[] | "\n--- \(.user.login) \(.created_at)\n\(.body)"'
+  printf '%s\n' "$issue_text"
   echo
   echo "## この Issue の検討記録"
   found=$(grep -l "\"#${issue}\"\|#${issue}\b" docs/improvement-decisions/*.json 2>/dev/null || true)
