@@ -41,7 +41,7 @@
       "tradeoff": "一時停止中に準備が済んでも鳴らさなくなる（今までは準備後に鳴り出していた）。利用者の最後の操作に合う。"
     }
   },
-  "costs": "番号1つと失敗処理の関数1つ、vm で実コードを読み込む単体テスト20件（変換処理6件を含む）と Playwright の試験1件、CI の1手順を保守する。画面の見た目は変えないので基準画像は更新しない。",
+  "costs": "番号1つと失敗処理の関数1つ、vm で実コードを読み込む単体テスト20件（変換処理6件を含む）と Playwright の試験3件、CI の1手順を保守する。画面の見た目は変えないので基準画像は更新しない。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "利用者が12月15日の案どおり進めると決めた。成功時の表示は変えずに、失敗時と並行要求の状態のずれだけを直せる。#498 は閉じたので、まとめる案は使えない。",
@@ -96,13 +96,19 @@
         "delivered": "変換の対象の NotSupportedError は playFailed で終わりにせず変換に任せる。変換処理を wavFallback.js に分け、変換の失敗と変換した音の play() の拒否も playFailed で扱う。play() の結果を待たずに更新処理を再開する。",
         "evidence": "PR #595 の Frontend Layout Regression run 52101130696 で、AIFF を返す sound_create のモックが WAV に変換されて鳴る Playwright の試験（unsupported-format-conversion.spec.mjs）が Chromium と Firefox で成功した。NodeJS with Webpack run 52101130765 で、wav-fallback.test.cjs 6件と「the update loop restarts…」「a format the browser cannot play is left to the WAV conversion…」が成功した。",
         "status": "met"
+      },
+      {
+        "requested": "PR #595 の2回目のレビュー: 変換中に一時停止して再生し直した場合と、変換済みの曲を選び直した場合も鳴らす",
+        "delivered": "WAV への変換を audio の error イベントではなく playFailed（canPlayAfterConversion）から始め、conversionToWav は実行中の変換を URL ごとに使い回す。AudioPlayer の error 処理はログだけにした。",
+        "evidence": "PR #595 の Frontend Layout Regression run 52106709801 で、Playwright の「pausing during the conversion and playing again…」「choosing a converted song again after another song…」が Chromium と Firefox で成功した。NodeJS with Webpack run 52106709796 で単体テスト21件が成功した。",
+        "status": "met"
       }
     ],
     "review": {
       "challenge": "曲の切替で前の play() が AbortError になったとき新しい曲を止めないか、一時停止中に準備が済んで鳴り出さないか、準備の失敗で更新処理のロックが戻らないか、play() が Promise を返さない古いブラウザで失敗扱いにしないか、画面の見た目が変わらないかを反証した。 PR #595 のレビューで、変換再生と止まった曲の飛ばしが main より悪くなっていないかも反証した。",
-      "finding": "準備の拒否は今まで未処理の拒否になっていた。番号を play() の中の audioDeployment で進めると自分の要求を捨ててしまうため、曲の差し替えでは setCurrentAudioClip だけで進める必要があった。 レビューで、play() の結果を返していたため finally の更新処理の再開が鳴り始めまで遅れ、止まった曲を飛ばせないこと、直接再生できない形式で先に一時停止にするため変換した曲が鳴らないことが分かった。",
-      "response": "準備の拒否も playFailed で扱い、finally でロックを戻す。番号は play()・pause()・stop()・setCurrentAudioClip で進めた。それぞれを単体テストにし、変更前のコードで10件が失敗することを確かめた。 play() の結果を返さないようにし、変換の対象は変換に任せ、変換の失敗も playFailed で扱うようにした。それぞれ単体テストと Playwright の試験にした。",
-      "verified_against_source": "frontend/src/audio/AudioPlaybackController.js、AudioPlayer.js、wavFallback.js、AudioPlayStateAction.js（次の曲への進行と止まった曲の監視）、conversionToWav.js、footer の AudioController.vue・AudioIconControl.vue を照合し、PR #595 の head 349d117 で NodeJS with Webpack run 52101130765、Frontend Layout Regression run 52101130696、Backend Contract run 52101130815、Docker run 52101130813、判断記録 run 52101130750 の成功を確認した。"
+      "finding": "準備の拒否は今まで未処理の拒否になっていた。番号を play() の中の audioDeployment で進めると自分の要求を捨ててしまうため、曲の差し替えでは setCurrentAudioClip だけで進める必要があった。 レビューで、play() の結果を返していたため finally の更新処理の再開が鳴り始めまで遅れ、止まった曲を飛ばせないこと、直接再生できない形式で先に一時停止にするため変換した曲が鳴らないことが分かった。 2回目のレビューで、変換を error イベントから始めていたため、変換中に一時停止して再生し直すと誰も変換を始めず、変換済みの曲を選び直すと PLAY になる前に確認が終わって捨てられることが分かった（後者は main からある）。",
+      "response": "準備の拒否も playFailed で扱い、finally でロックを戻す。番号は play()・pause()・stop()・setCurrentAudioClip で進めた。それぞれを単体テストにし、変更前のコードで10件が失敗することを確かめた。 play() の結果を返さないようにし、変換の対象は変換に任せ、変換の失敗も playFailed で扱うようにした。それぞれ単体テストと Playwright の試験にした。 変換を再生の失敗から始め、実行中の変換を使い回すようにし、2つの場面を Playwright の試験にした。",
+      "verified_against_source": "frontend/src/audio/AudioPlaybackController.js、AudioPlayer.js、wavFallback.js、AudioPlayStateAction.js（次の曲への進行と止まった曲の監視）、conversionToWav.js（実行中の変換の使い回し）、footer の AudioController.vue・AudioIconControl.vue を照合し、PR #595 の head 244e187 で NodeJS with Webpack run 52106709796、Frontend Layout Regression run 52106709801、Backend Contract run 52106709868、Docker run 52106709810、判断記録 run 52106709807 の成功を確認した。"
     },
     "remaining": [],
     "application": "applied"
