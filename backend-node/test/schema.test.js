@@ -4,6 +4,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSchema, databaseHasData, splitMariaDbSql } from '../src/db/schema.js';
 
+/**
+ * getConnection を持つ pool の代わり。pool と借りた接続のそれぞれに流れた SQL と、接続を捨てた回数を記録する。
+ * @param {(sql:string)=>void} [onConnectionQuery] 借りた接続で SQL を受けたときに呼ぶ（例外で失敗を作る）。
+ */
+function poolWithDedicatedConnection(onConnectionQuery = () => {}) {
+  const record = { poolCalls: [], connectionCalls: [], borrowed: 0, destroyed: 0 };
+  const pool = {
+    query: async (sql) => record.poolCalls.push(sql),
+    getConnection: async () => {
+      record.borrowed += 1;
+      return {
+        query: async (sql) => {
+          record.connectionCalls.push(sql);
+          onConnectionQuery(sql);
+        },
+        destroy: () => { record.destroyed += 1; },
+      };
+    },
+  };
+  return { pool, record };
+}
+
 test('splitMariaDbSql handles semicolon statements and custom delimiter blocks', () => {
   const statements = splitMariaDbSql(`
 -- ignored
@@ -26,12 +48,11 @@ test('createSchema creates database, uses it, and executes parsed statements in 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-schema-'));
   const schemaPath = path.join(dir, 'schema.sql');
   await fs.writeFile(schemaPath, 'CREATE TABLE t (id int);');
-  const calls = [];
-  const db = { query: async (sql) => calls.push(sql) };
+  const { pool, record } = poolWithDedicatedConnection();
 
-  await createSchema(db, { schemaPath, databaseName: 'sound' });
+  await createSchema(pool, { schemaPath, databaseName: 'sound' });
 
-  assert.deepEqual(calls, [
+  assert.deepEqual(record.connectionCalls, [
     'CREATE DATABASE IF NOT EXISTS `sound` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci',
     'USE `sound`',
     'CREATE TABLE t (id int)',
@@ -45,9 +66,9 @@ test('createSchema runs several schema files in the given order, including the r
   const retention = path.join(dir, 'retention.sql');
   await fs.writeFile(tables, 'CREATE TABLE t (id int);');
   await fs.writeFile(retention, 'DROP PROCEDURE IF EXISTS p;\nDELIMITER //\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND //\nDELIMITER ;\nCREATE EVENT e ON SCHEDULE EVERY 1 DAY DO CALL p();\n');
-  const calls = [];
-  await createSchema({ query: async (sql) => calls.push(sql) }, { schemaPath: [tables, retention], databaseName: 'sound' });
-  assert.deepEqual(calls.slice(2), [
+  const { pool, record } = poolWithDedicatedConnection();
+  await createSchema(pool, { schemaPath: [tables, retention], databaseName: 'sound' });
+  assert.deepEqual(record.connectionCalls.slice(2), [
     'CREATE TABLE t (id int)',
     'DROP PROCEDURE IF EXISTS p',
     'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND',
@@ -93,4 +114,55 @@ test('databaseHasData ignores empty and missing tables and reports the first tab
 
   const broken = { query: async () => Promise.reject(Object.assign(new Error('down'), { errno: 2002 })) };
   await assert.rejects(databaseHasData(broken), /down/);
+});
+
+test('createSchema runs every statement on one borrowed connection and discards it afterwards (#583)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-schema-'));
+  const schemaPath = path.join(dir, 'schema.sql');
+  await fs.writeFile(schemaPath, 'SET FOREIGN_KEY_CHECKS=0;\nCREATE TABLE t (id int);\nSET FOREIGN_KEY_CHECKS=1;');
+  const { pool, record } = poolWithDedicatedConnection();
+
+  await createSchema(pool, { schemaPath, databaseName: 'sound' });
+
+  assert.deepEqual(record.poolCalls, []);
+  assert.deepEqual(record.connectionCalls, [
+    'CREATE DATABASE IF NOT EXISTS `sound` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci',
+    'USE `sound`',
+    'SET FOREIGN_KEY_CHECKS=0',
+    'CREATE TABLE t (id int)',
+    'SET FOREIGN_KEY_CHECKS=1',
+  ]);
+  assert.equal(record.borrowed, 1);
+  assert.equal(record.destroyed, 1);
+});
+
+test('createSchema discards the borrowed connection when a statement fails midway, so its changed settings never return to the pool (#583)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-schema-'));
+  const schemaPath = path.join(dir, 'schema.sql');
+  await fs.writeFile(schemaPath, 'SET FOREIGN_KEY_CHECKS=0;\nCREATE VIEW broken AS SELECT 1;\nSET FOREIGN_KEY_CHECKS=1;');
+  const denied = Object.assign(new Error('Access denied'), { errno: 1227 });
+  const { pool, record } = poolWithDedicatedConnection((sql) => {
+    if (sql.startsWith('CREATE VIEW')) {
+      throw denied;
+    }
+  });
+
+  await assert.rejects(createSchema(pool, { schemaPath, databaseName: 'sound' }), denied);
+
+  assert.equal(record.connectionCalls.at(-1), 'CREATE VIEW broken AS SELECT 1');
+  assert.ok(!record.connectionCalls.includes('SET FOREIGN_KEY_CHECKS=1'));
+  assert.deepEqual(record.poolCalls, []);
+  assert.equal(record.destroyed, 1);
+});
+
+test('the shipped initial SQL needs only rights on its own database: no account statements and no fixed view definer (#582)', async () => {
+  const sql = await fs.readFile(new URL('../../parts/setup/db/soundowl_table_mysql.sql', import.meta.url), 'utf8');
+  const statements = splitMariaDbSql(sql);
+  assert.ok(statements.every((statement) => !/^\s*(GRANT|REVOKE|FLUSH\s+PRIVILEGES|CREATE\s+USER|ALTER\s+USER|SET\s+PASSWORD)\b/i.test(statement)));
+  assert.ok(statements.every((statement) => !/DEFINER\s*=/i.test(statement)));
+  assert.ok(statements.some((statement) => /VIEW `v_playlist` AS/.test(statement)));
+});
+
+test('splitMariaDbSql skips an empty statement and keeps a last statement without a delimiter', () => {
+  assert.deepEqual(splitMariaDbSql('SELECT 1;\n;\nSELECT 2'), ['SELECT 1', 'SELECT 2']);
 });
