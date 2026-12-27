@@ -97,8 +97,8 @@ console.log(`# 自己レビュー（${branch}、分岐点 ${base.slice(0, 7)}）
 console.log(git('diff', '--stat', `${base}...HEAD`));
 console.log(`## 要修正（${errors.length}件）`);
 for (const e of errors) console.log(`- ${e}`);
-console.log(`\n## 要確認（${todos.length}件）— 1件ずつ、直すか、直さない理由を PR 本文かコメントに書く`);
-for (const t of todos) console.log(`- ${t}`);
+console.log(`\n## 要確認（${new Set(todos).size}件）— 1件ずつ、直すか、直さない理由を PR 本文かコメントに書く`);
+for (const t of [...new Set(todos)]) console.log(`- ${t}`);
 console.log(`\n## 次にすること\n- 変更全体を読む: git diff ${base.slice(0, 7)}...HEAD`);
 console.log('- 読みながら SKILL.md の「自己レビューで読む観点」を1つずつ確かめる');
 process.exit(errors.length ? 1 : 0);

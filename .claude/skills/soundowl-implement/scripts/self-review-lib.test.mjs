@@ -115,13 +115,18 @@ test('scanAddedLines finds leftovers that must not be merged', () => {
   // 検査の対象の語をそのまま書くと、このファイル自体が自己レビューで引っかかるため組み立てる。
   const debug = ['debug', 'ger;'].join('');
   const only = `${['it', 'only'].join('.')}('x', () => {});`;
+  const todo = ['// TO', 'DO later'].join('');
   const { errors, todos } = scanAddedLines('frontend/src/a.js', [
-    '<<<<<<< HEAD', '=======', '>>>>>>> main', debug, only, 'console.log(value);', '// TODO later', 'const ok = 1;',
+    '<<<<<<< HEAD', '=======', '>>>>>>> main', debug, only, 'console.log(a);', 'console.log(b);', todo, 'const ok = 1;',
   ]);
   assert.equal(errors.length, 4); // ======= は Markdown の見出しにも使うので数えない
-  assert.equal(todos.length, 2);
-  const readme = scanAddedLines('README.md', [`${debug} をこう使う`, 'console.log(x)']);
+  assert.deepEqual(todos, [
+    `frontend/src/a.js: ${todo} — 今回の依頼で片付けるべきものではないか`,
+    'frontend/src/a.js: console.log を 2 か所足した。調査用なら消す。残すなら理由を説明できるか',
+  ]);
+  const readme = scanAddedLines('README.md', [`${debug} をこう使う`, 'console.log(x)', 'TODO という語の説明']);
   assert.deepEqual(readme, { errors: [], todos: [] });
+  assert.deepEqual(scanAddedLines('tools/x.mjs', ['console.log(result);']), { errors: [], todos: [] });
 });
 
 test('checkCommitSubjects accepts the repository style and merges', () => {

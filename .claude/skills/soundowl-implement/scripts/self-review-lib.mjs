@@ -114,6 +114,9 @@ export function scanAddedLines(file, lines) {
   const errors = [];
   const todos = [];
   const kind = classify(file);
+  // 画面とサーバーのコードだけ。スクリプトやツールは console.log で結果を出すのが普通なので数えない。
+  const appCode = /^(frontend\/src|backend-node\/src)\//.test(file);
+  let logs = 0;
   lines.forEach((line) => {
     // ======= は Markdown の見出しの下線にも使うので、前後の印だけを見る。
     if (/^(<{7}|>{7})( |$)/.test(line)) errors.push(`${file}: 競合の印が残っている: ${line.trim()}`);
@@ -121,11 +124,12 @@ export function scanAddedLines(file, lines) {
       errors.push(`${file}: debugger が残っている`);
     }
     if (/\b(it|test|describe)\.only\(/.test(line)) errors.push(`${file}: .only( が残っている（他のテストが流れない）`);
-    if (/console\.log\(/.test(line) && ['source', 'component'].includes(kind)) {
-      todos.push(`${file}: console.log を足した。調査用なら消す。残すなら理由を説明できるか`);
+    if (appCode && /console\.log\(/.test(line)) logs += 1;
+    if (/(\/\/|\/\*|#|<!--)\s*(TODO|FIXME|XXX)\b/.test(line)) {
+      todos.push(`${file}: ${line.trim()} — 今回の依頼で片付けるべきものではないか`);
     }
-    if (/\b(TODO|FIXME|XXX)\b/.test(line)) todos.push(`${file}: ${line.trim()} — 今回の依頼で片付けるべきものではないか`);
   });
+  if (logs) todos.push(`${file}: console.log を ${logs} か所足した。調査用なら消す。残すなら理由を説明できるか`);
   return { errors, todos };
 }
 
