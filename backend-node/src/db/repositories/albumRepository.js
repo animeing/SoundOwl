@@ -13,6 +13,21 @@ function escapeLike(value) {
 }
 
 /**
+ * 列名と値の組から INSERT を1件実行します。列名はコードの定数だけを渡します（SQL にそのまま入るため）。
+ * @param {{query:function(string, Array<unknown>=):Promise<unknown>}} db mysql2互換の query 関数を持つ DB client。
+ * @param {string} table 表の名前。
+ * @param {Array<[string, unknown]>} columns 列名と値の組。
+ * @returns {Promise<unknown>} query の結果。
+ */
+function insertRow(db, table, columns) {
+  return queryRows(
+    db,
+    `INSERT INTO ${table} (${columns.map(([name]) => name).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+    columns.map(([, value]) => value),
+  );
+}
+
+/**
  * AlbumRepositoryを扱う class です。
  */
 class AlbumRepository {
@@ -152,36 +167,25 @@ class AlbumRepository {
      * @returns {Promise<unknown>} insertAlbum の処理結果。
      */
     async insertAlbum(album) {
-    const values = [
-      album.album_key,
-      album.album_id,
-      album.title,
-      album.artist_id ?? null,
-      album.album_art ?? null,
-      album.art_mime ?? null,
-      album.art_length ?? null,
-      album.year ?? null,
+    const columns = [
+      ['album_key', album.album_key],
+      ['album_id', album.album_id],
+      ['title', album.title],
+      ['artist_id', album.artist_id ?? null],
+      ['album_artist', album.album_artist ?? null],
+      ['album_art', album.album_art ?? null],
+      ['art_mime', album.art_mime ?? null],
+      ['art_length', album.art_length ?? null],
+      ['year', album.year ?? null],
     ];
     try {
-      await queryRows(
-        this.db,
-        `INSERT INTO album
-         (album_key, album_id, title, artist_id, album_artist, album_art, art_mime, art_length, year)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [...values.slice(0, 4), album.album_artist ?? null, ...values.slice(4)],
-      );
+      await insertRow(this.db, 'album', columns);
     } catch (error) {
       // 起動時の保守で album_artist 列を足せなかった DB でも、曲の登録は止めない（アルバムアーティストだけ保存しない）。
       if (error?.errno !== ER_BAD_FIELD_ERROR) {
         throw error;
       }
-      await queryRows(
-        this.db,
-        `INSERT INTO album
-         (album_key, album_id, title, artist_id, album_art, art_mime, art_length, year)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        values,
-      );
+      await insertRow(this.db, 'album', columns.filter(([name]) => name !== 'album_artist'));
     }
     return album;
   }

@@ -1,6 +1,6 @@
 // #468: 同名アルバムを、年が同じというだけではまとめず、アルバムアーティスト・曲のアーティスト・画像・フォルダで判定する。
 import assert from 'node:assert/strict';
-import { SoundRegistrar, albumMatch, soundFolder } from '../src/services/soundRegistrar.js';
+import { ALBUM_MATCH, SoundRegistrar, albumArtistMatchKey, albumMatch, soundFolder } from '../src/services/soundRegistrar.js';
 import { AlbumRepository, escapeLike } from '../src/db/repositories/albumRepository.js';
 import { ALBUM_ARTIST_COLUMN, ALBUM_ARTIST_COLUMN_DDL, ensureAlbumArtistColumn } from '../src/db/albumColumns.js';
 import { normalizeMetadata, normalizeMusicMetadata } from '../src/audio/metadata.js';
@@ -144,13 +144,16 @@ test('列を足す前のアルバム（album_artist が NULL）にも、曲の�
   assert.equal([...repo.sounds.values()][0].album_hash, 'legacy');
 });
 
-test('albumMatch: アルバムアーティスト、曲のアーティスト、画像の順に判定し、決まらなければ null', () => {
+test('albumMatch: アルバムアーティスト、曲のアーティスト、画像の順に判定し、決まらなければ UNDECIDED', () => {
   const metadata = (extra = {}) => ({ albumArtist: false, picture: null, year: '2026', ...extra });
-  assert.equal(albumMatch({ album_artist: 'VA' }, { artistId: 'a', metadata: metadata({ albumArtist: 'VA' }) }), true);
-  assert.equal(albumMatch({ album_artist: 'VA', artist_id: 'a' }, { artistId: 'a', metadata: metadata({ albumArtist: 'Other' }) }), false);
-  assert.equal(albumMatch({ album_artist: null, artist_id: 'a' }, { artistId: 'a', metadata: metadata({ albumArtist: 'VA' }) }), true);
-  assert.equal(albumMatch({ artist_id: null }, { artistId: null, metadata: metadata() }), null);
-  assert.equal(albumMatch({ artist_id: 'b', year: '2026' }, { artistId: 'a', metadata: metadata() }), null);
+  assert.equal(albumMatch({ album_artist: 'VA' }, { artistId: 'a', metadata: metadata({ albumArtist: 'VA' }) }), ALBUM_MATCH.SAME);
+  assert.equal(albumMatch({ album_artist: ' Various Artists ' }, { artistId: 'a', metadata: metadata({ albumArtist: 'various artists' }) }), ALBUM_MATCH.SAME);
+  assert.equal(albumMatch({ album_artist: 'VA', artist_id: 'a' }, { artistId: 'a', metadata: metadata({ albumArtist: 'Other' }) }), ALBUM_MATCH.DIFFERENT);
+  assert.equal(albumMatch({ album_artist: null, artist_id: 'a' }, { artistId: 'a', metadata: metadata({ albumArtist: 'VA' }) }), ALBUM_MATCH.SAME);
+  assert.equal(albumMatch({ artist_id: null }, { artistId: null, metadata: metadata() }), ALBUM_MATCH.UNDECIDED);
+  assert.equal(albumMatch({ artist_id: 'b', year: '2026' }, { artistId: 'a', metadata: metadata() }), ALBUM_MATCH.UNDECIDED);
+  assert.equal(albumArtistMatchKey('  '), null);
+  assert.equal(albumArtistMatchKey(false), null);
 });
 
 test('soundFolder: data_link と同じ / 区切りで、ファイルの入ったフォルダを返す', () => {
@@ -239,4 +242,81 @@ test('メタデータ: アルバムアーティストのタグを、曲のアー
   assert.equal(parsed.albumArtist, 'Various Artists');
   const nativeOnly = normalizeMusicMetadata({ common: {}, native: { vorbis: [{ id: 'ALBUMARTIST', value: 'Label X' }] } }, '/music/a.flac');
   assert.equal(nativeOnly.albumArtist, 'Label X');
+});
+
+test('アルバムアーティストが同じ候補は、曲のアーティストだけが同じ候補より、並びに関係なく優先する', async () => {
+  for (const order of ['legacy-first', 'album-artist-first']) {
+    const repo = fakeRepository();
+    const registrar = registrarWith(repo, {
+      '/music/hits/1.flac': { artist: 'O', album: 'Hits' },
+      '/music/va/1.flac': { artist: 'ZZ', albumArtist: 'VA', album: 'Hits' },
+      '/music/va2/1.flac': { artist: 'O', albumArtist: 'VA', album: 'Hits' },
+    });
+    await registrar.registerFile('/music/hits/1.flac');
+    await registrar.registerFile('/music/va/1.flac');
+    if (order === 'album-artist-first') {
+      // findAlbumByTitle の返す順を入れ替える。
+      const albums = [...repo.albums.entries()].reverse();
+      repo.albums = new Map(albums);
+    }
+    await registrar.registerFile('/music/va2/1.flac');
+
+    const byFile = (file) => [...repo.sounds.values()].find((sound) => sound.data_link === file).album_hash;
+    assert.equal(byFile('/music/va2/1.flac'), byFile('/music/va/1.flac'), order);
+    assert.notEqual(byFile('/music/va2/1.flac'), byFile('/music/hits/1.flac'), order);
+  }
+});
+
+test('アルバムアーティストの大文字と小文字、前後の空白の違いは同じアルバムとして扱う', async () => {
+  const repo = fakeRepository();
+  const registrar = registrarWith(repo, {
+    '/music/a/1.flac': { artist: 'A', albumArtist: 'Various Artists', album: 'Hits' },
+    '/music/b/1.flac': { artist: 'B', albumArtist: ' various artists', album: 'Hits' },
+  });
+  await registrar.registerFile('/music/a/1.flac');
+  await registrar.registerFile('/music/b/1.flac');
+
+  assert.equal(repo.albums.size, 1);
+  assert.equal([...repo.albums.values()][0].album_artist, 'Various Artists');
+});
+
+test('album_artist を保存できなかった DB でも、同じアルバムアーティストの2枚目は同じ album_key のアルバムに入る', async () => {
+  const repo = fakeRepository();
+  // 列の無い DB では album_artist が保存されない。
+  const insertAlbum = repo.insertAlbum.bind(repo);
+  repo.insertAlbum = (album) => insertAlbum({ ...album, album_artist: undefined });
+  const registrar = registrarWith(repo, {
+    '/music/hits/disc1/1.flac': { artist: 'A', albumArtist: 'VA', album: 'Hits' },
+    '/music/hits/disc2/1.flac': { artist: 'B', albumArtist: 'VA', album: 'Hits' },
+  });
+  await registrar.registerFile('/music/hits/disc1/1.flac');
+  await registrar.registerFile('/music/hits/disc2/1.flac');
+
+  assert.equal(repo.albums.size, 1);
+  assert.equal(new Set([...repo.sounds.values()].map((sound) => sound.album_hash)).size, 1);
+});
+
+test('同じフォルダでも、両方に画像があって違えば別のアルバムにする', async () => {
+  const repo = fakeRepository();
+  const registrar = registrarWith(repo, {
+    '/music/a.flac': { artist: 'A', album: 'Best', year: '1999', picture: art('aaa') },
+    '/music/b.flac': { artist: 'B', album: 'Best', year: '2015', picture: art('bbbb') },
+  });
+  await registrar.registerFile('/music/a.flac');
+  await registrar.registerFile('/music/b.flac');
+
+  assert.equal(repo.albums.size, 2);
+  assert.deepEqual(repo.folderQueries, []);
+});
+
+test('同じフォルダで、片方にだけ画像があれば同じアルバムにまとめる', async () => {
+  const repo = fakeRepository();
+  const registrar = registrarWith(repo, {
+    '/music/omnibus/1.flac': { artist: 'A', album: 'Omnibus', picture: art('cover') },
+    '/music/omnibus/2.flac': { artist: 'B', album: 'Omnibus' },
+  });
+  await registrar.registerFile('/music/omnibus/1.flac');
+  await registrar.registerFile('/music/omnibus/2.flac');
+
+  assert.equal(repo.albums.size, 1);
 });

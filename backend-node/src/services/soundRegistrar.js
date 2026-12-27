@@ -248,7 +248,11 @@ class SoundRegistrar {
 
   /**
    * アルバム名と、アルバムアーティスト・曲のアーティスト・画像・フォルダの情報から同一アルバムを探し、無ければ作成します（#468）。
-   * 年が同じというだけではまとめません。
+   * 年が同じというだけではまとめません。判定の順は次のとおりです。
+   * 1. 同名の候補の中に、アルバムアーティストが同じアルバムがあればそれ（候補の並びに左右されないよう、先に全候補から探す）
+   * 2. albumMatch が SAME の候補（曲のアーティストか画像が同じ）
+   * 3. albumMatch が UNDECIDED で、どちらかに画像が無い候補のうち、同じフォルダの直下に曲があるもの
+   * 4. 作る album_key と同じ album_key の候補（アルバム名とアルバムアーティストが同じなので、同じアルバム）
    * @param {string} albumTitle 登録または検索するアルバム名。
    * @param {string|null} artistId 曲のアーティストの artist_id。タグが無い場合は null。
    * @param {{albumArtist?:string|false,year?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}} metadata 正規化済みタグ情報。
@@ -257,21 +261,29 @@ class SoundRegistrar {
    */
   async findOrCreateAlbum(albumTitle, artistId, metadata, filePath = null) {
     const existing = await this.repository.findAlbumByTitle(albumTitle);
+    const albumArtistKey = albumArtistMatchKey(metadata.albumArtist);
+    if (albumArtistKey) {
+      const sameAlbumArtist = existing.find((album) => albumArtistMatchKey(album.album_artist) === albumArtistKey);
+      if (sameAlbumArtist) {
+        return sameAlbumArtist;
+      }
+    }
     const context = { artistId, metadata };
     const undecided = [];
     for (const album of existing) {
-      const decision = albumMatch(album, context);
-      if (decision === true) {
+      const match = albumMatch(album, context);
+      if (match === ALBUM_MATCH.SAME) {
         return album;
       }
-      if (decision === null) {
+      if (match === ALBUM_MATCH.UNDECIDED) {
         undecided.push(album);
       }
     }
     // タグや画像で決まらない時は、同じフォルダに入っている同名アルバムの曲があればまとめる（画像の無いコンピレーションなど）。
+    // 両方に画像があって違うと分かっている時は、同じフォルダでも別のアルバムとして扱う。
     const folder = filePath ? soundFolder(filePath) : null;
     if (folder && this.repository.albumHasSoundInFolder) {
-      for (const album of undecided) {
+      for (const album of undecided.filter((candidate) => !candidate.album_art || !metadata.picture?.data)) {
         if (await this.repository.albumHasSoundInFolder(album.album_key, folder)) {
           return album;
         }
@@ -279,13 +291,18 @@ class SoundRegistrar {
     }
 
     const albumId = sha1(albumTitle);
-    const albumArtist = metadata.albumArtist || null;
+    const albumKey = newAlbumKey(albumTitle, albumId, artistId, albumArtistKey, filePath);
+    // album_artist を保存できなかった DB では 1 で見つからないが、album_key が同じならアルバム名もアルバムアーティストも同じ。
+    const sameKeyAlbum = existing.find((album) => album.album_key === albumKey);
+    if (sameKeyAlbum) {
+      return sameKeyAlbum;
+    }
     const album = {
-      album_key: newAlbumKey(albumTitle, albumId, artistId, albumArtist, filePath),
+      album_key: albumKey,
       album_id: albumId,
       title: albumTitle,
       artist_id: artistId,
-      album_artist: albumArtist,
+      album_artist: metadata.albumArtist || null,
       album_art: metadata.picture?.data ?? null,
       art_mime: metadata.picture?.mime ?? null,
       art_length: metadata.picture?.length ?? null,
@@ -295,6 +312,24 @@ class SoundRegistrar {
   }
 }
 
+/** albumMatch の判定結果。 */
+const ALBUM_MATCH = Object.freeze({
+  SAME: 'same',
+  DIFFERENT: 'different',
+  UNDECIDED: 'undecided',
+});
+
+/**
+ * アルバムアーティストを比べるための値にします。タグの表記ゆれで分かれないよう、前後の空白を除いて小文字にします。
+ * DB のアーティスト名の検索（照合順序で大文字と小文字を区別しない）と扱いを揃えるためです。
+ * @param {string|false|null|undefined} albumArtist アルバムアーティストのタグ、または album_artist 列の値。
+ * @returns {string|null} 比べるための値。空なら null。
+ */
+function albumArtistMatchKey(albumArtist) {
+  const key = typeof albumArtist === 'string' ? albumArtist.trim().toLowerCase() : '';
+  return key || null;
+}
+
 /**
  * 新しく作るアルバムの album_key を作ります。
  * 曲のアーティストが同じでもアルバムアーティストが違えば別のアルバムになるため、アルバムアーティストがあればそれを使います。
@@ -302,47 +337,39 @@ class SoundRegistrar {
  * @param {string} albumTitle アルバム名。
  * @param {string} albumId アルバム名の sha1。
  * @param {string|null} artistId 曲のアーティストの artist_id。
- * @param {string|null} albumArtist アルバムアーティスト。
+ * @param {string|null} albumArtistKey albumArtistMatchKey で比べる形にしたアルバムアーティスト。
  * @param {string|null} filePath 最初に登録する音源のパス。アーティストの無いアルバムを、同じ時刻に作っても重ならないようにします。
  * @returns {string} album_key。
  */
-function newAlbumKey(albumTitle, albumId, artistId, albumArtist, filePath) {
-  if (albumArtist) {
-    return `${albumId}${sha1(`album-artist:${albumArtist}`)}`;
+function newAlbumKey(albumTitle, albumId, artistId, albumArtistKey, filePath) {
+  if (albumArtistKey) {
+    return `${albumId}${sha1(`album-artist:${albumArtistKey}`)}`;
   }
   return artistId ? `${albumId}${artistId}` : `${albumId}${sha1(`${albumTitle}:${filePath ?? ''}:${Date.now()}`)}`;
 }
 
 /**
  * 既存アルバムが今回登録する音源のアルバムかどうかを、タグと画像から判定します（#468）。
- * - 両方にアルバムアーティストがあれば、それが同じかどうかで決めます。
- * - そうでなければ、曲のアーティストが同じ（どちらも未設定の場合は除く）か、画像が同じならまとめます。
- * - 年が同じというだけではまとめません。
+ * - 両方にアルバムアーティストがあれば、それが同じなら SAME、違えば DIFFERENT（大文字と小文字、前後の空白は区別しない）。
+ * - そうでなければ、曲のアーティストが同じ（どちらも未設定の場合は除く）か、画像が同じなら SAME。
+ * - それ以外は UNDECIDED（フォルダで判断する）。年が同じというだけではまとめません。
  * @param {{artist_id:string|null,album_artist?:string|null,album_art?:Buffer,art_length?:number|null,art_mime?:string|null}} album DB から取得した同名アルバム候補。
  * @param {{artistId:string|null,metadata:{albumArtist?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}}} context 今回登録する音源のアーティスト ID とメタデータ。
- * @returns {boolean|null} 同じなら true、別なら false、タグと画像では決まらない（フォルダで判断する）なら null。
+ * @returns {'same'|'different'|'undecided'} ALBUM_MATCH のいずれか。
  */
 function albumMatch(album, { artistId, metadata }) {
-  if (metadata.albumArtist && album.album_artist) {
-    return metadata.albumArtist === album.album_artist;
+  const incoming = albumArtistMatchKey(metadata.albumArtist);
+  const stored = albumArtistMatchKey(album.album_artist);
+  if (incoming && stored) {
+    return incoming === stored ? ALBUM_MATCH.SAME : ALBUM_MATCH.DIFFERENT;
   }
   if (artistId && album.artist_id === artistId) {
-    return true;
+    return ALBUM_MATCH.SAME;
   }
   if (hasSameArtwork(album, metadata.picture)) {
-    return true;
+    return ALBUM_MATCH.SAME;
   }
-  return null;
-}
-
-/**
- * 既存アルバムが今回登録する音源のアルバムとタグと画像から同一と言えるか判定します。
- * @param {{artist_id:string|null,album_artist?:string|null,album_art?:Buffer,art_length?:number|null,art_mime?:string|null}} album DB から取得した同名アルバム候補。
- * @param {{artistId:string|null,metadata:{albumArtist?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}}} context 今回登録する音源のアーティスト ID とメタデータ。
- * @returns {boolean} albumMatch が true の時だけ true。
- */
-function isSameAlbum(album, context) {
-  return albumMatch(album, context) === true;
+  return ALBUM_MATCH.UNDECIDED;
 }
 
 /**
@@ -431,9 +458,10 @@ export {
   SOUND_EXTENSIONS,
   SoundRegistrar,
   formatDateTime,
+  ALBUM_MATCH,
+  albumArtistMatchKey,
   albumMatch,
   hasSameArtwork,
-  isSameAlbum,
   soundFolder,
   listSoundFiles,
 };
