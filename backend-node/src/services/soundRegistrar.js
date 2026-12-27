@@ -248,11 +248,7 @@ class SoundRegistrar {
 
   /**
    * アルバム名と、アルバムアーティスト・曲のアーティスト・画像・フォルダの情報から同一アルバムを探し、無ければ作成します（#468）。
-   * 年が同じというだけではまとめません。判定の順は次のとおりです。
-   * 1. 同名の候補の中に、アルバムアーティストが同じアルバムがあればそれ（候補の並びに左右されないよう、先に全候補から探す）
-   * 2. albumMatch が SAME の候補（曲のアーティストか画像が同じ）
-   * 3. albumMatch が UNDECIDED で、どちらかに画像が無い候補のうち、同じフォルダの直下に曲があるもの
-   * 4. 作る album_key と同じ album_key の候補（アルバム名とアルバムアーティストが同じなので、同じアルバム）
+   * 探し方は findExistingAlbum を参照してください。年が同じというだけではまとめません。
    * @param {string} albumTitle 登録または検索するアルバム名。
    * @param {string|null} artistId 曲のアーティストの artist_id。タグが無い場合は null。
    * @param {{albumArtist?:string|false,year?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}} metadata 正規化済みタグ情報。
@@ -260,6 +256,38 @@ class SoundRegistrar {
    * @returns {Promise<Record<string, unknown>>} 登録済みまたは新規作成したアルバム。
    */
   async findOrCreateAlbum(albumTitle, artistId, metadata, filePath = null) {
+    const albumId = sha1(albumTitle);
+    const albumKey = newAlbumKey(albumTitle, albumId, artistId, albumArtistMatchKey(metadata.albumArtist), filePath);
+    const album = await this.findExistingAlbum(albumTitle, albumKey, artistId, metadata, filePath);
+    return album ?? this.repository.insertAlbum({
+      album_key: albumKey,
+      album_id: albumId,
+      title: albumTitle,
+      artist_id: artistId,
+      album_artist: metadata.albumArtist || null,
+      album_art: metadata.picture?.data ?? null,
+      art_mime: metadata.picture?.mime ?? null,
+      art_length: metadata.picture?.length ?? null,
+      year: metadata.year || null,
+    });
+  }
+
+  /**
+   * 同名のアルバムの中から、今回登録する音源のアルバムを次の順に探します（#468）。
+   * 1. アルバムアーティストが同じアルバム（候補の並びに左右されないよう、先に全候補から探す）
+   * 2. albumMatch が SAME の候補（曲のアーティストか画像が同じ）
+   * 3. albumMatch が UNDECIDED で、どちらかに画像が無い候補のうち、同じフォルダの直下に曲があるもの
+   *    （画像の無いコンピレーションなど。両方に画像があって違うと分かっている時は、同じフォルダでも別のアルバム）
+   * 4. 新しく作る album_key と同じ album_key の候補（album_artist を保存できなかった DB では 1 で見つからないが、
+   *    album_key が同じならアルバム名もアルバムアーティストも同じ）
+   * @param {string} albumTitle アルバム名。
+   * @param {string} albumKey 見つからない時に新しく作る album_key。
+   * @param {string|null} artistId 曲のアーティストの artist_id。
+   * @param {{albumArtist?:string|false,picture?:{data?:Buffer,mime?:string|null,length?:number|null}|null}} metadata 正規化済みタグ情報。
+   * @param {string|null} filePath 登録する音源のパス。
+   * @returns {Promise<Record<string, unknown>|null>} 見つかったアルバム。無ければ null。
+   */
+  async findExistingAlbum(albumTitle, albumKey, artistId, metadata, filePath) {
     const existing = await this.repository.findAlbumByTitle(albumTitle);
     const albumArtistKey = albumArtistMatchKey(metadata.albumArtist);
     if (albumArtistKey) {
@@ -279,36 +307,17 @@ class SoundRegistrar {
         undecided.push(album);
       }
     }
-    // タグや画像で決まらない時は、同じフォルダに入っている同名アルバムの曲があればまとめる（画像の無いコンピレーションなど）。
-    // 両方に画像があって違うと分かっている時は、同じフォルダでも別のアルバムとして扱う。
     const folder = filePath ? soundFolder(filePath) : null;
     if (folder && this.repository.albumHasSoundInFolder) {
-      for (const album of undecided.filter((candidate) => !candidate.album_art || !metadata.picture?.data)) {
+      // 両方に画像があれば、albumMatch で同じではないと分かっている（画像が違う）ので、フォルダでまとめない。
+      const lacksArtworkToCompare = (candidate) => !candidate.album_art || !metadata.picture?.data;
+      for (const album of undecided.filter(lacksArtworkToCompare)) {
         if (await this.repository.albumHasSoundInFolder(album.album_key, folder)) {
           return album;
         }
       }
     }
-
-    const albumId = sha1(albumTitle);
-    const albumKey = newAlbumKey(albumTitle, albumId, artistId, albumArtistKey, filePath);
-    // album_artist を保存できなかった DB では 1 で見つからないが、album_key が同じならアルバム名もアルバムアーティストも同じ。
-    const sameKeyAlbum = existing.find((album) => album.album_key === albumKey);
-    if (sameKeyAlbum) {
-      return sameKeyAlbum;
-    }
-    const album = {
-      album_key: albumKey,
-      album_id: albumId,
-      title: albumTitle,
-      artist_id: artistId,
-      album_artist: metadata.albumArtist || null,
-      album_art: metadata.picture?.data ?? null,
-      art_mime: metadata.picture?.mime ?? null,
-      art_length: metadata.picture?.length ?? null,
-      year: metadata.year || null,
-    };
-    return this.repository.insertAlbum(album);
+    return existing.find((album) => album.album_key === albumKey) ?? null;
   }
 }
 
