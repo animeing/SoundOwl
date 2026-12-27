@@ -8,7 +8,7 @@ import { gather } from './github.mjs';
 import { checkBody, checkTitle, decide, DEPENDABOT_LOGIN, toJst } from './pr-lib.mjs';
 
 const MERGE_NOTE = {
-  false: ' ※main の取り込みで、競合を手で直したもの（自動の取り込みと中身が違う）',
+  false: ' ※取り込みのコミット。自動の取り込み（git merge-tree）と中身が違う（競合を手で直した）か、main 以外を取り込んだ',
   null: ' ※main の取り込み。競合なしと確かめられなかったのでコード変更として数えた（浅いクローンなら git fetch --unshallow --filter=blob:none origin main で確かめられる）',
 };
 

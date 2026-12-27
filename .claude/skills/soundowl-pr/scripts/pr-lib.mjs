@@ -100,12 +100,6 @@ export function lastCodeChange(commits, isCleanMerge) {
   return null;
 }
 
-// GitHub の「Update branch」で作られた main の取り込みか（競合があると GitHub は作らない）。
-export function isGithubUpdateBranch(commit) {
-  return commit.parents.length === 2 && commit.committerLogin === 'web-flow'
-    && /^Merge branch 'main' into /.test(commit.message);
-}
-
 // コメント一覧の印。新しいコメントや編集があれば変わるので、読んだ時点の一覧かを確かめられる。
 export function commentsToken(items) {
   const keys = items.map((item) => `${item.kind}:${item.id}:${item.updatedAt}`).sort();

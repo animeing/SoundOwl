@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  checkBody, checkTitle, commentsToken, decide, FOOTER, isApproval, isGithubUpdateBranch, lastCodeChange,
+  checkBody, checkTitle, commentsToken, decide, FOOTER, isApproval, lastCodeChange,
   latestApproval, ownerNotes, PENDING_MARK, summarizeChecks, toJst, withFooter,
 } from './pr-lib.mjs';
 
@@ -97,14 +97,6 @@ test('lastCodeChange skips clean merges of main only', () => {
   assert.equal(lastCodeChange([a, clean, unknown], (c) => (c.sha === 'b' ? true : null)), unknown);
   assert.equal(lastCodeChange([clean], () => true), null);
   assert.equal(lastCodeChange([a], () => { throw new Error('not called for a normal commit'); }), a);
-});
-
-test('isGithubUpdateBranch recognises the Update branch merge', () => {
-  const merge = { parents: ['a', 'b'], committerLogin: 'web-flow', message: "Merge branch 'main' into x" };
-  assert.equal(isGithubUpdateBranch(merge), true);
-  assert.equal(isGithubUpdateBranch({ ...merge, committerLogin: 'animeing' }), false);
-  assert.equal(isGithubUpdateBranch({ ...merge, parents: ['a'] }), false);
-  assert.equal(isGithubUpdateBranch({ ...merge, message: 'Merge remote-tracking branch' }), false);
 });
 
 test('commentsToken changes when a comment is added or edited', () => {

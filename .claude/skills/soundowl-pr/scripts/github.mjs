@@ -1,7 +1,7 @@
 // GitHub と git から PR の状態を集める（gh api の REST だけを使う）。判定は pr-lib.mjs。
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
-  commentsToken, isGithubUpdateBranch, lastCodeChange, latestApproval, summarizeChecks,
+  commentsToken, lastCodeChange, latestApproval, summarizeChecks,
 } from './pr-lib.mjs';
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -40,16 +40,20 @@ export function apiAll(path, pick = (page) => page) {
 }
 
 // main の取り込みのコミットが、競合を手で直さずに作れたものか。true / false / null（確かめられない）。
-function cleanMergeChecker() {
+// GitHub の画面で競合を直した取り込みも「Merge branch 'main' into …」になるので、件名や作成者では決めず、
+// 取り込んだ側が main にあることと、自動の取り込み（git merge-tree）と同じ中身であることを確かめる。
+function cleanMergeChecker(baseRef) {
   let shallow = null;
   return (commit) => {
-    if (isGithubUpdateBranch(commit)) return true;
     if (commit.parents.length !== 2) return false;
     try {
       shallow ??= git('rev-parse', '--is-shallow-repository') === 'true';
       if (shallow) return null; // 浅いクローンでは分岐点を誤るので、確かめられないとする
       const [ours, theirs] = commit.parents;
       git('cat-file', '-e', `${commit.sha}^{commit}`);
+      const onBase = spawnSync('git', ['merge-base', '--is-ancestor', theirs, `refs/remotes/origin/${baseRef}`]);
+      if (onBase.status === 1) return false; // main 以外のブランチを取り込んだ
+      if (onBase.status !== 0) return null;
       const tree = git('rev-parse', `${commit.sha}^{tree}`);
       const merge = spawnSync('git', ['merge-tree', '--write-tree', ours, theirs], { encoding: 'utf8' });
       if (merge.status === 1) return false; // 自動では取り込めない（競合を手で直した）
@@ -73,8 +77,8 @@ export async function gather(number) {
   const head = pr.head.sha;
 
   try {
-    execFileSync('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${number}/head:refs/remotes/origin/pr/${number}`],
-      { stdio: 'ignore' });
+    execFileSync('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${number}/head:refs/remotes/origin/pr/${number}`,
+      `+refs/heads/${pr.base.ref}:refs/remotes/origin/${pr.base.ref}`], { stdio: 'ignore' });
   } catch { /* 取れなくても API だけで判定し、取り込みの確認は「確かめられない」になる */ }
 
   const commits = apiAll(`${base}/pulls/${number}/commits`).map((c) => ({
@@ -84,7 +88,7 @@ export async function gather(number) {
     date: c.commit.committer.date,
     committerLogin: c.committer?.login ?? null,
   }));
-  const checkMerge = cleanMergeChecker();
+  const checkMerge = cleanMergeChecker(pr.base.ref);
   const mergeChecks = new Map();
   const found = lastCodeChange(commits, (commit) => {
     const clean = checkMerge(commit);
