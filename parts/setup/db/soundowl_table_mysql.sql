@@ -27,6 +27,7 @@ CREATE TABLE `album` (
   `album_id` text NOT NULL,
   `title` text NOT NULL,
   `artist_id` text DEFAULT NULL,
+  `album_artist` text DEFAULT NULL,
   `album_art` longblob DEFAULT NULL,
   `art_mime` text DEFAULT NULL,
   `art_length` bigint(255) DEFAULT NULL,

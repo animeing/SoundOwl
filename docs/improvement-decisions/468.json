@@ -1,0 +1,116 @@
+{
+  "title": "同名アルバムを年だけでまとめず、アルバムアーティスト・画像・フォルダで判定する（#468）",
+  "purpose": "AGENTS.md が求める改善判断と完了判定の記録。利用者の指示（2026-12-27「おすすめどおり進める」、12月15日の案: アルバムアーティストのタグで判定し、タグが無ければジャケット画像か同じフォルダでまとめる。年が同じというだけではまとめない）に基づく。実行時には読み込まない。",
+  "baseline": "main / f8f3e52",
+  "concern": "findOrCreateAlbum は同名のアルバム候補のうち、曲のアーティスト・画像・年のどれか1つでも一致すればまとめる。別のアーティスト・別の画像のアルバムでも、年が同じだけで1つのアルバムとして登録される。アーティスト未設定同士（null と null）も一致と見なされる。",
+  "existing": {
+    "behavior": "isSameAlbum は album.artist_id === artistId（null 同士を含む）、画像の SHA-256 の一致、年の一致のどれかで true を返す。曲のアーティストはタグの artist、無ければ albumartist。album には album_artist の列が無い。新しいアルバムの album_key はアルバム名とアーティストの組、アーティストが無ければ時刻から作る。",
+    "reason_checked": "backend-node/src/services/soundRegistrar.js（findOrCreateAlbum・isSameAlbum・hasSameArtwork）、src/audio/metadata.js（タグの読み方）、src/db/repositories/albumRepository.js（findAlbumByTitle・insertAlbum・listAlbums）、artistRepository.js（アーティスト一覧は artist 表から作る）、parts/setup/db/soundowl_table_mysql.sql の album 表、server.js の起動時保守（bpm 列を足す ensureSoundLinkBpmColumn）、test/registrar.test.js、#468 の再評価、#445 を確認した。",
+    "intent": "画像や年でもまとめるのは、曲ごとにアーティストが違うコンピレーションを1つのアルバムにする意図と判断した（画像の無いコンピレーションを年で拾っていた）。年だけで別作品をまとめる意図を示すコメント・テストは見つからなかった（既存テストは年の一致で true になることを確かめていたが、理由は書かれていない）。"
+  },
+  "keep_current": "新しい列・問い合わせ・分岐を持たない。画像も同じフォルダも無いコンピレーションでも、年が同じなら1つのアルバムにまとまる。",
+  "scenarios": {
+    "used": {
+      "current": "同名・同年の別作品が1つのアルバムになる。",
+      "proposed": "同名の候補にアルバムアーティストが同じものがあればそれにする（両方にあって違えば別）。無ければ、曲のアーティスト（未設定を除く）か画像が同じならまとめ、決まらず、どちらかに画像が無ければ同じフォルダの直下に同名アルバムの曲があるかでまとめる。年は使わない。",
+      "tradeoff": "画像もアルバムアーティストも無く、フォルダも分かれたコンピレーションと、アルバムアーティストが無く曲ごとに違う画像のコンピレーションは分かれる。"
+    },
+    "unused": {
+      "current": "同名のアルバムが無ければ候補は空で、新しいアルバムを作る。",
+      "proposed": "同じ。候補が無ければフォルダの問い合わせもしない。",
+      "tradeoff": "負担はない。"
+    },
+    "first": {
+      "current": "DB 作成直後の最初の登録でも同じ判定。",
+      "proposed": "新しい DB は schema SQL で album_artist 列を持つ。既存の DB には起動時に列を足す（既存のアルバムは NULL、album_key は変えない）。",
+      "tradeoff": "既存の誤ってまとまったアルバムは直らない（#445 の仕組みが要る）。"
+    },
+    "reuse": {
+      "current": "再登録した曲は、同じ判定で同じアルバムに入る。",
+      "proposed": "再登録した曲は、自分の行が同じフォルダにあり、どちらかに画像が無ければ元のアルバムに入る。曲のアーティストか画像かアルバムアーティストが同じなら元のアルバムに入る。列を足す前のアルバムにも、曲のアーティスト・画像・フォルダ（画像の条件つき）が同じならまとまる。",
+      "tradeoff": "今まで年の一致でまとまっていた、曲ごとに画像が違いアルバムアーティストの無いコンピレーションでは、曲の情報を更新（refreshByHash）すると、その曲だけ新しいアルバムに分かれる。利用者には「曲を更新したらアルバムから抜けた」と見える。列を足す前のアルバムには album_artist が無いので、アルバムアーティストでは区別できない。"
+    },
+    "failure": {
+      "current": "アルバムの保存に失敗すると曲の保存も失敗する。",
+      "proposed": "起動時に album_artist 列を足せなかった DB では、列を除いて保存し登録は止めない。列の追加の失敗はログに出す。",
+      "tradeoff": "その DB ではアルバムアーティストが保存されず、判定は曲のアーティスト・画像・フォルダだけになる。"
+    },
+    "concurrent": {
+      "current": "登録は1件ずつ行う。",
+      "proposed": "同じ。列の追加は別の backend が先に足した場合も成功として扱う。アーティストの無いアルバムの album_key には最初の曲のパスも入れ、同じ時刻に作っても重ならない。",
+      "tradeoff": "負担はない。"
+    }
+  },
+  "costs": "album_artist 列（schema SQL と起動時の追加）、タグの読み取り1つ、フォルダを確かめる問い合わせ1つ（同名候補が決まらない時だけ）、列の無い DB での保存の代替、単体テスト13件を保守する。API の応答と画面は変えない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が12月15日の案どおり進めると決めた。年の一致を外すだけでは画像の無いコンピレーションが分かれるため、アルバムアーティストとフォルダで補う。アルバムアーティストを artist 表に入れるとアーティスト一覧に曲の無い名前が出るため、album の列に保存する。",
+  "comparison_result": "変更前は同名・同年の別作品とアーティスト未設定同士がまとまった。変更後は年だけではまとめず、アルバムアーティスト・曲のアーティスト・画像・フォルダで判定する。同じアーティストの別フォルダ（ディスク別）と、同じフォルダの画像の無いコンピレーションは今までどおりまとまる。",
+  "unresolved": [],
+  "next_check": "既に誤ってまとまっているアルバムは #445 で扱う。マージ後の次の起動で既存の DB に album_artist 列が足される。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/services/soundRegistrar.js @ f8f3e52",
+      "finding": "isSameAlbum はアーティスト（null 同士を含む）・画像・年のどれか1つの一致で true。年だけで別作品がまとまる。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/artistRepository.js @ f8f3e52",
+      "finding": "アーティスト一覧は artist 表をそのまま並べるため、アルバムアーティストを artist 表に入れると曲の無い名前が一覧に出る。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/album-identity.test.js",
+      "finding": "同名・同年の別作品が分かれること、アルバムアーティスト・フォルダ・曲のアーティストでまとまること、列の無い DB でも保存できることなど13件が通った。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "同名・同年でも別アーティストの別作品が区別される（年だけではまとめない）",
+        "delivered": "年を判定から外し、アルバムアーティスト・曲のアーティスト（未設定同士を除く）・画像・同じフォルダで判定する。",
+        "evidence": "PR #596 の Backend Contract run 52101307664 の『Run Node backend base unit tests』で、test/album-identity.test.js の「同名・同年でも、アーティストも画像もフォルダも違う…」と registrar.test.js の年だけ一致で false になるテストが成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "アルバムアーティストのタグで判定する",
+        "delivered": "タグの album_artist / albumartist を曲のアーティストとは別に読み、album_artist 列に保存する。両方にあれば同じかどうかで決め、違えば曲のアーティストや画像が同じでも分ける。",
+        "evidence": "同 run の単体テスト「アルバムアーティストが同じなら…」「アルバムアーティストが違えば…」「メタデータ: アルバムアーティストのタグを…」が成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "コンピレーションの複数トラックは意図どおりまとまる（タグが無ければ画像か同じフォルダでまとめる）",
+        "delivered": "画像が同じならまとめ、画像もタグも決め手にならなければ同じフォルダの直下に同名アルバムの曲があるかでまとめる。",
+        "evidence": "同 run の単体テスト「画像の無いコンピレーションは、同じフォルダの曲でまとめる」が成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "アーティスト未設定・ジャケットなしのケースを検証する",
+        "delivered": "未設定同士は一致と見なさず、フォルダで判定する。アーティストの無いアルバムの album_key は最初の曲のパスから作り、重ならない。",
+        "evidence": "同 run の単体テスト「アーティスト未設定・画像なし同士は…」が成功した（作り直す前は album_key が重なって失敗した）。",
+        "status": "met"
+      },
+      {
+        "requested": "既存アルバムの参照を壊さず移行できる",
+        "delivered": "既存の DB には起動時に album_artist 列を足すだけで、既存の行と album_key は変えない。列を足せない DB でも登録は止めない。",
+        "evidence": "同 run の単体テスト ensureAlbumArtistColumn・insertAlbum の代替・「列を足す前のアルバム…」が成功し、Docker run 52101307656 の sql-setup で列を足した schema SQL の初期化が成功した。Backend Contract の実 MariaDB の契約テストも成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "PR #596 のレビュー: アルバムアーティストの一致を候補の並びに関係なく優先し、列の無い DB でも2枚目を登録でき、画像が違うと分かっている同名アルバムを同じフォルダでまとめず、アルバムアーティストの大文字と小文字の違いでは分けない",
+        "delivered": "先に全候補からアルバムアーティストの一致を探し、作る前に同じ album_key の候補を返し、フォルダの判定はどちらかに画像が無いときだけにし、アルバムアーティストは前後の空白を除いた小文字で比べて album_key もその値から作る。",
+        "evidence": "PR #596 の Backend Contract run 52101307664 の単体テストで、候補の並びを両方の順で試す件、列の無い DB を模した件、同じフォルダで画像が違う件と片方だけ画像がある件、大文字と小文字の違いの件が成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "同じアーティストのディスク別フォルダが分かれないか、アルバムアーティストを artist 表に入れてアーティスト一覧を変えないか、新しい album_key が既存の album_key と重ならないか、アーティストの無いアルバムを同じ時刻に作って重ならないか、列の無い DB で登録が止まらないか、LIKE の記号でフォルダ以外に一致しないかを反証した。",
+      "finding": "アーティストの無いアルバムを同じミリ秒に2つ作ると、時刻だけから作る album_key が重なった（年や null 同士でまとめていた間は起きなかった）。 PR #596 のレビューで、候補を1件ずつ見て最初の一致で決めるためアルバムアーティストの優先が候補の間で守られないこと、列の無い DB で同じ album_key の重複により2枚目が失敗すること、同じフォルダの画像の違う別アルバムがまとまること、大文字と小文字の違いで分かれることが分かった。 2回目のレビューで、画像で絞ったフォルダの判定により、年の一致でまとまっていた画像の違うコンピレーションの曲は、更新すると新しいアルバムに分かれることが分かった。",
+      "response": "album_key に最初の曲のパスを入れた。アルバムアーティストは album の列に保存し、artist 表には入れない。アルバムアーティストから作る album_key には接頭辞を付けて既存の形と分けた。列の無い DB では列を除いて保存し、LIKE は ! で逃がして直下だけを探す。それぞれ単体テストにした。 レビューの4件を直して単体テストにし、判定結果を ALBUM_MATCH の定数にし、列の追加を ensureColumn に、INSERT を列名と値の組にまとめた。フォルダの判定を画像の無いときだけにしたため、アルバムアーティストのタグが無く曲ごとに違う画像のコンピレーションは分かれる。 これは画像が違えば分ける方針どおりの結果なので、コードは変えず、scenarios.reuse と PR の説明に不利益として書いた。探す処理を findExistingAlbum に分け、フォルダの条件に lacksArtworkToCompare の名前を付けた。",
+      "verified_against_source": "backend-node/src/services/soundRegistrar.js、src/audio/metadata.js、src/db/repositories/albumRepository.js・artistRepository.js、src/db/albumColumns.js・ensureColumn.js・soundLinkColumns.js、src/server.js、parts/setup/db/soundowl_table_mysql.sql を照合し、PR #596 の head 313004a で Backend Contract run 52101307664、Docker run 52101307656、Frontend Layout Regression run 52101307680、判断記録 run 52101307644 の成功を確認した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
