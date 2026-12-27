@@ -1,0 +1,92 @@
+{
+  "title": "プレイリスト一覧のAPIで曲数を返し、画面に表示する（#586）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#586 の不具合について、画面が表示する曲数を一覧のAPIが返していなかった点を直す判断を残す。実行時には読み込まない。",
+  "baseline": "main / a185e160197a93fe122aef209973e3b33aec9bed",
+  "concern": "プレイリスト一覧のAPIは名前だけを返し、画面は playlist.sound_point を「◯ sounds」と表示していたため、曲数が空で「sounds」だけになっていた。DBの sound_point は曲の並び順の値で曲数ではない。画面テストのモックだけが実際のAPIに無い sound_point を返しており、試験では見つからなかった。",
+  "existing": {
+    "behavior": "playlistRepository.js の listPlaylistNames は playlist_data から play_list だけを取り、PlaylistClipComponent.vue が sound_point を表示していた。layout-synthetic-mocks.mjs の一覧は sound_point: 8 などを返していた。",
+    "reason_checked": "playlistRepository.js、common.js、handlers.js の playlist_action、PlaylistClipComponent.vue、PlayListNames.vue、layout-synthetic-mocks.mjs、初期化SQLの playlist と playlist_data の表、docs/openapi.yaml、契約テストを確認し、MariaDB 11.8 で一覧のSQLを実行した。",
+    "intent": "曲数を返さない理由を書いた記述は無い。画面の「sounds」の表示とモックの値から、曲数を出す意図だったと見られる（推定）。"
+  },
+  "keep_current": "名前だけの一覧は集計が要らず軽い。",
+  "scenarios": {
+    "used": {
+      "current": "一覧で曲数の欄が空になる。",
+      "proposed": "一覧のSQLで playlist の行を数えて sound_count として返し、画面はそれを表示する。モックも sound_count に合わせる。",
+      "tradeoff": "一覧の取得にプレイリストごとの件数の集計が増える。playlist の行は既存の索引 Uni_Playlist で引ける。モックの値は変えないので、画面の基準画像は変わらない想定。"
+    },
+    "unused": {
+      "current": "プレイリストを開かない利用には関係しない。",
+      "proposed": "変わらない。",
+      "tradeoff": "0 sounds と表示される。1曲のときは 1 sound と表示する。"
+    },
+    "first": {
+      "current": "曲の無いプレイリストは作れないが、行が消えると空になりうる。",
+      "proposed": "曲が無いプレイリストは LEFT JOIN で 0 と数える。",
+      "tradeoff": "0 sounds と表示される。"
+    },
+    "reuse": {
+      "current": "常に空だった。",
+      "proposed": "曲が消えた行は外部キーの ON DELETE CASCADE で消えるため、今も再生できる曲の数になる。",
+      "tradeoff": "保存したときより少ない数になることがある。"
+    },
+    "failure": {
+      "current": "表示だけの問題で、再生や操作は失敗しない。",
+      "proposed": "集計のSQLが失敗した場合は、これまでの一覧の取得と同じく API のエラーになる。",
+      "tradeoff": "失敗時の扱いは増えない。"
+    },
+    "concurrent": {
+      "current": "並行要求には関係しない。",
+      "proposed": "変えない。",
+      "tradeoff": "新しい状態は増えない。"
+    }
+  },
+  "costs": "一覧のSQLの変更、応答を整形する関数1つ（common.js、公開項目の網羅率の対象）、単体テスト2件、契約テストの確認、OpenAPI の定義1つ、Playwright の試験1件、モックの項目名の変更。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "画面が表示しようとしている曲数を返すのが、表示を外すより利用者に役立つ。集計は既存の索引で引け、プレイリストの数だけの軽い処理で済む。",
+  "comparison_result": "MariaDB 11.8 に契約テストのシードを入れ、変更後の一覧は fixture-list に 2、曲の無いプレイリストに 0 を返し、曲を1つ消すと 1 になった。EXPLAIN では playlist を Uni_Playlist で引いた。変更前の一覧は play_list だけを返していた。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/db/repositories/playlistRepository.js @ a185e16（31行目）と frontend/tests/layout-synthetic-mocks.mjs（12〜15行目）",
+      "finding": "一覧は play_list だけを返し、モックだけが sound_point を返していた。"
+    },
+    {
+      "kind": "test",
+      "reference": "MariaDB 11.8（Docker）に初期化SQLと backend_contract_seed.sql を入れて PlaylistRepository.listPlaylistSummaries（変更前の名前は listPlaylistNames） を実行",
+      "finding": "fixture-list は2、曲の無いプレイリストは0、曲を1つ消すと1。playlist は索引 Uni_Playlist で引かれた。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/playlist-summaries.test.js、public-record-fields.test.js、frontend/tests/playlist-count.spec.mjs",
+      "finding": "SQLの形と文字列の件数の数値化、整形で名前と曲数だけが残ること、画面に「12 sounds」「1 sound」「0 sounds」が出ることを確かめた。common.js の C0・C1 は100%のまま。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "プレイリスト一覧に曲数を表示する（#586）",
+        "delivered": "一覧のAPIが sound_count を返し、画面がそれを表示する。",
+        "evidence": "playlist-count.spec.mjs と、MariaDB 11.8 での一覧の結果。",
+        "status": "met"
+      },
+      {
+        "requested": "画面テストのモックを実際のAPIに合わせる",
+        "delivered": "モックの一覧を sound_point から sound_count に変えた。値は変えていない。",
+        "evidence": "layout-synthetic-mocks.unit.mjs が成功し、契約テストで実際のAPIの項目が play_list と sound_count だけであることを確かめる。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "曲数に消えた曲が入らないか、プレイリストが多いと遅くならないか、画面の基準画像が変わらないか、を反証した。 PRレビューで、関数名が中身と合わないこと、openapi の応答の oneOf が汎用の配列とも一致すること、1曲のときの表記を指摘された。",
+      "finding": "消えた曲の行は外部キーの連動で消えるので数に入らない。集計は既存の索引で引ける。モックの値は同じなので、表示される数は変わらない。",
+      "response": "曲を消した後の数を実DBで確かめ、EXPLAIN で索引を確かめた。基準画像は CI の画面チェックで確かめる。 関数と型を listPlaylistSummaries・mapPlaylistSummaryRecord・PlaylistSummary に改め（API の method=names は互換のためそのまま）、openapi は汎用の配列を消して anyOf にし、1曲は「1 sound」と表示する。",
+      "verified_against_source": "playlistRepository.js、common.js、初期化SQL、layout-synthetic-mocks.mjs、手元の MariaDB と Playwright の実行結果を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
