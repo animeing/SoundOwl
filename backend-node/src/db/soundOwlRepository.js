@@ -76,6 +76,9 @@ class SoundOwlRepository {
   /** @param {string} title アルバムタイトル。 @returns {Promise<Array<Record<string, any>>>} タイトルが一致した album 行一覧。 */
   findAlbumByTitle(title) { return this.album.findAlbumByTitle(title); }
 
+  /** @param {string} albumKey アルバムの album_key。 @param {string} folder 区切りが / のフォルダ。 @returns {Promise<boolean>} フォルダの直下にアルバムの曲があれば true。 */
+  albumHasSoundInFolder(albumKey, folder) { return this.album.albumHasSoundInFolder(albumKey, folder); }
+
   /** @param {number} start 取得開始位置。 @param {number} end 取得件数。 @returns {Promise<Array<{album_key:string,title:string,artist:{artist_id:string,artist_name:string}}>>} アルバム一覧。 */
   listAlbums(start, end) { return this.album.listAlbums(start, end); }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { SoundRegistrar, hasSameArtwork, isSameAlbum, listSoundFiles } from '../src/services/soundRegistrar.js';
+import { ALBUM_MATCH, SoundRegistrar, albumMatch, hasSameArtwork, listSoundFiles } from '../src/services/soundRegistrar.js';
 import { sha1 } from '../src/utils/hash.js';
 
 test('listSoundFiles includes supported audio files and respects exclusion patterns', async () => {
@@ -391,10 +391,11 @@ test('SoundRegistrar 全体登録: BPM だけのジョブを積めない → 登
   }
 });
 
-test('album matching follows artist, artwork, and year compatibility rules', () => {
+test('album matching follows artist and artwork rules, not the year alone (#468)', () => {
   const art = Buffer.from('same-art');
-  assert.equal(isSameAlbum({ artist_id: 'artist-a' }, { artistId: 'artist-a', metadata: {} }), true);
-  assert.equal(isSameAlbum({ artist_id: 'artist-b', year: '2026' }, { artistId: 'artist-a', metadata: { year: '2026' } }), true);
+  assert.equal(albumMatch({ artist_id: 'artist-a' }, { artistId: 'artist-a', metadata: {} }), ALBUM_MATCH.SAME);
+  // 同名・同年でも、アーティストも画像も違えば別のアルバム。
+  assert.equal(albumMatch({ artist_id: 'artist-b', year: '2026' }, { artistId: 'artist-a', metadata: { year: '2026' } }), ALBUM_MATCH.UNDECIDED);
   assert.equal(hasSameArtwork({
     album_art: art,
     art_mime: 'image/png',

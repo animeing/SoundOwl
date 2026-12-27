@@ -7,6 +7,7 @@ import { ensurePlayHistoryRetention } from './db/playHistoryRetention.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureQueryIndexes } from './db/queryIndexes.js';
 import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
+import { ensureAlbumArtistColumn } from './db/albumColumns.js';
 import { createSchema, databaseHasData } from './db/schema.js';
 import { SoundOwlRepository } from './db/soundRepository.js';
 import { RegistrationFailureStore } from './db/registrationFailureStore.js';
@@ -82,6 +83,9 @@ async function buildRuntime(env = process.env) {
     // 曲のテンポを保存する bpm 列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
     // 列が足せなくても曲の再生・登録はできるため、保守は止めない（BPM の保存だけが失敗として記録される）。
     await ensureSoundLinkBpmColumn(db).catch((error) => console.error('sound_link bpm column maintenance failed:', error));
+    // 同名アルバムをアルバムアーティストで分けるため、album に album_artist 列を足す（#468）。既存のアルバムは NULL で始まる。
+    // 列が足せなくても曲の登録はできるため、保守は止めない（アルバムアーティストを保存しないだけ）。
+    await ensureAlbumArtistColumn(db).catch((error) => console.error('album album_artist column maintenance failed:', error));
     // 1年より古い再生履歴を消す DB のイベントを、既存の DB にも作る（手でコマンドを流さなくてよいように）。
     // 作れなくても再生・登録はできるため、保守は止めない（古い履歴が消えないだけで、理由はログに出る）。
     await ensurePlayHistoryRetention(db, { sqlPath: RETENTION_SQL_PATH })

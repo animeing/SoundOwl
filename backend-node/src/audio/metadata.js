@@ -9,7 +9,7 @@ const WRONG_STRING_ENCODINGS = ['cp932', 'shift_jis', 'euc-jp', 'latin1', 'win12
  * ffprobe の解析結果を曲登録用メタデータへ正規化します。
  * @param {{format?:{tags?:Record<string, unknown>},streams?:Array<{tags?:Record<string, unknown>,disposition?:Record<string, unknown>,codec_name?:string,duration_ts?:number|string}>}} probeResult ffprobe の解析結果。
  * @param {string} filePath title fallback に使う音声ファイルパス。
- * @returns {{hasTags:boolean,title:string|false,artist:string|false,album:string|false,genre:string|false,lyrics:string|false,track:string|false,year:string|false,picture:{mime:string|null,length:number|null}|null,raw:unknown}} 登録処理用に正規化したメタデータ。
+ * @returns {{hasTags:boolean,title:string|false,artist:string|false,albumArtist:string|false,album:string|false,genre:string|false,lyrics:string|false,track:string|false,year:string|false,picture:{mime:string|null,length:number|null}|null,raw:unknown}} 登録処理用に正規化したメタデータ。
  */
 function normalizeMetadata(probeResult, filePath) {
   const formatTags = probeResult?.format?.tags || {};
@@ -18,6 +18,8 @@ function normalizeMetadata(probeResult, filePath) {
 
   const title = firstTag(tags, ['title', 'TITLE']) || path.basename(filePath);
   const artist = firstTag(tags, ['artist', 'ARTIST', 'album_artist', 'ALBUMARTIST', 'band', 'BAND']);
+  // 同名アルバムを分けるかどうかの判定に使う（#468）。曲のアーティストとは別に、アルバムアーティストのタグだけを読む。
+  const albumArtist = firstTag(tags, ['album_artist', 'ALBUM_ARTIST', 'albumartist', 'ALBUMARTIST']);
   const album = firstTag(tags, ['album', 'ALBUM', 'product', 'PRODUCT']);
   const genre = firstTag(tags, ['genre', 'GENRE']);
   const lyrics = firstTag(tags, ['lyrics', 'LYRICS', 'unsyncedlyrics', 'UNSYNCEDLYRICS']);
@@ -28,6 +30,7 @@ function normalizeMetadata(probeResult, filePath) {
     hasTags: Object.keys(tags).length > 0,
     title: stringOrFalse(title),
     artist: stringOrFalse(artist),
+    albumArtist: stringOrFalse(albumArtist),
     album: stringOrFalse(album),
     genre: stringOrFalse(genre),
     lyrics: normalizeLyrics(lyrics),
@@ -60,12 +63,15 @@ function normalizeMusicMetadata(metadata, filePath) {
   const native = metadata?.native || {};
   const title = common.title || firstNativeTag(native, ['title']) || path.basename(filePath);
   const artist = common.artist || common.albumartist || firstNativeTag(native, ['artist', 'albumartist', 'album_artist', 'band']);
+  // 同名アルバムを分けるかどうかの判定に使う（#468）。曲のアーティストとは別に、アルバムアーティストのタグだけを読む。
+  const albumArtist = common.albumartist || firstNativeTag(native, ['albumartist', 'album_artist']);
   const album = common.album || firstNativeTag(native, ['album', 'product']);
   const picture = Array.isArray(common.picture) && common.picture[0] ? common.picture[0] : null;
   return {
     hasTags: hasMetadataTags(common, native),
     title: stringOrFalse(title),
     artist: stringOrFalse(artist),
+    albumArtist: stringOrFalse(albumArtist),
     album: stringOrFalse(album),
     genre: stringOrFalse(Array.isArray(common.genre) ? common.genre[0] : common.genre),
     lyrics: normalizeLyrics(common.lyrics),
