@@ -44,16 +44,16 @@ function findConvertedCacheData(url) {
 }
 
 /**
- * ファイルをWAVに変換してObjectURLを返します。
- * @param {string} url 
- * @returns {string}
- */
-/**
  * 変換中の URL と、その変換の Promise。同じ曲の変換を重ねて始めないようにする（#464）。
  * @type {Map<string, Promise<string>>}
  */
 const runningConversions = new Map();
 
+/**
+ * ファイルをWAVに変換してObjectURLを返します。変換済みならキャッシュを、変換中なら実行中の結果を使います。
+ * @param {string} url
+ * @returns {Promise<string>}
+ */
 export function conversionToWav(url) {
   let cache = findConvertedCacheData(url);
   if(cache !== false) {
