@@ -48,10 +48,12 @@ bash .claude/skills/soundowl-implement/scripts/start.sh <issue番号|-> <ブラ�
   - 画面の動き（`.vue`）: `frontend/tests/<名前>.spec.mjs` の Playwright のテスト。画面チェック CI が全部の spec を流す。
 - 新しいテストが、変更前のコードで失敗することを確かめる（失敗しないテストは変更を確かめていない）。
   ```bash
-  git stash push -- <実装のファイル>   # 実装だけ変更前に戻す
-  <そのテストのコマンド>               # 失敗することを見る
-  git stash pop
+  git checkout origin/main -- <実装のファイル>   # コミットした後で、実装だけ main の内容に戻す（main に無い新しいファイルは対象外）
+  <そのテストのコマンド>                         # 失敗することを見る
+  git checkout HEAD -- <実装のファイル>          # 元に戻す
+  git status --short                             # 何も残っていないことを見る
   ```
+  失敗した件数を PR 本文の「単体テスト」に書く（例: 「変更前のコードでは、このうち10件が失敗します」）。
 - 手元で流すのは、変えた所のテストだけ（直して確かめるを速く回すため）。全部は CI に任せる。
   - フロントエンドの単体: `npm run test:<名前> --prefix frontend`
   - バックエンド: `npm test --prefix backend-node -- <テストファイル>`、網羅率は `npm run test:coverage:<名前> --prefix backend-node`
