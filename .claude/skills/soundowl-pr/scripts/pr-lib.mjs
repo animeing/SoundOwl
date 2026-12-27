@@ -153,7 +153,9 @@ export function decide(state) {
   // 承認の無い dependabot の PR では、所有者のコメントがあれば止める。
   const notes = ownerNotes(state.conversation ?? [], state.owner)
     .filter((c) => !approval || (c.createdAt ?? '') > approval.createdAt);
-  const noteReasons = notes.map((c) => `承認の後に所有者のコメントがある（対応してから、もう一度承認を依頼する）: ${c.url ?? c.id}`);
+  const noteReasons = notes.map((c) => (approval
+    ? `承認の後に所有者のコメントがある（対応してから、もう一度承認を依頼する）: ${c.url ?? c.id}`
+    : `所有者のコメントがある（対応してから、承認を依頼する）: ${c.url ?? c.id}`));
   if (pr.author === DEPENDABOT_LOGIN) {
     if (notes.length) return { verdict: 'NOT_READY', reasons: noteReasons };
     return { verdict: 'READY_TO_MERGE', reasons: ['dependabot の PR で CI が全件成功（承認コメントの代わり）'] };

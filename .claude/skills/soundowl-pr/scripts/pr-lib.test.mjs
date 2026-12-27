@@ -214,7 +214,9 @@ test('decide stops a dependabot merge while an owner comment is not followed by 
   const owner = 'animeing';
   const note = { user: owner, body: 'これは待って', createdAt: '2026-12-27T10:00:00Z', url: 'u2' };
   const dependabot = (conversation, approval = null) => readyState({ pr: { author: 'dependabot[bot]' }, rest: { owner, conversation, approval } });
-  assert.equal(decide(dependabot([note])).verdict, 'NOT_READY');
+  assert.deepEqual(decide(dependabot([note])), {
+    verdict: 'NOT_READY', reasons: ['所有者のコメントがある（対応してから、承認を依頼する）: u2'],
+  });
   const approval = { user: owner, body: '承認', createdAt: '2026-12-27T11:00:00Z' };
   assert.equal(decide(dependabot([note, approval], approval)).verdict, 'READY_TO_MERGE');
 });
