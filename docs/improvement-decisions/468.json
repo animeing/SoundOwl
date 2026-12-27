@@ -12,8 +12,8 @@
   "scenarios": {
     "used": {
       "current": "同名・同年の別作品が1つのアルバムになる。",
-      "proposed": "両方にアルバムアーティストがあれば、それが同じかどうかで決める。無ければ、曲のアーティスト（未設定を除く）か画像が同じならまとめ、決まらなければ同じフォルダの直下に同名アルバムの曲があるかでまとめる。年は使わない。",
-      "tradeoff": "画像もアルバムアーティストも無く、フォルダも分かれたコンピレーションは分かれる。"
+      "proposed": "同名の候補にアルバムアーティストが同じものがあればそれにする（両方にあって違えば別）。無ければ、曲のアーティスト（未設定を除く）か画像が同じならまとめ、決まらず、どちらかに画像が無ければ同じフォルダの直下に同名アルバムの曲があるかでまとめる。年は使わない。",
+      "tradeoff": "画像もアルバムアーティストも無く、フォルダも分かれたコンピレーションと、アルバムアーティストが無く曲ごとに違う画像のコンピレーションは分かれる。"
     },
     "unused": {
       "current": "同名のアルバムが無ければ候補は空で、新しいアルバムを作る。",
@@ -70,7 +70,7 @@
       {
         "requested": "同名・同年でも別アーティストの別作品が区別される（年だけではまとめない）",
         "delivered": "年を判定から外し、アルバムアーティスト・曲のアーティスト（未設定同士を除く）・画像・同じフォルダで判定する。",
-        "evidence": "PR #596 の Backend Contract run 52081562805 の『Run Node backend base unit tests』で、test/album-identity.test.js の「同名・同年でも、アーティストも画像もフォルダも違う…」と registrar.test.js の年だけ一致で false になるテストが成功した。",
+        "evidence": "PR #596 の Backend Contract run 52101307664 の『Run Node backend base unit tests』で、test/album-identity.test.js の「同名・同年でも、アーティストも画像もフォルダも違う…」と registrar.test.js の年だけ一致で false になるテストが成功した。",
         "status": "met"
       },
       {
@@ -94,15 +94,21 @@
       {
         "requested": "既存アルバムの参照を壊さず移行できる",
         "delivered": "既存の DB には起動時に album_artist 列を足すだけで、既存の行と album_key は変えない。列を足せない DB でも登録は止めない。",
-        "evidence": "同 run の単体テスト ensureAlbumArtistColumn・insertAlbum の代替・「列を足す前のアルバム…」が成功し、Docker run 52081562822 の sql-setup で列を足した schema SQL の初期化が成功した。Backend Contract の実 MariaDB の契約テストも成功した。",
+        "evidence": "同 run の単体テスト ensureAlbumArtistColumn・insertAlbum の代替・「列を足す前のアルバム…」が成功し、Docker run 52101307656 の sql-setup で列を足した schema SQL の初期化が成功した。Backend Contract の実 MariaDB の契約テストも成功した。",
+        "status": "met"
+      },
+      {
+        "requested": "PR #596 のレビュー: アルバムアーティストの一致を候補の並びに関係なく優先し、列の無い DB でも2枚目を登録でき、画像が違うと分かっている同名アルバムを同じフォルダでまとめず、アルバムアーティストの大文字と小文字の違いでは分けない",
+        "delivered": "先に全候補からアルバムアーティストの一致を探し、作る前に同じ album_key の候補を返し、フォルダの判定はどちらかに画像が無いときだけにし、アルバムアーティストは前後の空白を除いた小文字で比べて album_key もその値から作る。",
+        "evidence": "PR #596 の Backend Contract run 52101307664 の単体テストで、候補の並びを両方の順で試す件、列の無い DB を模した件、同じフォルダで画像が違う件と片方だけ画像がある件、大文字と小文字の違いの件が成功した。",
         "status": "met"
       }
     ],
     "review": {
       "challenge": "同じアーティストのディスク別フォルダが分かれないか、アルバムアーティストを artist 表に入れてアーティスト一覧を変えないか、新しい album_key が既存の album_key と重ならないか、アーティストの無いアルバムを同じ時刻に作って重ならないか、列の無い DB で登録が止まらないか、LIKE の記号でフォルダ以外に一致しないかを反証した。",
-      "finding": "アーティストの無いアルバムを同じミリ秒に2つ作ると、時刻だけから作る album_key が重なった（年や null 同士でまとめていた間は起きなかった）。",
-      "response": "album_key に最初の曲のパスを入れた。アルバムアーティストは album の列に保存し、artist 表には入れない。アルバムアーティストから作る album_key には接頭辞を付けて既存の形と分けた。列の無い DB では列を除いて保存し、LIKE は ! で逃がして直下だけを探す。それぞれ単体テストにした。",
-      "verified_against_source": "backend-node/src/services/soundRegistrar.js、src/audio/metadata.js、src/db/repositories/albumRepository.js・artistRepository.js、src/db/albumColumns.js、src/server.js、parts/setup/db/soundowl_table_mysql.sql を照合し、PR #596 の head b48ebf5 で Backend Contract run 52081562805、Docker run 52081562822、Frontend Layout Regression run 52081562860、判断記録 run 52081562935 の成功を確認した。"
+      "finding": "アーティストの無いアルバムを同じミリ秒に2つ作ると、時刻だけから作る album_key が重なった（年や null 同士でまとめていた間は起きなかった）。 PR #596 のレビューで、候補を1件ずつ見て最初の一致で決めるためアルバムアーティストの優先が候補の間で守られないこと、列の無い DB で同じ album_key の重複により2枚目が失敗すること、同じフォルダの画像の違う別アルバムがまとまること、大文字と小文字の違いで分かれることが分かった。",
+      "response": "album_key に最初の曲のパスを入れた。アルバムアーティストは album の列に保存し、artist 表には入れない。アルバムアーティストから作る album_key には接頭辞を付けて既存の形と分けた。列の無い DB では列を除いて保存し、LIKE は ! で逃がして直下だけを探す。それぞれ単体テストにした。 レビューの4件を直して単体テストにし、判定結果を ALBUM_MATCH の定数にし、列の追加を ensureColumn に、INSERT を列名と値の組にまとめた。フォルダの判定を画像の無いときだけにしたため、アルバムアーティストのタグが無く曲ごとに違う画像のコンピレーションは分かれる。",
+      "verified_against_source": "backend-node/src/services/soundRegistrar.js、src/audio/metadata.js、src/db/repositories/albumRepository.js・artistRepository.js、src/db/albumColumns.js・ensureColumn.js・soundLinkColumns.js、src/server.js、parts/setup/db/soundowl_table_mysql.sql を照合し、PR #596 の head 313004a で Backend Contract run 52101307664、Docker run 52101307656、Frontend Layout Regression run 52101307680、判断記録 run 52101307644 の成功を確認した。"
     },
     "remaining": [],
     "application": "applied"
