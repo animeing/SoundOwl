@@ -13,6 +13,7 @@
 <script>
 import { MessageButtonWindow, toBoolean } from '../../base';
 import { LockStatus, SetupDataBase, SoundRegistAction, UpdateSetting } from '../../page';
+import { reconnectWebSocket } from '../../websocket';
 import SettingFormComponent from './contents/SettingFormComponent.vue';
 import { showDatabaseSetupError, showInvalidExclusionPaths, showSoundRegistrationError, showSoundRegistrationResult } from './registrationFeedback.js';
 
@@ -55,6 +56,9 @@ export default {
         messageButtonWindow.open();
         lockStatus.execute();
       }).then(()=>this.saveSettings()).then(()=>this.createDatabase()).then(()=>{
+        // 表が無い間は再接続が上限で止まっていることがあるので、表ができたら接続し直して
+        // 登録の進み具合と件数を受け取れるようにする（#584）。
+        reconnectWebSocket();
         //即座にデータを入れようとすると失敗するので1秒後に実行する
         setTimeout(()=>{
           const registrationProgress = new MessageButtonWindow();
