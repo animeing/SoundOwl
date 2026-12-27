@@ -1,6 +1,7 @@
 import { BaseFrameWork, MessageWindow, setTitle } from '../base';
 import { AudioPlayStateEnum } from './enum/AudioPlayStateEnum';
-import { isConversionSource } from './wavFallback';
+import { conversionToWav } from './conversionToWav';
+import { isConversionSource, playConvertedSound } from './wavFallback';
 
 /**
  * AudioPlayerから再生制御の責務を分離したコントローラー。
@@ -117,7 +118,8 @@ export class AudioPlaybackController {
    * 再生要求が鳴らずに終わったとき、表示を一時停止に戻して知らせる（#464）。
    *
    * 後から別の再生・一時停止・停止・曲の差し替えを受け付けていれば、その操作の状態を残して何もしない。
-   * 直接再生できない形式で、AudioPlayer の error 処理が WAV に変換して鳴らす場合は、ここでは終わりにしない。
+   * 直接再生できない形式は、ここで WAV への変換を始めて、変換した音を鳴らす（一時停止にはしない）。
+   * 再生の失敗から始めるので、変換中に一時停止して再生し直した場合や、変換済みの曲を選び直した場合も鳴る。
    * 曲の差し替えなどで再生が中断された（AbortError）だけのときは、知らせずに一時停止に戻す。
    *
    * @param {number} requestId 失敗した再生要求の番号。
@@ -127,7 +129,8 @@ export class AudioPlaybackController {
     if(requestId !== this.playRequestId) {
       return;
     }
-    if(this.isWaitingForConversion(error)) {
+    if(this.canPlayAfterConversion(error)) {
+      playConvertedSound(this.audioPlayer, conversionToWav);
       return;
     }
     if(!this.audioPlayer.audio.paused) {
@@ -142,11 +145,11 @@ export class AudioPlaybackController {
   }
 
   /**
-   * 直接再生できない形式で、WAV への変換に任せる失敗か判定する。
+   * 直接再生できない形式で、WAV に変換すれば鳴らせる失敗か判定する。
    * @param {unknown} error audio.play() の失敗理由。
    * @returns {boolean} 変換して鳴らす場合は true。
    */
-  isWaitingForConversion(error){
+  canPlayAfterConversion(error){
     return error?.name === 'NotSupportedError' && isConversionSource(this.audioPlayer.audio.src);
   }
 

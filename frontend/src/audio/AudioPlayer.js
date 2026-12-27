@@ -1,8 +1,6 @@
 import { WakeLockManager } from '../base';
 import { SoundInfomation } from '../page';
-import { conversionToWav, ffmpegInitalize } from './conversionToWav';
-import { isConversionSource, playConvertedSound } from './wavFallback';
-import { AudioPlayStateEnum } from './enum/AudioPlayStateEnum';
+import { ffmpegInitalize } from './conversionToWav';
 import { Playlist } from './Playlist';
 import { AudioClip } from './type/AudioClip';
 import { LoudnessNormalizeComponent } from './effect/normalize/LoudnessNormalizeComponent';
@@ -49,12 +47,9 @@ class AudioPlayer{
     this.eventSupport.addEventListener('stop', ()=>{wakeLockManager.releaseWakeLock();});
 
     ffmpegInitalize();
+    // 直接再生できない形式の WAV への変換は、再生の失敗（AudioPlaybackController.playFailed）から始める（#464）。
     this.audio.addEventListener('error', ()=>{
       console.log('Error ' + this.audio.error.code + '; details: ' + this.audio.error.message);
-      if(this.audio.error.code == 4 && isConversionSource(this.audio.src)) {
-        //MEDIA_ERR_SRC_NOT_SUPPORTED && defaultlink
-        playConvertedSound(this, conversionToWav);
-      }
     });
     this.eventSupport.addEventListener('audioSet', ()=>{
       let request = new SoundInfomation();

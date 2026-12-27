@@ -20,7 +20,7 @@ async function loadModule() {
   return module.namespace;
 }
 
-function playerFixture({ src = '/api/sound_create?SoundHash=a', state = 'play', playResult = Promise.resolve() } = {}) {
+function playerFixture({ src = 'http://localhost/sound_create/sound?media_hash=a', state = 'play', playResult = Promise.resolve() } = {}) {
   const failures = [];
   const plays = [];
   const player = {
@@ -40,7 +40,7 @@ function playerFixture({ src = '/api/sound_create?SoundHash=a', state = 'play', 
 
 test('isConversionSource: only the SoundOwl sound delivery is converted', async () => {
   const { isConversionSource } = await loadModule();
-  assert.equal(isConversionSource('http://host/api/sound_create?SoundHash=a'), true);
+  assert.equal(isConversionSource('http://localhost/sound_create/sound?media_hash=a'), true);
   assert.equal(isConversionSource('blob:http://host/123'), false);
   assert.equal(isConversionSource(undefined), false);
 });

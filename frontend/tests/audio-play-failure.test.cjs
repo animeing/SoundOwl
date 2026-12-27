@@ -27,6 +27,7 @@ async function controllerFixture() {
   const events = [];
   const lockActions = [];
   const titles = [];
+  const conversions = [];
 
   class MessageWindow {
     constructor() {
@@ -53,7 +54,11 @@ async function controllerFixture() {
   const exportsByImport = {
     '../base': { BaseFrameWork, MessageWindow, setTitle: (title) => titles.push(title) },
     './enum/AudioPlayStateEnum': { AudioPlayStateEnum: { PLAY: 'play', PAUSE: 'pause', STOP: 'stop' } },
-    './wavFallback': { isConversionSource: (src) => String(src ?? '').includes('sound_create') }
+    './wavFallback': {
+      isConversionSource: (src) => String(src ?? '').includes('sound_create'),
+      playConvertedSound: (player, convert) => conversions.push({ player, convert, src: player.audio.src })
+    },
+    './conversionToWav': { conversionToWav: async () => 'blob:wav' }
   };
   await module.link((specifier) => {
     const exports = exportsByImport[specifier];
@@ -99,7 +104,7 @@ async function controllerFixture() {
     }
   };
   const controller = new module.namespace.AudioPlaybackController(player);
-  return { controller, player, audio, playState, notices, preparations, plays, events, lockActions, titles, clip };
+  return { controller, player, audio, playState, notices, preparations, plays, events, lockActions, titles, clip, conversions };
 }
 
 test('a rejected play() puts the player back to pause and tells the user', async () => {
@@ -292,9 +297,9 @@ test('the update loop restarts as soon as play() is requested, before the sound 
   assert.equal(f.playState.currentPlayState, 'play');
 });
 
-test('a format the browser cannot play is left to the WAV conversion, without pausing or a notice', async () => {
+test('a format the browser cannot play starts the WAV conversion, without pausing or a notice', async () => {
   const f = await controllerFixture();
-  const clip = { title: 'alac', src: '/api/sound_create?SoundHash=x', equals(other) { return other === this; } };
+  const clip = { title: 'alac', src: 'http://localhost/sound_create/sound?media_hash=alac', equals(other) { return other === this; } };
   f.controller.play(clip);
   f.preparations[0].resolve();
   await flush();
@@ -303,5 +308,28 @@ test('a format the browser cannot play is left to the WAV conversion, without pa
 
   assert.equal(f.playState.currentPlayState, 'play');
   assert.deepEqual(f.events.filter((name) => name !== 'audioSet'), ['play']);
+  assert.equal(f.notices.length, 0);
+  assert.equal(f.conversions.length, 1);
+  assert.equal(f.conversions[0].player, f.player);
+  assert.equal(f.conversions[0].src, clip.src);
+});
+
+test('playing again after pausing during a conversion starts the conversion again for the new request', async () => {
+  const f = await controllerFixture();
+  const clip = { title: 'alac', src: 'http://localhost/sound_create/sound?media_hash=alac', equals(other) { return other === this; } };
+  f.controller.play(clip);
+  f.preparations[0].resolve();
+  await flush();
+  f.plays[0].reject(Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }));
+  await flush();
+  f.controller.pause();
+  f.controller.play();
+  f.preparations[1].resolve();
+  await flush();
+  f.plays[1].reject(Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }));
+  await flush();
+
+  assert.equal(f.conversions.length, 2);
+  assert.equal(f.playState.currentPlayState, 'play');
   assert.equal(f.notices.length, 0);
 });

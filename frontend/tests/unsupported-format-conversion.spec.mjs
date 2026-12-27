@@ -25,8 +25,11 @@ function shortSilentAiff() {
   return aiff;
 }
 
-// #464: 直接再生できない形式は、再生の失敗で一時停止にせず、WAV に変換して鳴らす。
-test('a format the browser cannot play is converted to WAV and played', async ({ page }, testInfo) => {
+/**
+ * 再生された音源を記録し、sound_create には AIFF を返す。delayAfterFirstMs を指定すると、2回目以降（変換のための取得）を遅らせる。
+ * @returns {Promise<{blobPlays:()=>Promise<number>,soundRequests:()=>number}>}
+ */
+async function openHistoryWithAiff(page, testInfo, { delayAfterFirstMs = 0 } = {}) {
   await page.addInitScript(() => {
     window.__soundowlPlayedSources = [];
     const play = HTMLMediaElement.prototype.play;
@@ -39,7 +42,12 @@ test('a format the browser cannot play is converted to WAV and played', async ({
   await installSyntheticNetworkMocks(page, testInfo.project.use.baseURL, { includeApi: false });
 
   const aiff = shortSilentAiff();
+  let soundRequests = 0;
   await page.route((url) => url.pathname.startsWith('/sound_create/'), async (route) => {
+    soundRequests += 1;
+    if (soundRequests > 1 && delayAfterFirstMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayAfterFirstMs));
+    }
     await route.fulfill({
       status: 200,
       contentType: 'audio/aiff',
@@ -49,13 +57,47 @@ test('a format the browser cannot play is converted to WAV and played', async ({
   });
 
   await page.goto(buildRouteUrl(testInfo.project.use.baseURL, '/history_list'));
-  const track = page.locator('#base button.audio-item').first();
-  await expect(track).toBeVisible();
-  await track.locator('.audio-title').click();
+  await expect(page.locator('#base button.audio-item').first()).toBeVisible();
+  return {
+    blobPlays: () => page.evaluate(() => window.__soundowlPlayedSources.filter((src) => src.startsWith('blob:')).length),
+    soundRequests: () => soundRequests,
+  };
+}
 
-  await expect.poll(
-    () => page.evaluate(() => window.__soundowlPlayedSources.some((src) => src.startsWith('blob:'))),
-    { timeout: 60000 },
-  ).toBe(true);
-  await expect(page.locator('sw-message-box[role="alert"] p').filter({ hasText: 'Could not play this sound.' })).toHaveCount(0);
+const failureNotice = (page) => page.locator('sw-message-box[role="alert"] p').filter({ hasText: 'Could not play this sound.' });
+
+// #464: 直接再生できない形式は、再生の失敗で一時停止にせず、WAV に変換して鳴らす。
+test('a format the browser cannot play is converted to WAV and played', async ({ page }, testInfo) => {
+  const { blobPlays } = await openHistoryWithAiff(page, testInfo);
+  await page.locator('#base button.audio-item').first().locator('.audio-title').click();
+
+  await expect.poll(blobPlays, { timeout: 60000 }).toBeGreaterThan(0);
+  await expect(failureNotice(page)).toHaveCount(0);
+});
+
+test('pausing during the conversion and playing again still plays the converted sound', async ({ page }, testInfo) => {
+  const { blobPlays, soundRequests } = await openHistoryWithAiff(page, testInfo, { delayAfterFirstMs: 3000 });
+  await page.locator('#base button.audio-item').first().locator('.audio-title').click();
+  // 変換のための取得が始まった（遅らせている）間に、一時停止して再生し直す。
+  await expect.poll(soundRequests, { timeout: 30000 }).toBeGreaterThan(1);
+  await page.locator('input.audio-controller-parts[data-hint="Pause"]').click();
+  await page.locator('input.audio-controller-parts[data-hint="Play"]').click();
+
+  await expect.poll(blobPlays, { timeout: 60000 }).toBeGreaterThan(0);
+  await expect(page.locator('input.audio-controller-parts[data-hint="Pause"]')).toBeVisible();
+  await expect(failureNotice(page)).toHaveCount(0);
+});
+
+test('choosing a converted song again after another song plays it again', async ({ page }, testInfo) => {
+  const { blobPlays } = await openHistoryWithAiff(page, testInfo);
+  const tracks = page.locator('#base button.audio-item');
+  await tracks.nth(0).locator('.audio-title').click();
+  await expect.poll(blobPlays, { timeout: 60000 }).toBe(1);
+  await tracks.nth(1).locator('.audio-title').click();
+  await expect.poll(blobPlays, { timeout: 60000 }).toBe(2);
+  // 一度変換した曲は変換済みの結果がすぐ返る。そのときも鳴らす。
+  await tracks.nth(0).locator('.audio-title').click();
+
+  await expect.poll(blobPlays, { timeout: 60000 }).toBe(3);
+  await expect(failureNotice(page)).toHaveCount(0);
 });
