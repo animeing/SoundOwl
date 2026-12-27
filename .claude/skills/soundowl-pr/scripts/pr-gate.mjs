@@ -57,7 +57,7 @@ function print({ state, result }) {
   }
 
   console.log('\n## 承認');
-  console.log(`最後のコード変更: ${codeChange ? `${codeChange.sha.slice(0, 7)}（${toJst(codeChange.date)}）${MERGE_NOTE[String(state.codeChangeMerge)] ?? ''}` : 'なし'}`);
+  console.log(`最後のコード変更: ${codeChange ? `${codeChange.sha.slice(0, 7)}（${toJst(codeChange.date)}。コミット ${toJst(codeChange.committedAt)}、push の記録 ${codeChange.pushedAt ? toJst(codeChange.pushedAt) : 'なし'} の遅い方）${MERGE_NOTE[String(state.codeChangeMerge)] ?? ''}` : 'なし'}`);
   console.log(`最新の承認コメント: ${approval ? `${toJst(approval.createdAt)} ${approval.url}` : 'なし'}`);
 
   console.log(`\n## 判定: ${result.verdict}`);

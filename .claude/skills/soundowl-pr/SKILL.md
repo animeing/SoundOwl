@@ -55,7 +55,7 @@ gh api "repos/$R/commits/<head>/check-runs?per_page=100" --jq '.check_runs[] | s
 gh api "repos/$R/actions/jobs/<check run の id>/logs" | tail -200
 ```
 
-画面チェック（`frontend-layout-regression`）の失敗は、差分の画像を見て原因を確かめる。
+画面チェック（`frontend-layout-regression`）の失敗は、まず失敗したジョブ（`layout-regression (<ブラウザ>, <サイズ>)`）のログで、落ちたテストと差分の割合を読む。差分の画像（成果物）も見るときは次で取る。成果物の置き場所への接続がネットワークの設定で止められる環境では取れないので、そのときはログだけで判断し、画像を見ずに判断したことを PR に書く。
 
 ```bash
 gh api "repos/$R/actions/runs/<run の id>/artifacts?per_page=100" --jq '.artifacts[] | "\(.id) \(.name)"'

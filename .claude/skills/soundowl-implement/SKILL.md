@@ -55,7 +55,7 @@ bash .claude/skills/soundowl-implement/scripts/start.sh <issue番号|-> <ブラ�
 - 手元で流すのは、変えた所のテストだけ（直して確かめるを速く回すため）。全部は CI に任せる。
   - フロントエンドの単体: `npm run test:<名前> --prefix frontend`
   - バックエンド: `npm test --prefix backend-node -- <テストファイル>`、網羅率は `npm run test:coverage:<名前> --prefix backend-node`
-  - Playwright の1ファイル: `npm run test:layout:local --prefix frontend -- --skip-build -- tests/<名前>.spec.mjs`（先に `npm run build --prefix frontend`。ブラウザが無ければ `--install-browser` を付ける）
+  - Playwright の1ファイル: `npm run test:layout:local --prefix frontend -- --skip-build -- tests/<名前>.spec.mjs`（先に `npm run build --prefix frontend`。ブラウザが無ければ `--install-browser` を付ける。ブラウザのダウンロードが止められている環境では手元で流さず、CI の結果で確かめる）
 
 ### コミット
 

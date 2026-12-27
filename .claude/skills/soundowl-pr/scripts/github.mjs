@@ -86,11 +86,26 @@ export async function gather(number) {
   }));
   const checkMerge = cleanMergeChecker();
   const mergeChecks = new Map();
-  const codeChange = lastCodeChange(commits, (commit) => {
+  const found = lastCodeChange(commits, (commit) => {
     const clean = checkMerge(commit);
     mergeChecks.set(commit.sha, clean);
     return clean;
   });
+  // コミットの日時は push より前のことがある（承認の後に、承認の前に作ったコミットを push した場合）。
+  // push で作られる CI の記録（check suite）の時刻を、そのコミットを含む最初の push の時刻として使い、遅い方を取る。
+  let codeChange = null;
+  if (found) {
+    let pushedAt = null;
+    for (const commit of commits.slice(commits.indexOf(found))) {
+      const suites = api(`${base}/commits/${commit.sha}/check-suites?per_page=100`).check_suites ?? [];
+      if (suites.length) {
+        pushedAt = suites.map((s) => s.created_at).sort()[0];
+        break;
+      }
+    }
+    const date = pushedAt && pushedAt > found.date ? pushedAt : found.date;
+    codeChange = { ...found, committedAt: found.date, pushedAt, date };
+  }
 
   const checkRuns = apiAll(`${base}/commits/${head}/check-runs`, (page) => page.check_runs)
     .map((r) => ({ name: r.name, status: r.status, conclusion: r.conclusion, url: r.html_url }));
