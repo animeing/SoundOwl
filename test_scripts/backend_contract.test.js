@@ -684,6 +684,12 @@ test('playlist_action covers names, sounds, create, validation, and delete', asy
   const names = await fetchJson('/api/playlist_action', formRequest({ method: 'names' }));
   assert.ok(Array.isArray(names.json));
   assert.ok(names.json.some((item) => item.play_list === 'fixture-list'));
+  // #586: 一覧はプレイリスト名と曲数だけを返す。fixture-list は2曲。
+  assert.deepEqual(names.json.find((item) => item.play_list === 'fixture-list'), { play_list: 'fixture-list', sound_count: 2 });
+  for (const item of names.json) {
+    assert.deepEqual(Object.keys(item).sort(), ['play_list', 'sound_count']);
+    assert.ok(Number.isInteger(item.sound_count) && item.sound_count >= 0);
+  }
 
   const sounds = await fetchJson('/api/playlist_action', formRequest({ method: 'sounds', name: 'fixture-list' }));
   assert.deepEqual(sounds.json.map((record) => record.title), ['Alpha Track Two', 'Needle Song One']);

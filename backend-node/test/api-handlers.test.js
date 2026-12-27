@@ -390,7 +390,7 @@ function fullRepositoryMock() {
     listAlbumSounds: vi.fn(async () => ['albumSound']),
     listAlbumsByPlayCount: vi.fn(async () => ['albumCount']),
     listHistory: vi.fn(async () => ['history']),
-    listPlaylistNames: vi.fn(async () => ['names']),
+    listPlaylistSummaries: vi.fn(async () => ['names']),
     listPlaylistSounds: vi.fn(async () => ['playlistSound']),
     createPlaylist: vi.fn(async () => {}),
     deletePlaylist: vi.fn(async () => {}),

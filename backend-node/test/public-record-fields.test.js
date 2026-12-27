@@ -5,6 +5,7 @@ import {
   PLAYLIST_SOUND_RECORD_FIELDS,
   SOUND_RECORD_FIELDS,
   mapHistoryRecord,
+  mapPlaylistSummaryRecord,
   mapPlaylistSoundRecord,
   mapSoundRecord,
   mimeFromPath,
@@ -117,4 +118,12 @@ test('mimeFromPath maps known audio extensions and falls back for others', () =>
 
 test('a row without hash or date columns is copied without adding them', () => {
   assert.deepEqual(mapPlaylistSoundRecord({ play_list: 'Mix', sound_point: 1, data_link: '/m/a.flac' }), { play_list: 'Mix', sound_point: 1 });
+});
+
+test('a playlist name record keeps only the name and the sound count as a number (#586)', () => {
+  assert.deepEqual(mapPlaylistSummaryRecord({ play_list: 'R&B', sound_count: '12', update_datetime: '2026-12-26', art: 'binary' }), {
+    play_list: 'R&B',
+    sound_count: 12,
+  });
+  assert.deepEqual(mapPlaylistSummaryRecord({ play_list: 'empty', sound_count: 0 }), { play_list: 'empty', sound_count: 0 });
 });

@@ -9,10 +9,10 @@ const TRACKS = Array.from({ length: 16 }, (_, index) => createTrack(index + 1));
 const ALBUMS = Array.from({ length: 12 }, (_, index) => createAlbum(index + 1));
 const ARTISTS = Array.from({ length: 12 }, (_, index) => createArtist(index + 1));
 const PLAYLISTS = [
-  { play_list: 'Layout Review Queue', sound_point: 8 },
-  { play_list: 'Compact View Checks', sound_point: 6 },
-  { play_list: 'Wide Screen Samples', sound_point: 10 },
-  { play_list: 'Typography Stress Cases', sound_point: 5 },
+  { play_list: 'Layout Review Queue', sound_count: 8 },
+  { play_list: 'Compact View Checks', sound_count: 6 },
+  { play_list: 'Wide Screen Samples', sound_count: 10 },
+  { play_list: 'Typography Stress Cases', sound_count: 5 },
 ];
 
 async function installSyntheticNetworkMocks(page, backendUrl, options = {}) {
