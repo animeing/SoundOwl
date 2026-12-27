@@ -80,11 +80,11 @@ test('pausing during the conversion and playing again still plays the converted 
   await page.locator('#base button.audio-item').first().locator('.audio-title').click();
   // 変換のための取得が始まった（遅らせている）間に、一時停止して再生し直す。
   await expect.poll(soundRequests, { timeout: 30000 }).toBeGreaterThan(1);
-  await page.locator('input.audio-controller-parts[data-hint="Pause"]').click();
-  await page.locator('input.audio-controller-parts[data-hint="Play"]').click();
+  await page.locator('.audio-actions .control-button[data-hint="Pause"]').click();
+  await page.locator('.audio-actions .control-button[data-hint="Play"]').click();
 
   await expect.poll(blobPlays, { timeout: 60000 }).toBeGreaterThan(0);
-  await expect(page.locator('input.audio-controller-parts[data-hint="Pause"]')).toBeVisible();
+  await expect(page.locator('.audio-actions .control-button[data-hint="Pause"]')).toBeVisible();
   await expect(failureNotice(page)).toHaveCount(0);
 });
 
