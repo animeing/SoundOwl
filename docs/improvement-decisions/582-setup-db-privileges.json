@@ -1,0 +1,103 @@
+{
+  "title": "DB初期化をDB単位の権限だけで完了させ、1本の接続で流して終わったら捨てる（#582, #583, #588）",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。#582・#583・#588 の不具合について、初期化SQLからサーバー全体の権限が要る文と固定の定義者を外し、初期化を専用の接続で行う判断を残す。実行時には読み込まない。",
+  "baseline": "main / a185e160197a93fe122aef209973e3b33aec9bed",
+  "concern": "設定画面では任意のDBユーザーを指定できるが、初期化SQLはサーバー全体の権限が要る文と、定義者を固定したビュー v_playlist を含み、DB単位の権限だけのユーザーでは既存の表を作り直した後で止まる。定義者のユーザーが無いDBでは v_playlist を読めない。初期化は pool の接続で文ごとに流すため、途中で失敗すると外部キー検査が無効のままの接続が pool に残り、存在しない曲を指すプレイリストの行を受け付ける。",
+  "existing": {
+    "behavior": "初期化SQLは v_history の後にサーバー全体の権限が要る文を実行し、v_playlist を DEFINER=sound@localhost、SQL SECURITY DEFINER で作る。schema.js の createSchema は文ごとに pool.query で流し、失敗時に接続の設定を戻す処理が無い。",
+    "reason_checked": "parts/setup/db/soundowl_table_mysql.sql、backend-node/src/db/schema.js、server.js の schemaService、databaseConnection.js と mysql.js の pool、docker-compose.yml のDBの設定、.github/workflows/mariadb.yml と backend-contract.yml を確認し、MariaDB 11.8 と 10.5 で実行した。",
+    "intent": "SQLは2023年のダンプの出力が元で、DEFINER はダンプ元の環境の値と見られる（推定）。サーバー全体の権限が要る文はイベントスケジューラのためというコメントだが、既定の Docker 構成の root は既にその権限を持つ。pool 経由で流す理由を書いた記述は無い。"
+  },
+  "keep_current": "既定の Docker 構成では、root で初期化でき、sound@% があるため v_playlist も読める。初期化のために接続を別に借りる処理が要らない。",
+  "scenarios": {
+    "used": {
+      "current": "DB単位の権限だけのユーザーで SetUp すると、6つの表と v_history を作り直した後で権限エラーで止まり、v_playlist が作られない。",
+      "proposed": "初期化SQLからサーバー全体の権限が要る文と固定の定義者を外す。v_playlist は初期化したユーザーを定義者として作られ、同じユーザーで読める。",
+      "tradeoff": "イベントスケジューラに要る権限をSQLで付けなくなる。再生履歴の保持のイベントは、権限が無ければ従来どおりログに出すだけで起動は止めない（#572）。"
+    },
+    "unused": {
+      "current": "既定の Docker 構成では起きない。",
+      "proposed": "既定の Docker 構成でも同じSQLで初期化でき、root が定義者になる。",
+      "tradeoff": "既定の構成の root は全権限を持つため、イベントとプレイリストの動きは変わらない。Backend Contract の通し試験で確かめる。"
+    },
+    "first": {
+      "current": "初回でも限定した権限のユーザーでは止まり、定義者のユーザーが無いDBでは v_playlist の参照が1449になる。",
+      "proposed": "初回はDB単位の権限だけで完了し、v_playlist も読める。",
+      "tradeoff": "初回の手順は変わらない。"
+    },
+    "reuse": {
+      "current": "既に作られた v_playlist は、作り直すまで元の定義者のまま残る。",
+      "proposed": "既存のDBのビューは起動時には作り直さない。セットアップで作り直したときに新しい定義になる。",
+      "tradeoff": "定義者のユーザーが無いために今 v_playlist を読めないDBは、セットアップを実行し直すまで直らない。起動時にビューを作り直す処理と権限の判定を増やさない。"
+    },
+    "failure": {
+      "current": "途中で失敗すると、外部キー検査が無効の接続が pool に残り、存在しない曲を指すプレイリストの行を受け付ける。",
+      "proposed": "pool から1本だけ借りた接続ですべての文を流し、成否にかかわらず pool へ返さずに捨てる。",
+      "tradeoff": "セットアップのたびに接続を1本作り直す。失敗したときに作り直し済みの表が残る点は変わらない。"
+    },
+    "concurrent": {
+      "current": "並行してDBを使うと、文が別の接続に分かれる保証が無い。",
+      "proposed": "専用の接続なので、初期化の文は他の要求と同じ接続を使わない。",
+      "tradeoff": "初期化中に他の要求が来ても pool の残りの接続で処理されるだけで、新しい状態やロックは増えない。"
+    }
+  },
+  "costs": "schema.js の接続の扱い（数行）と単体テスト、DB初期化の網羅率の CI 手順、MariaDB の試験に限定した権限のユーザーでの初期化を1手順足す。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "限定した権限のユーザーで初期化が止まり、データが消えたまま残るのは実害がある。外す文は既定の Docker 構成では既に root が持つ権限を付け直すだけで、固定の定義者も既定の構成以外では読めなくなる原因なので、外しても既定の構成の動きは変わらない。接続を捨てる方式は、途中失敗と並行要求の両方で設定が漏れる経路を断てる。",
+  "comparison_result": "変更前は MariaDB 11.8 で DB単位の権限のユーザーの初期化がエラー1045で止まり、途中失敗後に1接続が foreign_key_checks=0 で残って存在しない曲の playlist 行を受け付けた。変更後は同じユーザーで初期化が成功して v_playlist を読め、サーバーのアカウントの一覧は変わらず、途中で失敗させても pool の10接続すべてで foreign_key_checks=1 のまま、存在しない曲の playlist 行は ER_NO_REFERENCED_ROW_2 で断られた。MariaDB 10.5 でも、追加した CI の手順と同じ操作が成功した。",
+  "unresolved": [],
+  "next_check": "本PRの確認はcompletionに記録した。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "parts/setup/db/soundowl_table_mysql.sql、backend-node/src/db/schema.js @ a185e16",
+      "finding": "サーバー全体の権限が要る文と DEFINER=sound@localhost の v_playlist があり、createSchema は pool で文ごとに流していた。"
+    },
+    {
+      "kind": "test",
+      "reference": "MariaDB 11.8（Docker）で backend-node の createSchema を実際の pool で実行",
+      "finding": "DB単位の権限のユーザーで成功し v_playlist を読めた。アカウントの一覧は変わらなかった。途中で失敗させた後も pool の全接続で外部キー検査が有効で、存在しない曲の playlist 行は断られた。"
+    },
+    {
+      "kind": "test",
+      "reference": "MariaDB 10.5（Docker）で .github/workflows/mariadb.yml に足した手順と同じ操作",
+      "finding": "限定した権限のユーザーで初期化でき、アカウントの一覧は変わらず、v_playlist の定義者はそのユーザーになった。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/schema.test.js と vitest.schema-coverage.config.js",
+      "finding": "専用の接続で流して捨てること、途中失敗でも捨てること、初期化SQLにアカウントの文と固定の定義者が無いことを確かめ、schema.js の C0・C1 が100%。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "DB単位の権限しかないユーザーでもセットアップを完了させ、v_playlist を読めるようにする（#582）",
+        "delivered": "初期化SQLからサーバー全体の権限が要る文と固定の定義者を外した。",
+        "evidence": "MariaDB 11.8 と 10.5 で、限定した権限のユーザーの初期化が成功し v_playlist を読めた。mariadb.yml に同じ手順を足した。",
+        "status": "met"
+      },
+      {
+        "requested": "初期化が途中で失敗しても、外部キー検査が無効の接続を pool に残さない（#583）",
+        "delivered": "createSchema は pool から1本だけ借りた接続で流し、成否にかかわらず destroy する。",
+        "evidence": "schema.test.js の2つの試験と、MariaDB 11.8 で途中で失敗させた後の pool の10接続すべてが foreign_key_checks=1 だったこと。",
+        "status": "met"
+      },
+      {
+        "requested": "初期化SQLが接続先のアカウントの設定を変えないようにする（#588）",
+        "delivered": "アカウントや権限に触れる文を初期化SQLから無くし、再び入らないよう単体試験で確かめる。",
+        "evidence": "MariaDB 11.8 で初期化の前後のアカウントの一覧が同じだった。schema.test.js の初期化SQLの試験と、mariadb.yml のアカウントの一覧の比較。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "既定の Docker 構成でイベントの保持やプレイリストが壊れないか、既存のDBの v_playlist が読めなくならないか、を反証した。",
+      "finding": "既定の構成の root は全権限を持ち、外した文が付けていた権限を既に持つ。既存のDBのビューは作り直すまで変わらない。呼び出し元（server.js）は常に pool を渡すため、createSchema は getConnection だけを前提にした（レビューの提案で、getConnection の無い経路を消した）。",
+      "response": "既定の構成は Backend Contract の通し試験で確かめる。既存のDBのビューは起動時には作り直さず、セットアップで作り直したとき（登録データも消える）に新しい定義になることをPRに書く。",
+      "verified_against_source": "schema.js、初期化SQL、server.js、docker-compose.yml、mariadb.yml、backend-contract.yml、手元の MariaDB 11.8・10.5 の実行結果を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}
