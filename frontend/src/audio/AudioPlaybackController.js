@@ -1,5 +1,7 @@
-import { BaseFrameWork, setTitle } from '../base';
+import { BaseFrameWork, MessageWindow, setTitle } from '../base';
 import { AudioPlayStateEnum } from './enum/AudioPlayStateEnum';
+import { conversionToWav } from './conversionToWav';
+import { isConversionSource, playConvertedSound } from './wavFallback';
 
 /**
  * AudioPlayerから再生制御の責務を分離したコントローラー。
@@ -17,6 +19,12 @@ export class AudioPlaybackController {
      * @type {import('./AudioPlayer').default}
      */
     this.audioPlayer = audioPlayer;
+    /**
+     * 最後に受け付けた再生・一時停止・停止・曲の差し替えの番号。
+     * 古い再生要求の準備完了や失敗が、後の操作の状態を書き換えないようにする（#464）。
+     * @type {number}
+     */
+    this.playRequestId = 0;
   }
 
   /**
@@ -29,6 +37,7 @@ export class AudioPlaybackController {
       return;
     }
     this.audioPlayer.playList.currentAudioClip = setAudioClip;
+    this.cancelPendingPlay();
     this.audioDeployment();
   }
 
@@ -70,6 +79,7 @@ export class AudioPlaybackController {
       this.audioDeployment();
     }
 
+    const requestId = ++this.playRequestId;
     BaseFrameWork.waitForValue(
       ()=>{
         if(this.audioPlayer.loudnessNormalize.soundClip == null) {
@@ -80,19 +90,88 @@ export class AudioPlaybackController {
       this.audioPlayer.playList.currentAudioClip.src,
       2e5).
       then(()=>{
+        if(requestId !== this.playRequestId) {
+          // 準備の間に別の曲の再生・一時停止・停止を受け付けた。古い要求では鳴らさない（#464）。
+          return;
+        }
         setTitle(this.audioPlayer.playList.currentAudioClip.title);
-        this.audioPlayer.audio.play();
+        // 押した時点の表示は今までどおり再生中にする。鳴らなかったときは playFailed で一時停止に戻す（#464）。
+        const playPromise = this.audioPlayer.audio.play();
         this.audioPlayer.audioPlayStateAction.currentPlayState = AudioPlayStateEnum.PLAY;
         this.audioPlayer.eventSupport.dispatchEvent(new CustomEvent('play'));
-      }).finally(()=>{
+        // 鳴り始めるまで待たない。待つと finally の更新処理の再開が遅れ、読み込みが止まった曲を飛ばせなくなる。
+        Promise.resolve(playPromise).catch((error)=>this.playFailed(requestId, error));
+      }, (error)=>this.playFailed(requestId, error)).
+      finally(()=>{
         this.audioPlayer.audioPlayStateAction.lockEventTarget.action('setUpdate');
       });
+  }
+
+  /**
+   * 準備中の再生要求を取り消す（#464）。準備や変換が済んでも、その要求では鳴らさない。
+   */
+  cancelPendingPlay(){
+    this.playRequestId += 1;
+  }
+
+  /**
+   * 再生要求が鳴らずに終わったとき、表示を一時停止に戻して知らせる（#464）。
+   *
+   * 後から別の再生・一時停止・停止・曲の差し替えを受け付けていれば、その操作の状態を残して何もしない。
+   * 直接再生できない形式は、ここで WAV への変換を始めて、変換した音を鳴らす（一時停止にはしない）。
+   * 再生の失敗から始めるので、変換中に一時停止して再生し直した場合や、変換済みの曲を選び直した場合も鳴る。
+   * 曲の差し替えなどで再生が中断された（AbortError）だけのときは、知らせずに一時停止に戻す。
+   *
+   * @param {number} requestId 失敗した再生要求の番号。
+   * @param {unknown} error audio.play()・再生準備・WAV への変換の失敗理由。
+   */
+  playFailed(requestId, error){
+    if(requestId !== this.playRequestId) {
+      return;
+    }
+    if(this.canPlayAfterConversion(error)) {
+      playConvertedSound(this.audioPlayer, conversionToWav);
+      return;
+    }
+    if(!this.audioPlayer.audio.paused) {
+      this.audioPlayer.audio.pause();
+    }
+    this.audioPlayer.audioPlayStateAction.currentPlayState = AudioPlayStateEnum.PAUSE;
+    this.audioPlayer.eventSupport.dispatchEvent(new CustomEvent('pause'));
+    if(error?.name === 'AbortError') {
+      return;
+    }
+    this.showPlayFailureNotice(error);
+  }
+
+  /**
+   * 直接再生できない形式で、WAV に変換すれば鳴らせる失敗か判定する。
+   * @param {unknown} error audio.play() の失敗理由。
+   * @returns {boolean} 変換して鳴らす場合は true。
+   */
+  canPlayAfterConversion(error){
+    return error?.name === 'NotSupportedError' && isConversionSource(this.audioPlayer.audio.src);
+  }
+
+  /**
+   * 再生できなかったことを利用者に知らせる。
+   * @param {unknown} error 失敗理由。ブラウザに止められた（NotAllowedError）ときは、押し直すよう案内する。
+   */
+  showPlayFailureNotice(error){
+    const notice = new MessageWindow;
+    notice.value = error?.name === 'NotAllowedError'
+      ? 'The browser blocked playback. Press play again.'
+      : 'Could not play this sound.';
+    notice.setAttribute('role', 'alert');
+    notice.open();
+    notice.close(4500);
   }
 
   /**
    * 再生を一時停止し、再生状態をPAUSEへ遷移させる。
    */
   pause(){
+    this.cancelPendingPlay();
     this.audioPlayer.audio.pause();
     this.audioPlayer.audioPlayStateAction.currentPlayState = AudioPlayStateEnum.PAUSE;
     this.audioPlayer.eventSupport.dispatchEvent(new CustomEvent('pause'));
@@ -105,6 +184,7 @@ export class AudioPlaybackController {
     if(this.audioPlayer.audio.src == null){
       return;
     }
+    this.cancelPendingPlay();
     this.audioPlayer.audio.pause();
     this.audioPlayer.audio.currentTime = 0;
     // 利用者が止めたら、検索結果の区切りで止まっていた「次へ」も取り消す（#477）。

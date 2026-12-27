@@ -44,15 +44,36 @@ function findConvertedCacheData(url) {
 }
 
 /**
- * ファイルをWAVに変換してObjectURLを返します。
- * @param {string} url 
- * @returns {string}
+ * 変換中の URL と、その変換の Promise。同じ曲の変換を重ねて始めないようにする（#464）。
+ * @type {Map<string, Promise<string>>}
  */
-export async function conversionToWav(url) {
+const runningConversions = new Map();
+
+/**
+ * ファイルをWAVに変換してObjectURLを返します。変換済みならキャッシュを、変換中なら実行中の結果を使います。
+ * @param {string} url
+ * @returns {Promise<string>}
+ */
+export function conversionToWav(url) {
   let cache = findConvertedCacheData(url);
   if(cache !== false) {
-    return cache.objectUrl;
+    return Promise.resolve(cache.objectUrl);
   }
+  // 変換中に一時停止して再生し直すと、同じ曲の変換をもう一度求められる。FFmpeg の処理は1回で済ませる。
+  if(runningConversions.has(url)) {
+    return runningConversions.get(url);
+  }
+  const conversion = convertToWav(url).finally(()=>runningConversions.delete(url));
+  runningConversions.set(url, conversion);
+  return conversion;
+}
+
+/**
+ * ファイルを FFmpeg で WAV に変換し、キャッシュに入れて ObjectURL を返します。
+ * @param {string} url 
+ * @returns {Promise<string>}
+ */
+async function convertToWav(url) {
   let urlFile = await fetchFile(url);
   await BaseFrameWork.waitForValue(()=>isLoaded, true, 50000);
   let filename = url.split('/').pop();
