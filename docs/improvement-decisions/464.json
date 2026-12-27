@@ -1,0 +1,68 @@
+{
+  "title": "再生に失敗したら表示を一時停止に戻して知らせ、古い再生要求を捨てる（#464）",
+  "purpose": "AGENTS.md が求める改善判断と完了判定の記録。利用者の指示（2026-12-27「おすすめどおり進める」、12月15日の案: 押した時点で再生中と表示するのは今のままにし、実際に鳴らなかったら一時停止に戻してメッセージで知らせ、古い再生の要求は捨てる）に基づく。実行時には読み込まない。",
+  "baseline": "main / f8f3e52",
+  "concern": "AudioPlaybackController.play() は audio.play() の Promise を待たずに PLAY にして play イベントを出すため、自動再生の制限や読込エラーで play() が拒否されても画面は再生中のまま残る。再生準備（waitForValue）が時間切れになっても拒否は finally だけで扱われ、状態は戻らない。準備の間に別の曲の再生や一時停止をしても、古い要求の準備が済むとその曲を鳴らし直す。",
+  "existing": {
+    "behavior": "play() は再生準備を待ってからタイトルを設定し、audio.play() を呼んで結果を見ずに currentPlayState を PLAY にし play イベントを出す。finally で更新処理のロックを戻す。pause()・stop() は進行中の再生要求を取り消さない。",
+    "reason_checked": "frontend/src/audio/AudioPlaybackController.js、AudioPlayStateAction.js、AudioPlayer.js、footer の AudioController.vue・AudioIconControl.vue（play/pause イベントの利用先）、base.js の waitForValue と MessageWindow、#464 の再評価（2026-10-29）、#498（12月22日に取り込まずに閉じた）を確認した。",
+    "intent": "押した時点で PLAY にするのは、変換や準備の間もボタンを一時停止の形にして二度押しを防ぐ効果があると判断した。play() の結果を見ない意図を示すコメントやテストは見つからず、失敗時の戻しが無いのは考慮漏れと判断した。"
+  },
+  "keep_current": "変更する処理が無く、新しい分岐やテストを持たない。失敗時に表示が再生中のまま残るため、利用者は一時停止を押してから再生し直せば回復できる。",
+  "scenarios": {
+    "used": {
+      "current": "再生が成功する場合は、押した直後に PLAY になり play イベントが出る。",
+      "proposed": "成功時は変わらない。play() の結果を待つ間も表示は再生中のまま。",
+      "tradeoff": "成功時の表示とイベントは同じ。"
+    },
+    "unused": {
+      "current": "再生しなければ何も起きない。",
+      "proposed": "再生しなければ番号を1つ増やすだけで、他の処理は増えない。",
+      "tradeoff": "負担はない。"
+    },
+    "first": {
+      "current": "ページを開いた直後など、ブラウザが自動再生を拒否すると、表示は再生中のまま音が出ない。",
+      "proposed": "拒否されたら一時停止に戻し、ブラウザが再生を止めたので再生を押し直すよう知らせる。",
+      "tradeoff": "知らせのメッセージが一度出る。"
+    },
+    "reuse": {
+      "current": "失敗した後に再生を押すと、もう一度 play() を呼ぶ。",
+      "proposed": "失敗後は一時停止の表示に戻るので、再生を1回押せば再試行できる。",
+      "tradeoff": "失敗後の操作が1回減る。"
+    },
+    "failure": {
+      "current": "play() の拒否も準備の時間切れも状態を戻さない。準備の時間切れは未処理の拒否になる。",
+      "proposed": "どちらも一時停止に戻し pause イベントを出して知らせる。曲の差し替えなどで中断された（AbortError）だけのときは知らせない。",
+      "tradeoff": "中断を知らせないため、まれに中断が原因の失敗に気付けないが、次の操作の状態は正しく残る。"
+    },
+    "concurrent": {
+      "current": "準備中に別の曲を再生したり一時停止したりしても、古い要求の準備が済むと古い曲を鳴らし、古い要求の失敗も状態を書き換え得る。",
+      "proposed": "再生・一時停止・停止・曲の差し替えのたびに番号を増やし、準備の完了や play() の失敗が古い番号なら何もしない。",
+      "tradeoff": "一時停止中に準備が済んでも鳴らさなくなる（今までは準備後に鳴り出していた）。利用者の最後の操作に合う。"
+    }
+  },
+  "costs": "番号1つと失敗処理の関数1つ、vm で実コードを読み込む単体テスト12件と CI の1手順を保守する。画面の見た目は変えないので基準画像は更新しない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が12月15日の案どおり進めると決めた。成功時の表示は変えずに、失敗時と並行要求の状態のずれだけを直せる。#498 は閉じたので、まとめる案は使えない。",
+  "comparison_result": "変更前は play() が拒否されても PLAY のまま残り、準備中の一時停止や曲の差し替えの後に古い曲が鳴り得た。変更後は失敗で一時停止に戻して知らせ、古い要求の完了・失敗は無視する。成功時の状態・イベント・タイトルは変わらない。単体テストで変更前に10件が失敗し、変更後に12件が通ることを確かめた。",
+  "unresolved": [],
+  "next_check": "PR の CI（Webpack の単体テスト手順、画面チェック）の結果を completion に記録する。実ブラウザの自動再生制限での確認は CI に無いため、単体テストの模擬で確かめる。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "frontend/src/audio/AudioPlaybackController.js @ f8f3e52",
+      "finding": "audio.play() の戻り値を見ずに PLAY にして play イベントを出す。waitForValue の拒否は finally だけで扱われる。pause()・stop() は進行中の要求を取り消さない。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/footer/AudioController.vue・parts/AudioIconControl.vue @ f8f3e52",
+      "finding": "play/pause イベントでボタンの形を切り替える。pause イベントを出せば表示が一時停止に戻る。"
+    },
+    {
+      "kind": "test",
+      "reference": "frontend/tests/audio-play-failure.test.cjs（node --experimental-vm-modules --test）",
+      "finding": "変更前のコードでは12件中10件が失敗し、変更後は12件が通った。"
+    }
+  ]
+}
