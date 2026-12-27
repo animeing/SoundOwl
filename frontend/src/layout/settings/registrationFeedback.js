@@ -101,6 +101,16 @@ export function showSettingUpdateError(response) {
 }
 
 /**
+ * DB のテーブル作成の失敗を表示する。作成に失敗した DB へは曲の登録を始めないことも伝える（#581）。
+ * 内部エラーの message は表示せず、公開用 detail が無ければ既定の文言を出す。
+ * @param {{detail?:string}|null|undefined} response API のエラー応答。
+ * @returns {void} 確認ボタン付きの通知を表示する。
+ */
+export function showDatabaseSetupError(response) {
+  showErrorNotice(response, 'Could not create the database tables, so sound registration was not started. Check that the DB user can create tables and views in this database, then try again.');
+}
+
+/**
  * 正規表現として使えない除外パスがあるため、保存・セットアップを始めなかったことを知らせる。
  * @returns {void} 確認ボタン付きの通知を表示する。
  */

@@ -160,9 +160,11 @@ async function responseForApi(pathname, request) {
     case 'audio_pulse_data_upload':
     case 'audio_pulse_data_delete':
       return { ok: true };
+    case 'setup_database_table':
+      // 実際の API と同じく、作成できたときは status: 'success' を返す（画面は success 以外を作成の失敗として扱う）。
+      return { status: 'success' };
     case 'update_setting':
     case 'sound_regist':
-    case 'setup_database_table':
     case 'action/sound_played':
       return { ok: true };
     case 'sound_data':
