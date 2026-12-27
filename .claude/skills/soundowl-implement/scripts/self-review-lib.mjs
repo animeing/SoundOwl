@@ -80,7 +80,8 @@ export function styleDeclarations(text, file) {
   const declarations = [];
   for (const block of blocks) {
     const withoutComments = block.replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const m of withoutComments.matchAll(/([a-z-]+)\s*:\s*([^;{}]+);/g)) {
+    // 最後の宣言の ; は省けるので、} の手前で終わる宣言も数える。
+    for (const m of withoutComments.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)(?:;|(?=\}))/g)) {
       declarations.push(`${m[1]}: ${m[2].trim()}`);
     }
   }

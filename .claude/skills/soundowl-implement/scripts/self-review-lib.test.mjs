@@ -94,6 +94,7 @@ test('styleDeclarations reads .vue style blocks and .css files without comments'
     + '<style scoped>\n/* reset: 0; */\n.a { display: flex; margin-top: 4px; }\n</style>';
   assert.deepEqual(styleDeclarations(vue, 'A.vue'), ['display: flex', 'margin-top: 4px']);
   assert.deepEqual(styleDeclarations('.b { color: red; }', 'style.css'), ['color: red']);
+  assert.deepEqual(styleDeclarations('.c{display:flex}.d:hover{gap:4px;color:red}', 'x.css'), ['display: flex', 'gap: 4px', 'color: red']);
   assert.deepEqual(styleDeclarations(null, 'A.vue'), []);
   assert.deepEqual(styleDeclarations(undefined, 'style.css'), []);
 });

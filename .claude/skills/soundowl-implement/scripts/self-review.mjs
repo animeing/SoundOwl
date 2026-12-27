@@ -11,7 +11,8 @@ import {
   scanAddedLines,
 } from './self-review-lib.mjs';
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+// 日本語のファイル名を引用符と8進数にしないように core.quotepath を切る
+const git = (...args) => execFileSync('git', ['-c', 'core.quotepath=off', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
 function fail(message) {
   console.error(message);
