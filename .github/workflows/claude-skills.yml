@@ -2,23 +2,19 @@ name: Claude Skills
 
 # .claude/skills のスクリプトのうち、PR を進めてよいか・自己レビューで何を出すかを決める判定の単体テスト。
 # 判定を間違えると、承認の無い PR をマージしたり、作業の抜けを見逃したりするため、C0/C1 100% を確かめる。
+# paths で絞らずに毎回流す（単体テストだけで短い）。絞ると、マージの必須条件に登録したときに
+# .claude/skills を変えない PR で結果が出ず、待ちのまま止まるため。
 on:
   pull_request:
     branches: [main]
-    paths:
-      - '.claude/skills/**'
-      - '.github/workflows/claude-skills.yml'
   push:
     branches: [main]
-    paths:
-      - '.claude/skills/**'
-      - '.github/workflows/claude-skills.yml'
 
 permissions:
   contents: read
 
 jobs:
-  unit:
+  claude-skills-unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
