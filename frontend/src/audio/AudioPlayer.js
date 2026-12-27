@@ -1,6 +1,7 @@
 import { WakeLockManager } from '../base';
 import { SoundInfomation } from '../page';
 import { conversionToWav, ffmpegInitalize } from './conversionToWav';
+import { isConversionSource, playConvertedSound } from './wavFallback';
 import { AudioPlayStateEnum } from './enum/AudioPlayStateEnum';
 import { Playlist } from './Playlist';
 import { AudioClip } from './type/AudioClip';
@@ -48,19 +49,11 @@ class AudioPlayer{
     this.eventSupport.addEventListener('stop', ()=>{wakeLockManager.releaseWakeLock();});
 
     ffmpegInitalize();
-    this.audio.addEventListener('error', async ()=>{
-      console.log('Error ' + this.audio.error.code + '; details: ' + audio.audio.error.message);
-      
-      if(audio.audio.error.code == 4 && audio.audio.src.includes('sound_create')) {
+    this.audio.addEventListener('error', ()=>{
+      console.log('Error ' + this.audio.error.code + '; details: ' + this.audio.error.message);
+      if(this.audio.error.code == 4 && isConversionSource(this.audio.src)) {
         //MEDIA_ERR_SRC_NOT_SUPPORTED && defaultlink
-        let audiosrc = audio.audio.src;
-        let wavBlob = await conversionToWav(audiosrc);
-        if(audio.audioPlayStateAction.currentPlayState == AudioPlayStateEnum.PLAY && decodeURI(audiosrc) == audio.playList.currentAudioClip.src) {
-          audio.audio.src = wavBlob;
-          audio.audio.play();
-        }
-        console.log(audiosrc+'    '+audio.playList.currentAudioClip.src);
-        console.log(audio.audioPlayStateAction.currentPlayState);
+        playConvertedSound(this, conversionToWav);
       }
     });
     this.eventSupport.addEventListener('audioSet', ()=>{

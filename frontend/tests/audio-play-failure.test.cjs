@@ -52,7 +52,8 @@ async function controllerFixture() {
   const module = new vm.SourceTextModule(source, { context });
   const exportsByImport = {
     '../base': { BaseFrameWork, MessageWindow, setTitle: (title) => titles.push(title) },
-    './enum/AudioPlayStateEnum': { AudioPlayStateEnum: { PLAY: 'play', PAUSE: 'pause', STOP: 'stop' } }
+    './enum/AudioPlayStateEnum': { AudioPlayStateEnum: { PLAY: 'play', PAUSE: 'pause', STOP: 'stop' } },
+    './wavFallback': { isConversionSource: (src) => String(src ?? '').includes('sound_create') }
   };
   await module.link((specifier) => {
     const exports = exportsByImport[specifier];
@@ -277,5 +278,30 @@ test('play() returning nothing (older browsers) is treated as started', async ()
   await flush();
 
   assert.equal(f.playState.currentPlayState, 'play');
+  assert.equal(f.notices.length, 0);
+});
+
+test('the update loop restarts as soon as play() is requested, before the sound starts', async () => {
+  // 読み込みが止まった曲を飛ばす監視は更新処理の中にあるため、鳴り始めを待たずに再開する。
+  const f = await controllerFixture();
+  f.controller.play(f.clip('a'));
+  f.preparations[0].resolve();
+  await flush();
+
+  assert.deepEqual(f.lockActions, ['setStopUpdate', 'setUpdate']);
+  assert.equal(f.playState.currentPlayState, 'play');
+});
+
+test('a format the browser cannot play is left to the WAV conversion, without pausing or a notice', async () => {
+  const f = await controllerFixture();
+  const clip = { title: 'alac', src: '/api/sound_create?SoundHash=x', equals(other) { return other === this; } };
+  f.controller.play(clip);
+  f.preparations[0].resolve();
+  await flush();
+  f.plays[0].reject(Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }));
+  await flush();
+
+  assert.equal(f.playState.currentPlayState, 'play');
+  assert.deepEqual(f.events.filter((name) => name !== 'audioSet'), ['play']);
   assert.equal(f.notices.length, 0);
 });
