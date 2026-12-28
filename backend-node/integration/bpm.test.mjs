@@ -72,12 +72,17 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
 
     // 登録済みの曲を入れておく。未計測は bpm を NULL、計測済みは解析では出ない値にして、測り直されないことを確かめる。
     // 前の方式で 0 にした曲（undetected）は bpm を 0、bpm_version を NULL にする（列を足す前に測った曲と同じ）。
-    const storedBpm = { unmeasured: null, undetected: 0 };
+    // 今の方式で 0 にした曲（current）は bpm を 0、bpm_version を今の版にする。
+    const storedBpm = { unmeasured: null, undetected: 0, current: 0 };
     for (const song of BPM_FIXTURE_SONGS.filter((fixture) => fixture.state !== 'new')) {
       await pool.query(
-        `INSERT INTO sound_link (sound_hash, add_time, title, play_count, data_link, loudness_target, bpm)
-         VALUES (?, '2026-05-10 10:00:00', ?, 0, ?, ?, ?)`,
-        [soundHash(fixturePath(song)), song.file, fixturePath(song), REGISTERED_LOUDNESS, song.state === 'measured' ? song.storedBpm : storedBpm[song.state]],
+        `INSERT INTO sound_link (sound_hash, add_time, title, play_count, data_link, loudness_target, bpm, bpm_version)
+         VALUES (?, '2026-05-10 10:00:00', ?, 0, ?, ?, ?, ?)`,
+        [
+          soundHash(fixturePath(song)), song.file, fixturePath(song), REGISTERED_LOUDNESS,
+          song.state === 'measured' ? song.storedBpm : storedBpm[song.state],
+          song.state === 'current' ? CURRENT_BPM_VERSION : null,
+        ],
       );
     }
     await pool.query("DELETE FROM registration_failures WHERE target LIKE '/music/contract-fixture/bpm-%'");
@@ -104,6 +109,13 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
         // 拍の無い持続音なので今の方式でも 0 が入り、版が記録される。
         assert.equal(Number(row.bpm), song.storedBpm, `${label} keeps its stored BPM`);
         assert.equal(row.bpm_version, song.storedBpm === 0 ? CURRENT_BPM_VERSION : null, `${label} BPM version`);
+        assert.equal(row.loudness_target, REGISTERED_LOUDNESS, `${label} keeps its loudness`);
+        continue;
+      }
+      if (song.state === 'current') {
+        // 今の方式で 0 にした曲は測り直さない（測り直すと拍のある曲なので 120 が入る）。版も音量もそのまま。
+        assert.equal(Number(row.bpm), 0, `${label} keeps BPM 0 without re-measuring`);
+        assert.equal(row.bpm_version, CURRENT_BPM_VERSION, `${label} keeps its BPM version`);
         assert.equal(row.loudness_target, REGISTERED_LOUDNESS, `${label} keeps its loudness`);
         continue;
       }
