@@ -97,11 +97,14 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
         continue;
       }
       if (song.audio === 'recording') {
-        // 実際の録音。テンポのある録音は 0 ではなく推定値の ±4% 以内、テンポの無い録音は 0 が入る。
-        if (song.expectedBpm) {
-          assert.ok(Math.abs(Number(row.bpm) - song.expectedBpm) <= song.expectedBpm * 0.04, `${label}: expected about ${song.expectedBpm} BPM, stored ${row.bpm}`);
+        // 実際の録音。確かめ方は bpm_fixture_audio.mjs の expect の注を参照。
+        const stored = row.bpm === null ? null : Number(row.bpm);
+        if (song.expect === 'tempo') {
+          assert.ok(Math.abs(stored - song.referenceBpm) <= song.referenceBpm * 0.04, `${label}: expected about ${song.referenceBpm} BPM (independent reference), stored ${row.bpm}`);
+        } else if (song.expect === 'none') {
+          assert.equal(stored, 0, `${label}: expected 0 (no tempo), stored ${row.bpm}`);
         } else {
-          assert.equal(row.bpm === null ? null : Number(row.bpm), 0, `${label}: expected 0 (no tempo), stored ${row.bpm}`);
+          assert.ok(stored > 0, `${label}: expected a BPM (${song.expect}), stored ${row.bpm}`);
         }
       } else if (song.audio === 'beat') {
         // 拍のある曲は、正解のテンポが小数第1位まで入る。

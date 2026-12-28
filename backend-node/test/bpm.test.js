@@ -8,6 +8,7 @@ import {
   pcmFromBuffer,
   refineLag,
   strongestPeriodicity,
+  supportedBeatLag,
 } from '../src/audio/bpm.js';
 import {
   synthesizeAcceleratingSnare,
@@ -63,7 +64,6 @@ test('estimateBpm: 5 秒の曲・無音・直流・加速し続けるスネア �
   // 一定の値（直流）は音量があっても変化が無い。
   assert.equal(await estimateBpm(new Float32Array(RATE * 20).fill(0.5), RATE), null);
   // 拍の間隔が毎拍変わり（60 から 240 BPM へ加速し続ける）、1つのテンポに決まらない。
-  // テンポのある曲を取りこぼさない側に寄せたため、白色雑音や不規則な雑音の塊には BPM が付くことがある（bpm.js の MIN_PERIODICITY を参照）。
   assert.equal(await estimateBpm(synthesizeAcceleratingSnare({ sampleRate: RATE }), RATE), null);
 });
 
@@ -197,4 +197,95 @@ test('analyzeBpm: Buffer でない出力 → TypeError で reject する', async
     }),
     TypeError,
   );
+});
+
+/** 種から決まった 0〜1 の列を返す乱数。 */
+function seededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+/** 2つの音を続けた1つの音を作る。 */
+function concatenate(first, second) {
+  const joined = new Float32Array(first.length + second.length);
+  joined.set(first);
+  joined.set(second, first.length);
+  return joined;
+}
+
+/** 拍の間隔ごとの自己相関を、指定した間隔だけ値を入れて作る（他は 0）。 */
+function tempogramWith(values, longestComputedLag = 400) {
+  const correlations = new Float64Array(longestComputedLag + 1);
+  for (const [lag, value] of Object.entries(values)) correlations[Number(lag)] = value;
+  return { correlations, longestComputedLag };
+}
+
+test('supportedBeatLag: 周期性の判定を通した間隔と無関係な、1か所だけ相関の高い間隔は選ばない', () => {
+  const framesPerSecond = ANALYSIS_SAMPLE_RATE / 128;
+  // 75 BPM（69 フレーム）とその2〜4倍の間隔がそろって 0.06（周期性 0.06 で判定を通す）。
+  // 120 BPM（43 フレーム）だけが 0.1 と高いが、倍数の間隔は 0 で周期性は 0.025。倍速・半速（86・21〜22 フレーム）にも周期は無い。
+  // 判定と選択を別々にしていた前の方式は、120 BPM 寄りの重みで 43 フレーム（120 BPM）を選んでいた。
+  const tempogram = tempogramWith({ 69: 0.06, 138: 0.06, 207: 0.06, 276: 0.06, 43: 0.1 });
+  assert.ok(strongestPeriodicity(tempogram, 23, 104) >= 0.04);
+  assert.equal(supportedBeatLag(tempogram, 23, 104, framesPerSecond), 69);
+});
+
+test('supportedBeatLag: 間隔そのものの周期性が弱くても、倍速・半速の近く（±6%）に判定を通す周期があれば選べる', () => {
+  const framesPerSecond = ANALYSIS_SAMPLE_RATE / 128;
+  // 150 BPM（34 フレーム）は相関が高いが倍数がそろわない。その半速に当たる 68 フレームから 4 フレームずれた 64 フレームに周期がある
+  // （テンポが揺れる曲では、倍数の間隔の山も揺れの分だけずれる）。64 フレームの近くに無い 43 フレームの山は選ばない。
+  const tempogram = tempogramWith({ 34: 0.12, 64: 0.1, 128: 0.1, 192: 0.1, 256: 0.1, 43: 0.11 });
+  assert.equal(supportedBeatLag(tempogram, 23, 104, framesPerSecond), 34);
+});
+
+test('estimateBpm: 拍が明瞭なのが短い区間だけの曲 → 拍の区間のテンポ（新旧で比べる）', SLOW, async () => {
+  // 持続音 40 秒の後に 12 秒だけ 100 BPM のロック。区間ごとに割ってから平均すると持続音の区間の揺れで拍が薄まり、
+  // 200 BPM と読んでいた（前の方式の2分全体の自己相関は 100）。打撃音の強さで重み付けして 100 に戻した。
+  const droneThenBeat = concatenate(synthesizeDrone({ sampleRate: RATE, seconds: 40 }), synthesizeSong(100, { sampleRate: RATE, seconds: 12 }));
+  const late = await estimateBpm(droneThenBeat, RATE);
+  assert.ok(late !== null && Math.abs(late - 100) <= 0.5, `expected 100, got ${late}`);
+  // 先頭 20 秒だけ 120 BPM、後の 40 秒は持続音（前の方式も 120）。
+  const beatThenDrone = concatenate(synthesizeSong(120, { sampleRate: RATE, seconds: 20 }), synthesizeDrone({ sampleRate: RATE, seconds: 40 }));
+  const early = await estimateBpm(beatThenDrone, RATE);
+  assert.ok(early !== null && Math.abs(early - 120) <= 0.5, `expected 120, got ${early}`);
+});
+
+test('estimateBpm: 途中で倍速・半速の候補が入れ替わる曲 → 前半のテンポのまま（新旧で比べる）', SLOW, async () => {
+  // 120 BPM のロックから同じテンポのハーフタイム（強い拍が 60 BPM）へ移る曲。前の方式も 120。
+  const rockThenHalf = concatenate(
+    synthesizeSong(120, { sampleRate: RATE, seconds: 30, pattern: 'rock' }),
+    synthesizeSong(120, { sampleRate: RATE, seconds: 30, pattern: 'half', seed: 3 }),
+  );
+  const halfTime = await estimateBpm(rockThenHalf, RATE);
+  assert.ok(halfTime !== null && Math.abs(halfTime - 120) <= 0.5, `expected 120, got ${halfTime}`);
+  // 140 BPM の四つ打ちから、半分の 70 BPM のロックへ移る曲。前の方式も 140（倍速の 140 で読み続ける）。
+  const fourThenHalf = concatenate(
+    synthesizeSong(140, { sampleRate: RATE, seconds: 30, pattern: 'four' }),
+    synthesizeSong(70, { sampleRate: RATE, seconds: 30, pattern: 'rock', seed: 4 }),
+  );
+  const switched = await estimateBpm(fourThenHalf, RATE);
+  assert.ok(switched !== null && Math.abs(switched - 140) <= 0.5, `expected 140, got ${switched}`);
+});
+
+test('estimateBpm: 白色雑音・不規則な雑音の塊（既知の誤検出）→ 今は BPM が付く。減ったら期待値をこの結果に合わせて更新する', SLOW, async () => {
+  // 拍の無い雑音を 0（テンポ無し）にしたいが、テンポのある曲を取りこぼさない側に寄せた今の判定では BPM が付く（前の方式は 0）。
+  // 誤検出の増減を追えるよう、どれに BPM が付くかをそのまま確かめる。朗読の録音は結合試験（integration/bpm.test.mjs）で追う。
+  const random = seededRandom(7);
+  const whiteNoise = Float32Array.from({ length: RATE * 30 }, () => (random() * 2 - 1) * 0.3);
+  const burstRandom = seededRandom(11);
+  const bursts = new Float32Array(RATE * 30);
+  for (let start = 0; start < bursts.length;) {
+    start += Math.floor((0.05 + burstRandom() * 0.9) * RATE);
+    for (let offset = 0; offset < RATE * 0.03 && start + offset < bursts.length; offset++) {
+      bursts[start + offset] = (burstRandom() * 2 - 1) * 0.5 * Math.exp(-offset / (RATE * 0.01));
+    }
+  }
+  const detected = [];
+  for (const [name, samples] of [['white noise', whiteNoise], ['irregular bursts', bursts]]) {
+    if (await estimateBpm(samples, RATE) !== null) detected.push(name);
+  }
+  assert.deepEqual(detected, ['white noise', 'irregular bursts']);
 });

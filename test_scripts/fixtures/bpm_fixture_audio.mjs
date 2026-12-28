@@ -15,7 +15,7 @@ const FIXTURE_SAMPLE_RATE = 22050;
  * BPM 結合試験で書き出す音源。
  * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
  * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源、
- * recording: 実際の録音（recording にファイル名、expectedBpm に今の方式の推定値。テンポの無い録音は expectedBpm が無い））。
+ * recording: 実際の録音（recording にファイル名、expect に確かめ方。下の一覧の注を参照））。
  * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
  */
 const BPM_FIXTURE_SONGS = [
@@ -30,16 +30,27 @@ const BPM_FIXTURE_SONGS = [
   { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
   // 0（テンポを決められない）で計測済みの曲は、全体登録で測り直さない。測り直すと 120 が入る拍のある曲にして、0 のままであることを確かめる。
   { file: 'bpm-measured-zero-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 0 },
-  // 実際の録音。テンポのある録音は、0 ではなく expectedBpm の ±4% 以内（ffmpeg の版の違いを見込む）が入ることを確かめる。
+  // 実際の録音。expect で確かめ方を分ける。
+  //   tempo:            別の方法で確かめたテンポ（referenceBpm）と、拍の同じ速さ（倍・半分でない）で ±4% 以内（ffmpeg の版の違いを見込む）。
+  //                     referenceBpm は librosa 0.11 の beat_track の拍の間隔の中央値（この PR の推定とは別の打撃音の求め方と拍の追い方）。
+  //   tempo-unverified: 0 ではないことだけを確かめる。別の方法の値と合っていないため、今の推定値を期待値にしない。
+  //   none:             テンポの無い録音。0 が入る。
+  //   false-tempo:      拍の無い朗読。0 にしたいが今は BPM が付く（既知の誤検出）。増減を追うため、今の結果を確かめる。
   // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは登録済みで BPM 未計測の曲として BPM だけを測る。
-  { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expectedBpm: 151.4 },
-  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expectedBpm: 105.2 },
-  { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expectedBpm: 75.3 },
-  { file: 'bpm-new-jazz.ogg', state: 'new', audio: 'recording', recording: 'vibe-ace.ogg', expectedBpm: 104.1 },
-  { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expectedBpm: 111.5 },
+  { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expect: 'tempo', referenceBpm: 152.0 },
+  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo', referenceBpm: 103.4 },
+  { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expect: 'tempo', referenceBpm: 112.3 },
+  // 一定テンポの讃美歌。今の推定は 75.3（拍2つ分）。librosa は 136、音の立ち上がりの間隔からは約 150（拍1つ分）で、別の方法どうしも合わない。
+  { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expect: 'tempo-unverified' },
+  // ジャズ。今の推定（前の方式も）は 104.1 だが、librosa は 129.2、1.85 秒ごとに繰り返す4拍の型からは約 130 で、今の推定は 4:5 の読み違い。
+  { file: 'bpm-new-jazz.ogg', state: 'new', audio: 'recording', recording: 'vibe-ace.ogg', expect: 'tempo-unverified' },
   // テンポの無い録音（周期の無い鯨の歌、加速し続けるスネア）。テンポを決められない印の 0 が入る。
-  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg' },
-  { file: 'bpm-new-accelerating-snare.ogg', state: 'new', audio: 'recording', recording: 'snare-accelerate.ogg' },
+  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg', expect: 'none' },
+  { file: 'bpm-new-accelerating-snare.ogg', state: 'new', audio: 'recording', recording: 'snare-accelerate.ogg', expect: 'none' },
+  // 朗読3つ（既知の誤検出）。
+  { file: 'bpm-new-speech-1.ogg', state: 'new', audio: 'recording', recording: 'speech-sense-and-sensibility.ogg', expect: 'false-tempo' },
+  { file: 'bpm-new-speech-2.ogg', state: 'new', audio: 'recording', recording: 'speech-age-of-chivalry.ogg', expect: 'false-tempo' },
+  { file: 'bpm-new-speech-3.ogg', state: 'new', audio: 'recording', recording: 'speech-ashiel-mystery.ogg', expect: 'false-tempo' },
 ];
 
 /**
