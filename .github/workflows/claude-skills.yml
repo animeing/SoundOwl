@@ -1,0 +1,33 @@
+name: Claude Skills
+
+# .claude/skills のスクリプトのうち、PR を進めてよいか・自己レビューで何を出すかを決める判定の単体テスト。
+# 判定を間違えると、承認の無い PR をマージしたり、作業の抜けを見逃したりするため、C0/C1 100% を確かめる。
+# paths で絞らずに毎回流す（単体テストだけで短い）。絞ると、マージの必須条件に登録したときに
+# .claude/skills を変えない PR で結果が出ず、待ちのまま止まるため。
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  claude-skills-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Test PR gate decisions (C0 and C1 100%)
+        run: node --test --experimental-test-coverage --test-coverage-include=.claude/skills/soundowl-pr/scripts/pr-lib.mjs --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 .claude/skills/soundowl-pr/scripts/pr-lib.test.mjs
+      - name: Test self-review findings (C0 and C1 100%)
+        run: node --test --experimental-test-coverage --test-coverage-include=.claude/skills/soundowl-implement/scripts/self-review-lib.mjs --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 .claude/skills/soundowl-implement/scripts/self-review-lib.test.mjs
+      - name: Check the skill scripts load
+        run: |
+          for script in .claude/skills/*/scripts/*.mjs; do
+            node --check "$script"
+          done
+          bash -n .claude/skills/soundowl-implement/scripts/start.sh
