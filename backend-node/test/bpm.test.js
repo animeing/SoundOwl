@@ -7,6 +7,7 @@ import {
   estimateBpm,
   pcmFromBuffer,
   refineLag,
+  requiredPeriodicity,
   strongestPeriodicity,
   supportedBeatLag,
 } from '../src/audio/bpm.js';
@@ -270,8 +271,9 @@ test('estimateBpm: 途中で倍速・半速の候補が入れ替わる曲 → �
   assert.ok(switched !== null && Math.abs(switched - 140) <= 0.5, `expected 140, got ${switched}`);
 });
 
-test('estimateBpm: 白色雑音・不規則な雑音の塊（既知の誤検出）→ 今は BPM が付く。減ったら期待値をこの結果に合わせて更新する', SLOW, async () => {
-  // 拍の無い雑音を 0（テンポ無し）にしたいが、テンポのある曲を取りこぼさない側に寄せた今の判定では BPM が付く（前の方式は 0）。
+test('estimateBpm: 白色雑音 → null、不規則な雑音の塊（既知の誤検出）→ 今は BPM が付く。減ったら期待値をこの結果に合わせて更新する', SLOW, async () => {
+  // 拍の無い雑音を 0（テンポ無し）にしたいが、テンポのある曲を取りこぼさない側に寄せた今の判定では、不規則な雑音の塊に BPM が付く（前の方式は 0）。
+  // 白色雑音は、拍の間隔そのものの相関を見るようにしてから null になった。
   // 誤検出の増減を追えるよう、どれに BPM が付くかをそのまま確かめる。朗読の録音は結合試験（integration/bpm.test.mjs）で追う。
   const random = seededRandom(7);
   const whiteNoise = Float32Array.from({ length: RATE * 30 }, () => (random() * 2 - 1) * 0.3);
@@ -287,5 +289,101 @@ test('estimateBpm: 白色雑音・不規則な雑音の塊（既知の誤検出�
   for (const [name, samples] of [['white noise', whiteNoise], ['irregular bursts', bursts]]) {
     if (await estimateBpm(samples, RATE) !== null) detected.push(name);
   }
-  assert.deepEqual(detected, ['white noise', 'irregular bursts']);
+  assert.deepEqual(detected, ['irregular bursts']);
+});
+
+// ここから下は、打撃音の強さの列（オンセット包絡）を直接作って、周期性の判定だけを確かめる。
+const FRAMES_PER_SECOND = ANALYSIS_SAMPLE_RATE / 128;
+// 220〜50 BPM の拍の間隔（フレーム数）と、周期性に使う最も長い倍数の間隔。
+const SHORTEST_LAG = 23;
+const LONGEST_LAG = 104;
+
+/** 打撃音1つを、標準偏差 2 フレーム・半径 6 フレームの山として足した列を作る（[位置, 強さ] の並び。強さは省略で 1）。 */
+function envelopeWithHits(length, hits) {
+  const envelope = new Float32Array(length);
+  for (const [at, strength = 1] of hits) {
+    for (let offset = -6; offset <= 6; offset++) {
+      if (at + offset >= 0 && at + offset < length) envelope[at + offset] += strength * Math.exp(-(offset * offset) / 8);
+    }
+  }
+  return envelope;
+}
+
+/** 拍を置かず、count 個の打撃を一様乱数の位置に並べる（重なりを許す）。 */
+function irregularHits(length, count, random) {
+  return Array.from({ length: count }, () => [Math.floor(random() * (length - 12)) + 6]);
+}
+
+/**
+ * bpm の拍に打撃を置く。各打撃を ±jitterFrames ずらし、拍の間隔を 40 拍周期で ±drift 揺らし、missProbability の割合で抜き、
+ * 強さを 0.5〜1.5 でばらつかせる。
+ */
+function beatHits(length, bpm, { jitterFrames = 0, drift = 0, missProbability = 0 }, random) {
+  const hits = [];
+  const period = (60 * FRAMES_PER_SECOND) / bpm;
+  for (let time = 6, beat = 0; time < length - 6; time += period * (1 + drift * Math.sin((2 * Math.PI * beat) / 40)), beat++) {
+    const at = Math.round(time + (random() * 2 - 1) * jitterFrames);
+    if (random() >= missProbability) hits.push([at, 0.5 + random()]);
+  }
+  return hits;
+}
+
+/** estimateBpm と同じ判定（最大の周期性が requiredPeriodicity 以上か）を通るか。 */
+async function passesPeriodicityCheck(envelope) {
+  const tempogram = await averagedAutocorrelation(envelope, FRAMES_PER_SECOND, SHORTEST_LAG, LONGEST_LAG * 4);
+  return strongestPeriodicity(tempogram, SHORTEST_LAG, LONGEST_LAG) >= requiredPeriodicity(tempogram);
+}
+
+/** seconds 秒の列を trials 回作り、判定を通った回数を返す。 */
+async function countPasses(seconds, trials, seed, makeHits) {
+  const length = Math.round(seconds * FRAMES_PER_SECOND);
+  const random = seededRandom(seed);
+  let passes = 0;
+  for (let trial = 0; trial < trials; trial++) {
+    if (await passesPeriodicityCheck(envelopeWithHits(length, makeHits(length, random)))) passes++;
+  }
+  return passes;
+}
+
+test('strongestPeriodicity: 2回だけの打撃 → 4倍の間隔の相関が 1 を超えても周期は無い（間隔そのものの相関も見る）', async () => {
+  // 689 フレーム（8秒）の 100 と 500 に1つずつ。400 フレームの自己相関は重なる 289 点で割るため 1 を超える。
+  // 倍数の間隔の平均だけで見ていた前の方式は、100 フレーム（52 BPM）の周期性を 0.285 とし、判定を通していた。
+  const tempogram = await averagedAutocorrelation(envelopeWithHits(689, [[100], [500]]), FRAMES_PER_SECOND, SHORTEST_LAG, LONGEST_LAG * 4);
+  assert.ok(tempogram.correlations[400] > 1);
+  assert.ok(strongestPeriodicity(tempogram, SHORTEST_LAG, LONGEST_LAG) < requiredPeriodicity(tempogram));
+});
+
+test('requiredPeriodicity: 区間1つ → 0.3、区間が多いほど下がり、約57区間以上は 0.04', () => {
+  assert.equal(requiredPeriodicity({ windowCount: 0 }), 0.3);
+  assert.equal(requiredPeriodicity({ windowCount: 1 }), 0.3);
+  assert.ok(Math.abs(requiredPeriodicity({ windowCount: 23 }) - 0.3 / Math.sqrt(23)) < 1e-12);
+  assert.equal(requiredPeriodicity({ windowCount: 113 }), 0.04);
+});
+
+test('周期性の判定: 拍の無い不規則な打撃（毎秒 2.5 回）を 6・8・30・120 秒で → どの長さでも 5% 以下しか通らない', { timeout: 120_000 }, async () => {
+  // 前の方式（閾値 0.04 固定、倍数の間隔の平均だけ）は、同じ列で 6秒 40/40、8秒 40/40、30秒 26/40、120秒 0/20 が通っていた。
+  const irregular = (seconds) => (length, random) => irregularHits(length, Math.round(2.5 * seconds), random);
+  assert.ok(await countPasses(6, 40, 6, irregular(6)) <= 2);
+  assert.ok(await countPasses(8, 40, 8, irregular(8)) <= 2);
+  assert.ok(await countPasses(30, 40, 30, irregular(30)) <= 2);
+  assert.ok(await countPasses(120, 20, 120, irregular(120)) <= 1);
+});
+
+test('周期性の判定: 拍のある列を 6・8・30・120 秒で → 揺れない拍は全部、揺れる拍は 30 秒以上で通る。短い揺れる拍の取りこぼしは既知', { timeout: 120_000 }, async () => {
+  // 揺れない拍（60〜180 BPM、ずれ ±1 フレーム）は、6・8秒でも全部通る。
+  const steady = (length, random) => beatHits(length, 60 + 120 * random(), { jitterFrames: 1 }, random);
+  assert.equal(await countPasses(6, 20, 306, steady), 20);
+  assert.equal(await countPasses(8, 20, 308, steady), 20);
+  // 揺れる拍（100 BPM、ずれ ±4 フレーム＝約 46 ms、テンポ ±15%、2割の拍が抜ける）は、30・120 秒で全部通る。
+  const rubato = (length, random) => beatHits(length, 100, { jitterFrames: 4, drift: 0.15, missProbability: 0.2 }, random);
+  assert.equal(await countPasses(30, 20, 130, rubato), 20);
+  assert.equal(await countPasses(120, 20, 220, rubato), 20);
+  // 既知の取りこぼし（前の方式は全部通っていた）。6・8秒は区間が1つで、不規則な打撃と区別できる差が無い。減ったら期待値を更新する。
+  assert.equal(await countPasses(6, 20, 106, rubato), 20 - 10);
+  assert.equal(await countPasses(8, 20, 108, rubato), 20 - 13);
+  // さらに揺れる拍（70 BPM、ずれ ±6 フレーム＝約 70 ms、テンポ ±15%、4割の拍が抜ける）は、30 秒で 20 回中 6 回、
+  // 120 秒で 1 回取りこぼす（前の方式は 30 秒 0 回、120 秒 1 回）。
+  const heavy = (length, random) => beatHits(length, 70, { jitterFrames: 6, drift: 0.15, missProbability: 0.4 }, random);
+  assert.equal(await countPasses(30, 20, 230, heavy), 20 - 6);
+  assert.equal(await countPasses(120, 20, 320, heavy), 20 - 1);
 });

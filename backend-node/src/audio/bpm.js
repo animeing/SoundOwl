@@ -64,8 +64,13 @@ const PERIODICITY_HARMONICS = 4;
 // 周期性がこれより弱い音源はテンポ無しとする。実際の録音で、周期の無いザトウクジラの歌（NPS の録音）が 0.023〜0.026、
 // 加速し続けるスネアの連打が 0.017〜0.028、テンポが揺れる弦楽合奏（ブラームスのハンガリー舞曲第5番）が 0.062〜0.079、
 // テンポを揺らした吹奏の讃美歌が 0.071 だったため（範囲は音質の違う2つのファイル）、その間で両側に約 1.5 倍の余裕を取った。
-// 曲を取りこぼさない側に寄せているため、白色雑音・不規則な雑音・朗読の声には BPM が付くことがある。
+// 曲を取りこぼさない側に寄せているため、不規則な雑音や朗読の声には BPM が付くことがある。
 const MIN_PERIODICITY = 0.04;
+// 不規則な打撃でも偶然に届く周期性の目安（8秒の区間1つの時）。区間の平均は、区間が多いほど偶然の山が小さくなるため、
+// 周期性の閾値を この値 ÷ √区間数 と MIN_PERIODICITY の大きい方にする（約57区間＝64秒以上の音源は MIN_PERIODICITY のまま）。
+// 拍を置かずに打撃を一様乱数で並べた列（毎秒 1・2.5・5 回、各80回）で、8秒以下の周期性が最大 0.38、
+// 95% 点が 0.15〜0.24 だったため、区間1つで 0.3 にした。固定の 0.04 では、8秒以下でこの列の9割以上が通っていた。
+const CHANCE_PERIODICITY = 0.3;
 // 保存するテンポの裏付けを探す幅。その拍の間隔と倍速・半速の間隔から ±6% の間隔の周期性を見る。
 // テンポが ±15% 揺れる合成のピアノ曲で、倍数の間隔の山が 6% ずれていた（140 BPM の半速 70 の山が 64 フレームに出た）ため。
 const SUPPORT_TOLERANCE = 0.06;
@@ -168,7 +173,7 @@ async function estimateBpm(samples, sampleRate) {
   const shortestLag = Math.floor(bpmToLag(MAX_BPM, framesPerSecond));
   const longestLag = Math.ceil(bpmToLag(MIN_BPM, framesPerSecond));
   const tempogram = await averagedAutocorrelation(envelope, framesPerSecond, shortestLag, longestLag * PERIODICITY_HARMONICS);
-  if (strongestPeriodicity(tempogram, shortestLag, longestLag) < MIN_PERIODICITY) {
+  if (strongestPeriodicity(tempogram, shortestLag, longestLag) < requiredPeriodicity(tempogram)) {
     return null;
   }
   const lag = supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond);
@@ -210,7 +215,9 @@ function tempoPriorWeight(bpm) {
  * MIN_BPM〜MAX_BPM の範囲で、周期性に裏付けられた拍の間隔のうち、区間ごとの自己相関の平均に重みを掛けた値が最も大きいものを選びます。
  * 裏付けとは、その間隔か、倍速・半速に当たる間隔（間隔の半分・2倍）の周期性が MIN_PERIODICITY 以上であることです。
  * 判定を通した周期と関係の無い、1か所だけ相関の高い間隔をテンポとして保存しないためです。
- * strongestPeriodicity が MIN_PERIODICITY 以上なら、その最大の間隔自身が裏付けを持つので、必ずどれかが選ばれます。
+ * 判定（strongestPeriodicity が requiredPeriodicity 以上）を通った音源では、その最大の間隔自身が裏付けを持つので、必ずどれかが選ばれます。
+ * 短い音源で判定の閾値を上げても、裏付けは MIN_PERIODICITY のままにします。裏付けも上げると、テンポの揺れる26秒の讃美歌の録音で
+ * 揺れの幅の一端（112 BPM）を選び、別の方法（librosa）で拍を求めた値（103 BPM）から離れたためです。
  * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
  * @param {number} shortestLag 探す最も短い拍の間隔（MAX_BPM、フレーム数）。
  * @param {number} longestLag 探す最も長い拍の間隔（MIN_BPM、フレーム数）。
@@ -254,6 +261,8 @@ function beatSupport(tempogram, lag, shortestLag, longestLag) {
 
 /**
  * 1つの拍の間隔の周期性を求めます。その間隔と2〜PERIODICITY_HARMONICS 倍の間隔の自己相関の平均で、区間より長い倍数の間隔は使いません。
+ * ただし、その間隔自身の自己相関の方が小さい時はそちらにします。2回だけの打撃（4倍の間隔に1組だけ山がある）のように、
+ * その間隔で繰り返していない列を、倍数の間隔の1組の山だけで周期があるとしないためです。
  * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
  * @param {number} lag 拍の間隔（フレーム数）。区間より短いこと。
  * @returns {number} 周期性。
@@ -265,12 +274,21 @@ function periodicityAt({ correlations, longestComputedLag }, lag) {
     correlationSum += correlations[lag * multiple];
     harmonicCount++;
   }
-  return correlationSum / harmonicCount;
+  return Math.min(correlations[lag], correlationSum / harmonicCount);
 }
 
 /**
- * 拍の周期性の最大を求めます。拍の間隔の候補ごとに、その間隔と2〜PERIODICITY_HARMONICS 倍の間隔の自己相関を平均します。
- * 区間より長い倍数の間隔は使わず、使えた分で平均します。
+ * 拍があると判定する周期性の閾値を求めます。CHANCE_PERIODICITY ÷ √区間数 と MIN_PERIODICITY の大きい方です。
+ * 短い音源は平均する区間が少なく、不規則な打撃でも偶然に周期性が高くなるため、閾値を上げます。
+ * @param {{windowCount:number}} tempogram averagedAutocorrelation の結果。
+ * @returns {number} 閾値。
+ */
+function requiredPeriodicity({ windowCount }) {
+  return Math.max(MIN_PERIODICITY, CHANCE_PERIODICITY / Math.sqrt(Math.max(1, windowCount)));
+}
+
+/**
+ * 拍の周期性（periodicityAt）の、拍の間隔の候補の中での最大を求めます。
  * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
  * @param {number} shortestLag 最も短い拍の間隔（フレーム数）。
  * @param {number} longestLag 最も長い拍の間隔（フレーム数）。
@@ -294,7 +312,8 @@ function strongestPeriodicity(tempogram, shortestLag, longestLag) {
  * @param {number} framesPerSecond 1秒あたりのフレーム数。
  * @param {number} shortestLag 求める最も短いずらし幅（フレーム数）。
  * @param {number} longestLag 求める最も長いずらし幅（フレーム数）。区間の長さ未満に切り詰めます。
- * @returns {Promise<{correlations:Float64Array,longestComputedLag:number}>} ずらし幅ごとの平均と、実際に求めた最も長いずらし幅。
+ * @returns {Promise<{correlations:Float64Array,longestComputedLag:number,windowCount:number}>} ずらし幅ごとの平均と、
+ * 実際に求めた最も長いずらし幅と、平均した（音のある）区間の数。
  * 全区間に音が無い時は、平均はすべて 0（周期性が無い）。
  */
 async function averagedAutocorrelation(envelope, framesPerSecond, shortestLag, longestLag) {
@@ -304,6 +323,7 @@ async function averagedAutocorrelation(envelope, framesPerSecond, shortestLag, l
   const correlations = new Float64Array(longestComputedLag + 1);
   const windowValues = new Float32Array(windowLength);
   let zeroLagSum = 0;
+  let windowCount = 0;
   for (let windowStart = 0; windowStart + windowLength <= envelope.length; windowStart += windowHop) {
     windowValues.set(envelope.subarray(windowStart, windowStart + windowLength));
     subtractMean(windowValues);
@@ -313,6 +333,7 @@ async function averagedAutocorrelation(envelope, framesPerSecond, shortestLag, l
         correlations[lag] += autocorrelation(windowValues, lag);
       }
       zeroLagSum += zeroLagCorrelation;
+      windowCount++;
     }
     // 1区間の計算は数 ms かかるため、区間ごとに処理を譲り、HTTP や WebSocket の応答を止めない。
     await new Promise((resolve) => setImmediate(resolve));
@@ -322,7 +343,7 @@ async function averagedAutocorrelation(envelope, framesPerSecond, shortestLag, l
       correlations[lag] /= zeroLagSum;
     }
   }
-  return { correlations, longestComputedLag };
+  return { correlations, longestComputedLag, windowCount };
 }
 
 /**
@@ -621,6 +642,7 @@ export {
   estimateBpm,
   pcmFromBuffer,
   refineLag,
+  requiredPeriodicity,
   strongestPeriodicity,
   supportedBeatLag,
 };
