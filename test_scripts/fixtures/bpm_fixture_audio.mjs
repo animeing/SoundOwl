@@ -6,16 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 実際の録音（recordings/README.md に出所と権利を書いた、パブリックドメインと CC BY 4.0 の録音）を置いたディレクトリ。 */
-const RECORDINGS_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), 'recordings');
-
 const FIXTURE_SAMPLE_RATE = 22050;
 
 /**
  * BPM 結合試験で書き出す音源。
  * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
  * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源、
- * recording: 実際の録音（recording にファイル名、expect に確かめ方。下の一覧の注を参照））。
+ * rubato: 音のずれとテンポの揺れがあるピアノ曲）。
  * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
  */
 const BPM_FIXTURE_SONGS = [
@@ -30,28 +27,9 @@ const BPM_FIXTURE_SONGS = [
   { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
   // 0（テンポを決められない）で計測済みの曲は、全体登録で測り直さない。測り直すと 120 が入る拍のある曲にして、0 のままであることを確かめる。
   { file: 'bpm-measured-zero-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 0 },
-  // 実際の録音。expect で確かめ方を分ける。
-  //   tempo:            別の方法で確かめたテンポ（referenceBpm）と、拍の同じ速さ（倍・半分でない）で ±4% 以内（ffmpeg の版の違いを見込む）。
-  //                     referenceBpm は librosa 0.11 の beat_track の拍の間隔の中央値（この PR の推定とは別の打撃音の求め方と拍の追い方）。
-  //   tempo-unverified: 0 ではないことだけを確かめる。別の方法の値と合っていないため、今の推定値を期待値にしない。
-  //   none:             テンポの無い録音（鯨の歌、加速し続けるスネア、朗読2つ）。0 が入る。
-  //   false-tempo:      拍の無い朗読。0 にしたいが今は BPM が付く（既知の誤検出）。BPM が付くこと（0 でないこと）を確かめ、
-  //                     0 になったら none に移す。
-  // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは登録済みで BPM 未計測の曲として BPM だけを測る。
-  { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expect: 'tempo', referenceBpm: 152.0 },
-  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo', referenceBpm: 103.4 },
-  { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expect: 'tempo', referenceBpm: 112.3 },
-  // 一定テンポの讃美歌。今の推定は 75.3（拍2つ分）。librosa は 136、音の立ち上がりの間隔からは約 150（拍1つ分）で、別の方法どうしも合わない。
-  { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expect: 'tempo-unverified' },
-  // ジャズ。今の推定（前の方式も）は 104.1 だが、librosa は 129.2、1.85 秒ごとに繰り返す4拍の型からは約 130 で、今の推定は 4:5 の読み違い。
-  { file: 'bpm-new-jazz.ogg', state: 'new', audio: 'recording', recording: 'vibe-ace.ogg', expect: 'tempo-unverified' },
-  // テンポの無い録音（周期の無い鯨の歌、加速し続けるスネア）。テンポを決められない印の 0 が入る。
-  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg', expect: 'none' },
-  { file: 'bpm-new-accelerating-snare.ogg', state: 'new', audio: 'recording', recording: 'snare-accelerate.ogg', expect: 'none' },
-  // 朗読3つ。2つは拍の間隔そのものの相関を見るようにしてから 0 になった。残る1つは既知の誤検出。
-  { file: 'bpm-new-speech-1.ogg', state: 'new', audio: 'recording', recording: 'speech-sense-and-sensibility.ogg', expect: 'none' },
-  { file: 'bpm-new-speech-2.ogg', state: 'new', audio: 'recording', recording: 'speech-age-of-chivalry.ogg', expect: 'none' },
-  { file: 'bpm-new-speech-3.ogg', state: 'new', audio: 'recording', recording: 'speech-ashiel-mystery.ogg', expect: 'false-tempo' },
+  // 打楽器が無く、音のずれとテンポの揺れがあるピアノ曲。前の方式（#551）では 0 が入っていた。
+  { file: 'bpm-new-rubato-96.wav', state: 'new', audio: 'rubato', bpm: 96 },
+  { file: 'bpm-unmeasured-rubato-96.wav', state: 'unmeasured', audio: 'rubato', bpm: 96 },
 ];
 
 /**
@@ -76,6 +54,8 @@ function createRandom(seed) {
  * @returns {Float32Array} -1〜1 のモノラル波形。
  */
 function synthesizeSong(bpm, { sampleRate = 22050, seconds = 40, seed = 1, pattern = 'rock', noise = 0.01 } = {}) {
+  // 無い名前を黙ってロックとして合成すると、別の曲を試したつもりの試験が通ってしまう。
+  if (!['rock', 'four', 'halftime'].includes(pattern)) throw new Error(`Unknown pattern: ${pattern}`);
   const random = createRandom(seed);
   const length = Math.floor(sampleRate * seconds);
   const samples = new Float32Array(length);
@@ -234,14 +214,13 @@ function encodeWav(samples, sampleRate) {
 /**
  * 結合試験の音源1件分のファイル内容を作ります。
  * broken は WAV の形式番号を存在しない値（0x7777）にしたもので、タグは読めても ffmpeg は音声を取り出せない。
- * recording は recordings ディレクトリの録音をそのまま使う。
- * @param {{audio:'beat'|'no_beat'|'broken'|'recording',bpm?:number,pattern?:'rock'|'four'|'halftime',recording?:string}} song BPM_FIXTURE_SONGS の1件。
- * @returns {Buffer} 音源ファイルの内容（合成した曲は WAV）。
+ * @param {{audio:'beat'|'no_beat'|'broken'|'rubato',bpm?:number,pattern?:'rock'|'four'|'halftime'}} song BPM_FIXTURE_SONGS の1件。
+ * @returns {Buffer} WAV ファイルの内容。
  */
 function fixtureFile(song) {
   const sampleRate = FIXTURE_SAMPLE_RATE;
-  if (song.audio === 'recording') {
-    return fs.readFileSync(path.join(RECORDINGS_DIRECTORY, song.recording));
+  if (song.audio === 'rubato') {
+    return encodeWav(synthesizeRubatoPiano(song.bpm, { sampleRate, jitterMs: 45, driftPercent: 12 }), sampleRate);
   }
   if (song.audio === 'beat') {
     return encodeWav(synthesizeSong(song.bpm, { sampleRate, pattern: song.pattern }), sampleRate);

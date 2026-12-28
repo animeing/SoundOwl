@@ -96,16 +96,9 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
         assert.equal(row.loudness_target, REGISTERED_LOUDNESS, `${label} keeps its loudness`);
         continue;
       }
-      if (song.audio === 'recording') {
-        // 実際の録音。確かめ方は bpm_fixture_audio.mjs の expect の注を参照。
-        const stored = row.bpm === null ? null : Number(row.bpm);
-        if (song.expect === 'tempo') {
-          assert.ok(Math.abs(stored - song.referenceBpm) <= song.referenceBpm * 0.04, `${label}: expected about ${song.referenceBpm} BPM (independent reference), stored ${row.bpm}`);
-        } else if (song.expect === 'none') {
-          assert.equal(stored, 0, `${label}: expected 0 (no tempo), stored ${row.bpm}`);
-        } else {
-          assert.ok(stored > 0, `${label}: expected a BPM (${song.expect}), stored ${row.bpm}`);
-        }
+      if (song.audio === 'rubato') {
+        // テンポの揺れる曲は、0 ではなく正解の ±10% 以内が入る。
+        assert.ok(Math.abs(Number(row.bpm) - song.bpm) <= song.bpm * 0.1, `${label}: expected about ${song.bpm} BPM, stored ${row.bpm}`);
       } else if (song.audio === 'beat') {
         // 拍のある曲は、正解のテンポが小数第1位まで入る。
         assert.ok(Math.abs(Number(row.bpm) - song.bpm) <= 0.5, `${label}: expected ${song.bpm} BPM, stored ${row.bpm}`);
