@@ -64,5 +64,37 @@
       "reference": "backend-node/test/bpm-remeasure.test.js、bpm-measurement.test.js、frontend/tests/bpm-remeasure.spec.mjs",
       "finding": "backend は網羅計測（bpmMeasurement.js を含む4ファイル）で命令・分岐とも 100%。画面の動きは Playwright（CI の画面チェック）で確かめる。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "どの曲が BPM 0 になったか分かるようにする",
+        "delivered": "設定の Registration and analysis に、BPM が 0 の曲を件数・曲名・ファイルパス付きで10曲ずつ出す一覧（検索・ページ送り）と、その API（GET /api/undetected_bpm_sounds）を足した。",
+        "evidence": "CI の Backend Contract（4b5e354、https://github.com/animeing/SoundOwl/actions/runs/52376446773/job/162005589255）の結合試験で、実際の DB の BPM 0 の曲が一覧と検索で返り、作り直した DB と列を後から足した DB の両方で成功した。単体テスト（bpm-remeasure.test.js）も成功。",
+        "status": "met"
+      },
+      {
+        "requested": "0 の曲は、画面のボタンで BPM を NULL に戻し、その曲だけ BPM を測り直す（起動時に黙って戻さない）",
+        "delivered": "行ごとの Re-measure と Re-measure all、その API（POST /api/bpm_remeasure）を足した。0 の曲だけを NULL に戻し、BPM だけのジョブを積む。起動時の処理は足していない。",
+        "evidence": "同じ CI の結合試験で、0 で保存した拍のある曲が測り直しで 120 になり音量は変わらず、0 でない曲は 404、まとめて測り直すとテンポの無い音は 0 に戻った。bpmMeasurement.js の網羅率 100%。",
+        "status": "met"
+      },
+      {
+        "requested": "画面の一覧と操作をテストで確かめる",
+        "delivered": "画面のテスト（bpm-remeasure.spec.mjs、5件）を足した。",
+        "evidence": "画面チェック CI は main 向けの PR でだけ動くため、このPRでは動かない。#599 へ取り込んだ後の #599 の CI で確かめる。フロントエンドのビルドはこのPRの CI で成功。",
+        "status": "partial"
+      }
+    ],
+    "review": {
+      "challenge": "利用者が気づかないうちに値が変わらないか、0 でない曲を巻き込まないか、測り直しで音量など他の値が変わらないか、DB 設定の変更中や失敗時に壊れた状態を残さないか、一覧の検索語が SQL の特殊文字で誤動作しないかを反証した。",
+      "finding": "戻す SQL は bpm = 0 の行だけを対象にし、0 でない曲は 404 で何も変えない。測り直しは BPM だけのジョブで、結合試験で音量が変わらないことを確かめた。DB 設定の変更中は 409、失敗は詳細を隠した 503。ジョブを積めなかった曲も NULL に戻るため、次の Sound Regist で測られる。 一覧の検索語は、LIKE の % や _ も文字として当てる（単体テストの「100%_x」）。",
+      "response": "ジョブを積めなかった曲が NULL のまま残る点は、次の登録で測られるため受け入れ、PR 本文と API の説明に書いた。",
+      "verified_against_source": "handlers.js、bpmMeasurement.js、soundCatalogRepository.js、metricsRepository.js、UndetectedBpmSoundList.vue と、4b5e354 の CI ログ（単体・網羅率・2種類の DB の結合試験）を照合した。"
+    },
+    "remaining": [
+      "画面のテスト（bpm-remeasure.spec.mjs）を、#599 へ取り込んだ後の #599 の CI で通す。"
+    ],
+    "application": "applied"
+  }
 }
