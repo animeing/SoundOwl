@@ -41,7 +41,7 @@
       "tradeoff": "重なったジョブは同じ値と版を2回保存するだけで、結果は変わらない。"
     }
   },
-  "costs": "bpm.js の推定の変更（ぼかし、区間ごとの自己相関の平均、倍数の間隔での判定）、bpm_version 列（schema SQL と起動時の ALTER）、updateBpm の版の保存と列が無い DB での戻り、needsBpmMeasurement の判定、単体テスト（ルバートのピアノ曲・加速するスネア・区間の計算・版の判定・保存・列の追加・全体登録）、結合試験への実際の録音2つ（パブリックドメイン、合わせて約 550 KB）と bpm_version の確認、CI の古い DB の再現への bpm_version の追加。",
+  "costs": "bpm.js の推定の変更（ぼかし、区間ごとの自己相関の平均、倍数の間隔での判定）、bpm_version 列（schema SQL と起動時の ALTER）、updateBpm の版の保存と列が無い DB での戻り、needsBpmMeasurement の判定、単体テスト（ルバートのピアノ曲・加速するスネア・区間の計算・版の判定・保存・列の追加・全体登録）、結合試験への実際の録音7つ（パブリックドメインと CC BY 4.0、合わせて約 1.4 MB）と bpm_version の確認、CI の古い DB の再現への bpm_version の追加。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "テンポのある曲が 0 になるのは、利用者が指摘したとおり不具合である。原因は計算の方法（ぼかさない列、2分全体で1回の自己相関、自己相関の絶対値での判定）が、人の演奏のずれやテンポの揺れに合っていないことで、公開の録音で再現した。librosa など一般のテンポ推定と同じく区間ごとの自己相関を平均し、列をぼかすことで、録音で 0 になっていた曲にテンポが入り、今まで値が出ていた録音の値は変わらなかった。白色雑音などに BPM が付く不利益は、テンポのある曲を 0 にする不具合より小さいと判断した。0 の曲を測り直すため、測った方式の版を列に残す。",
@@ -72,12 +72,12 @@
     {
       "kind": "test",
       "reference": "backend-node/test/bpm.test.js、bpm-measurement.test.js、registrar.test.js、sound-bpm-repository.test.js、sound-link-columns.test.js",
-      "finding": "新しい単体テストのうち8件が、変更前のコード（bpm.js・bpmMeasurement.js・soundCatalogRepository.js・soundOwlRepository.js・soundLinkColumns.js を main に戻した状態）で失敗し、変更後は全て成功する。BPM の網羅計測（bpm.js・soundLinkColumns.js・bpmMeasurement.js・audioWorker.js）は命令・分岐とも 100%。"
+      "finding": "新しい単体テストのうち8件が、変更前のコード（bpm.js・bpmMeasurement.js・soundCatalogRepository.js・soundOwlRepository.js・soundLinkColumns.js を main に戻した状態）で失敗し、変更後は全て成功する。打楽器の無いピアノ曲をテンポ 3 × 音のずれ 3 × テンポの揺れ 3 の27通りで推定し、どれも null にならず許容範囲に入ることも確かめる（前の方式は1通りを null、1通りを範囲外にした）。BPM の網羅計測（bpm.js・soundLinkColumns.js・bpmMeasurement.js・audioWorker.js）は命令・分岐とも 100%。"
     },
     {
       "kind": "test",
       "reference": "backend-node/integration/bpm.test.mjs、.github/workflows/backend-contract.yml",
-      "finding": "結合試験に、前の方式で 0 として登録済みのブラームスの録音（全体登録で測り直して 0 ではない値が入る）と、新しく登録する鯨の歌（0 が入る）を足し、bpm_version の値と列の定義を、作り直した DB と列を後から足した DB の両方で確かめる。"
+      "finding": "結合試験に実際の録音7つ（パブリックドメインと CC BY 4.0）を足した。前の方式で 0 として登録済みのブラームスと、テンポを揺らした讃美歌は全体登録で測り直して推定値の ±4% 以内、新しく登録する一定テンポの讃美歌・ジャズ・管弦楽も ±4% 以内、鯨の歌と加速するスネアは 0 が入ることと、bpm_version の値と列の定義を、作り直した DB と列を後から足した DB の両方で確かめる。前の方式では、このうち3つのテンポのある録音が 0 になる。"
     }
   ]
 }

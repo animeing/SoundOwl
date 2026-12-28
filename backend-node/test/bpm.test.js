@@ -75,6 +75,26 @@ test('estimateBpm: 拍を刻む打楽器の無い、テンポの揺れるピア�
   }
 });
 
+test('estimateBpm: 打楽器の無いピアノ曲を、テンポ 70/100/140 × 音のずれ 0/20/40 ms × テンポの揺れ 0/8/15% の全組み合わせ → どれも null ではなく、正解か倍・半分の許容範囲内', { timeout: 180_000 }, async () => {
+  // テンポのある曲を 0（テンポを決められない）にする不具合の再発を、演奏のずれとテンポの揺れの組み合わせで確かめる。
+  // 前の方式は、このうちテンポ 140・ずれ 40 ms・揺れ 8% を null にしていた。
+  // テンポは倍・半分のどちらで読んでもよい（PRIOR_CENTER_BPM の重みで選ぶため）。許容範囲は、テンポの揺れ幅（最小 3%）。
+  const failures = [];
+  for (const bpm of [70, 100, 140]) {
+    for (const jitterMs of [0, 20, 40]) {
+      for (const driftPercent of [0, 8, 15]) {
+        const song = synthesizeRubatoPiano(bpm, { sampleRate: RATE, seconds: 40, jitterMs, driftPercent, seed: bpm + jitterMs + driftPercent });
+        const estimated = await estimateBpm(song, RATE);
+        const tolerance = Math.max(3, driftPercent) / 100;
+        const withinTolerance = estimated !== null
+          && [0.5, 1, 2].some((multiple) => Math.abs(estimated - bpm * multiple) <= bpm * multiple * tolerance);
+        if (!withinTolerance) failures.push(`${bpm} BPM, ${jitterMs} ms, ${driftPercent}% → ${estimated}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
 test('averagedAutocorrelation・strongestPeriodicity: 音の無い列 → 区間を数えず周期性 0、区間より長い倍数の間隔は使わない', async () => {
   // 全区間に音が無い（平均を引くと0）列は、どの区間も数えず、周期性はすべて0のまま。
   const silent = await averagedAutocorrelation(new Float32Array(1000), 86, 20, 400);

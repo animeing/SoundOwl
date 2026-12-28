@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 実際の録音（recordings/README.md に出所と権利を書いた、パブリックドメインの2つ）を置いたディレクトリ。 */
+/** 実際の録音（recordings/README.md に出所と権利を書いた、パブリックドメインと CC BY 4.0 の録音）を置いたディレクトリ。 */
 const RECORDINGS_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), 'recordings');
 
 const FIXTURE_SAMPLE_RATE = 22050;
@@ -15,7 +15,7 @@ const FIXTURE_SAMPLE_RATE = 22050;
  * BPM 結合試験で書き出す音源。
  * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
  * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源、
- * recording: 実際の録音（recording にファイル名、hasTempo にテンポがあるか））。
+ * recording: 実際の録音（recording にファイル名、expectedBpm に今の方式の推定値。テンポの無い録音は expectedBpm が無い））。
  * state の undetected は、前の方式（#551）で「テンポを決められない（0）」とされた登録済みの曲（bpm が 0、bpm_version が NULL）。
  * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
  */
@@ -29,10 +29,16 @@ const BPM_FIXTURE_SONGS = [
   { file: 'bpm-measured-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 77 },
   { file: 'bpm-measured-no-beat.wav', state: 'measured', audio: 'no_beat', storedBpm: 0 },
   { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
-  // 前の方式で 0 になっていたテンポのある録音（弦楽合奏、テンポが揺れる）。全体登録で測り直し、0 ではないテンポが入る。
-  { file: 'bpm-undetected-brahms.ogg', state: 'undetected', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', hasTempo: true },
-  // 周期の無い鯨の声の録音。テンポを決められない印の 0 が入る。
-  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg', hasTempo: false },
+  // 実際の録音。テンポのある録音は、0 ではなく expectedBpm の ±4% 以内（ffmpeg の版の違いを見込む）が入ることを確かめる。
+  // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは前の方式で 0 にした登録済みの曲として測り直す。
+  { file: 'bpm-undetected-brahms.ogg', state: 'undetected', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expectedBpm: 151.4 },
+  { file: 'bpm-undetected-chorale-tempo.ogg', state: 'undetected', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expectedBpm: 105.2 },
+  { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expectedBpm: 75.3 },
+  { file: 'bpm-new-jazz.ogg', state: 'new', audio: 'recording', recording: 'vibe-ace.ogg', expectedBpm: 104.1 },
+  { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expectedBpm: 111.5 },
+  // テンポの無い録音（周期の無い鯨の歌、加速し続けるスネア）。テンポを決められない印の 0 が入る。
+  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg' },
+  { file: 'bpm-new-accelerating-snare.ogg', state: 'new', audio: 'recording', recording: 'snare-accelerate.ogg' },
 ];
 
 /**
