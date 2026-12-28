@@ -210,12 +210,22 @@ for (const screen of SCREENS) {
   });
 }
 
-test('the playing list in the footer keeps long names beside the image and inside the row', async ({ page }, testInfo) => {
+test('the footer and its playing list keep long names inside the screen', async ({ page }, testInfo) => {
   await openRoute(page, testInfo, '/search?SearchWord=Synthetic');
   const searchRows = page.locator('.audio-list > button.audio-item');
   await expect(searchRows).toHaveCount(TRACKS.length);
-  // 検索結果の曲を押すと、検索結果が再生の順番になる。
-  await searchRows.first().click();
+  // 検索結果の曲を押すと、検索結果が再生の順番になる。名前がすべて長い曲を押して、フッターにも長い名前を出す。
+  await searchRows.nth(3).click();
+  await expect(page.locator('.track-info .audio-title').first()).toContainText(UNBROKEN_NAME);
+  // フッターの曲名・アーティスト名・アルバム名は、長くても画面の幅からはみ出さない（流れる文字で見せる）。
+  const footerOverflow = await page.locator('.track-info .audio-title').evaluateAll((titles) => {
+    const viewportWidth = document.documentElement.clientWidth;
+    return titles
+      .map((title) => title.getBoundingClientRect())
+      .filter((box) => box.width > 0 && (box.right > viewportWidth + 1 || box.left < -1))
+      .map((box) => `${Math.round(box.left)}-${Math.round(box.right)} in 0-${viewportWidth}`);
+  });
+  expect(footerOverflow).toEqual([]);
   await page.locator('.control-button', { has: page.locator('.mdi-playlist-music') }).first().click();
   const rows = page.locator('#current-audio-list button.draggable-item');
   await expect(rows).toHaveCount(TRACKS.length);

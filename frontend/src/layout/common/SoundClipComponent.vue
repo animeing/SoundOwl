@@ -8,7 +8,7 @@
     <v-card
       color="grey-darken-3"
     >
-      <v-row :class="['sound-clip-container', { 'small-height': isSmallHeight }]" align="center" justify="start" no-gutters>
+      <v-row :class="['sound-clip-container', 'flex-nowrap', { 'small-height': isSmallHeight }]" align="center" justify="start" no-gutters>
         <v-col cols="auto" class="album">
           <v-img
             :src="createImageSrc(soundClip.albumKey)"
@@ -29,7 +29,7 @@
             <template #activator="{ props }">
               <div
                 v-bind="props"
-                class="audio-title"
+                class="audio-title text-break"
                 :title="soundClip.title"
               >
                 {{ soundClip.title }}
@@ -198,6 +198,11 @@ export default defineComponent({
   height: 100%;
   flex: 1;
   gap: 4px;
+  /*
+   * 名前の欄を画像の右の残りの幅まで縮める。既定（min-width: auto）では長いチップの幅より狭くならず、
+   * 欄ごと画像の下へ回り込んで行からはみ出す。Vuetify には min-width: 0 にするクラスが無いため、ここで書く。
+   */
+  min-width: 0;
 }
 
 .sound-clip-container.small-height .layout-box {
@@ -228,9 +233,5 @@ export default defineComponent({
 /* 並びは Vuetify のクラス（縦並び）で指定し、チップが行の幅を超えないようにだけここで決める。 */
 .name-chips {
   max-width: 100%;
-}
-.sound-clip-container {
-  display: flex;
-  flex-wrap: wrap;
 }
 </style>

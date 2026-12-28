@@ -19,7 +19,7 @@
         </div>
         <div class="layout-box">
             <p
-                class="audio-title"
+                class="audio-title text-break"
                 :data-hint="playlist.play_list">
                 {{ playlist.play_list }}
             </p>
@@ -77,5 +77,12 @@ export default {
   .album {
     width: 99px;
   }
+}
+/*
+ * 名前の欄を画像の右の残りの幅まで縮める。既定（min-width: auto）では長い名前の幅より狭くならず、
+ * 行の幅からはみ出す。Vuetify には min-width: 0 にするクラスが無いため、ここで書く。
+ */
+.layout-box {
+  min-width: 0;
 }
 </style>
