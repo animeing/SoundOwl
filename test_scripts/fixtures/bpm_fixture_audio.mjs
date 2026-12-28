@@ -16,8 +16,6 @@ const FIXTURE_SAMPLE_RATE = 22050;
  * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
  * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源、
  * recording: 実際の録音（recording にファイル名、expectedBpm に今の方式の推定値。テンポの無い録音は expectedBpm が無い））。
- * state の undetected は、前の方式（#551）で「テンポを決められない（0）」とされた登録済みの曲（bpm が 0、bpm_version が NULL）、
- * current は、今の方式で 0 とされた登録済みの曲（bpm が 0、bpm_version が 2）。
  * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
  */
 const BPM_FIXTURE_SONGS = [
@@ -30,12 +28,12 @@ const BPM_FIXTURE_SONGS = [
   { file: 'bpm-measured-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 77 },
   { file: 'bpm-measured-no-beat.wav', state: 'measured', audio: 'no_beat', storedBpm: 0 },
   { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
-  // 今の方式で 0 にした登録済みの曲は、全体登録のたびに測り直さない。測り直すと 120 が入る拍のある曲にして、0 のままであることを確かめる。
-  { file: 'bpm-current-zero-beat-120.wav', state: 'current', audio: 'beat', bpm: 120, pattern: 'rock' },
+  // 0（テンポを決められない）で計測済みの曲は、全体登録で測り直さない。測り直すと 120 が入る拍のある曲にして、0 のままであることを確かめる。
+  { file: 'bpm-measured-zero-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 0 },
   // 実際の録音。テンポのある録音は、0 ではなく expectedBpm の ±4% 以内（ffmpeg の版の違いを見込む）が入ることを確かめる。
-  // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは前の方式で 0 にした登録済みの曲として測り直す。
-  { file: 'bpm-undetected-brahms.ogg', state: 'undetected', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expectedBpm: 151.4 },
-  { file: 'bpm-undetected-chorale-tempo.ogg', state: 'undetected', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expectedBpm: 105.2 },
+  // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは登録済みで BPM 未計測の曲として BPM だけを測る。
+  { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expectedBpm: 151.4 },
+  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expectedBpm: 105.2 },
   { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expectedBpm: 75.3 },
   { file: 'bpm-new-jazz.ogg', state: 'new', audio: 'recording', recording: 'vibe-ace.ogg', expectedBpm: 104.1 },
   { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expectedBpm: 111.5 },

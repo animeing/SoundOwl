@@ -5,7 +5,7 @@ import { measureBpm } from './bpmMeasurement.js';
  * @typedef {object} AudioAnalysisJob
  * @property {string} file_path 解析する音声ファイルのパス。
  * @property {string} hash 曲の sound_hash。
- * @property {boolean} [bpm_only] true の時は、登録済みで BPM が未計測（または前の方式で 0）の曲として、音量は測り直さず BPM だけを測る。
+ * @property {boolean} [bpm_only] true の時は、登録済みで BPM が未計測の曲として、音量は測り直さず BPM だけを測る。
  */
 
 /**
@@ -35,7 +35,7 @@ import { measureBpm } from './bpmMeasurement.js';
  * @typedef {object} AudioAnalysisSoundStore
  * @property {(soundHash:string)=>Promise<{sound_hash:string,data_link:string}|null>} findSoundByHash sound_hash の曲を取得する。無ければ null。
  * @property {(soundHash:string,meanVolume:number)=>Promise<void>} updateLoudness 平均音量（loudness_target）を保存する。
- * @property {(soundHash:string,bpm:number,version:number)=>Promise<void>} [updateBpm] BPM と測った方式の版を保存する。analyzeBpm を渡す時に必要。
+ * @property {(soundHash:string,bpm:number)=>Promise<void>} [updateBpm] BPM を保存する。analyzeBpm を渡す時に必要。
  */
 
 /**

@@ -62,7 +62,7 @@ class SoundRegistrar {
 
   /**
    * 音楽ディレクトリを再帰走査し、未登録の音源ファイルを登録します。
-   * 登録済みで BPM が未計測の曲と、前の方式で BPM を 0（テンポを決められない）にした曲には、BPM だけを測る解析を積みます。
+   * 登録済みで BPM が未計測の曲には、BPM だけを測る解析を積みます。
    * @param {string} rootDirectory 走査を開始する音楽ディレクトリ。
    * @param {string[]} [exclusionPaths=[]] 走査対象から除外するパス正規表現文字列。
    * @returns {Promise<{count:number,failedCount:number,failures:Array<{target:string,reason:string}>}> 曲総数と今回処理できなかった音源。
@@ -102,7 +102,7 @@ class SoundRegistrar {
           failures.push({ target: file, reason });
         }
       } else if (needsBpmMeasurement(existing)) {
-        // 登録済みでも BPM が未計測（bpm 列を足す前に登録した曲など）か、前の方式で 0 にした曲なら、BPM だけを測る解析を積む。
+        // 登録済みでも BPM が未計測（bpm 列を足す前に登録した曲など）なら、BPM だけを測る解析を積む。
         await queueBpmMeasurement(this.redis, existing);
       }
     }

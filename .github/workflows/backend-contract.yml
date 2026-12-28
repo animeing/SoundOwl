@@ -134,8 +134,8 @@ jobs:
 
       - name: Reproduce a database created before the bpm column
         run: |
-          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm_version, DROP COLUMN bpm"
-          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME IN ('bpm', 'bpm_version')")" = 0
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = 0
 
       - name: "Reproduce a database created before the #475 query indexes"
         run: |
@@ -188,7 +188,6 @@ jobs:
       - name: Verify backend added the bpm column to the existing database
         run: |
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
-          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(REPLACE(COLUMN_TYPE, 'tinyint(3)', 'tinyint'), ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm_version'")" = "tinyint unsigned:YES:NULL"
 
       - name: Verify the DB event removes play history older than one year
         run: |
@@ -268,7 +267,7 @@ jobs:
 
       - name: Reproduce an existing database whose bpm column the backend adds on startup
         run: |
-          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm_version, DROP COLUMN bpm"
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
           docker compose restart backend
           for i in {1..60}; do
             if curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null; then

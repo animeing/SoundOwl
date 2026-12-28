@@ -2,7 +2,7 @@
 // 曲の状態（未登録・登録済みで未計測・登録済みで計測済み）× 音源（拍あり・拍の無い持続音・解析できない音源）の全組み合わせと、
 // 実際の録音（前の方式で 0 になっていたテンポの揺れる弦楽合奏、周期の無い鯨の歌）を、1回の全体登録で確かめる。DB は CI（backend-contract.yml）で2種類用意し、それぞれで1回ずつ実行する。
 //   SOUNDOWL_BPM_DB=new      : スキーマ SQL で作り直した DB（bpm 列は CREATE TABLE で作られる）
-//   SOUNDOWL_BPM_DB=migrated : bpm・bpm_version 列の無い DB に、backend が起動時に列を足した DB
+//   SOUNDOWL_BPM_DB=migrated : bpm 列の無い DB に、backend が起動時に列を足した DB
 // 実行前に、試験用の音源を contract-fixture へ書き出し、シードを入れ直しておく。
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -17,8 +17,6 @@ const MUSIC_DIRECTORY = '/music/contract-fixture';
 const SEEDED_SONG_COUNT = 8;
 // 登録済みとして入れておく曲の音量。音量を測り直していないことを確かめるため、解析では出ない値にする。
 const REGISTERED_LOUDNESS = '-7.50';
-// 今の方式で BPM を測った曲に保存される版（backend-node/src/audio/bpm.js の BPM_ANALYSIS_VERSION）。
-const CURRENT_BPM_VERSION = 2;
 // 解析は 1 曲ずつ順に進むため、曲数に見合った待ち時間にする。
 const ANALYSIS_TIMEOUT_MS = 240_000;
 const AUDIO_QUEUES = ['queue:audio-processing', 'queue:audio-processing:processing'];
@@ -59,11 +57,6 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
       "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) AS definition FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'",
     );
     assert.equal(column?.definition, 'decimal(5,1):YES:NULL');
-    // BPM を測った方式の版の列も、NULL 既定の符号なし tinyint。
-    const [[versionColumn]] = await pool.query(
-      "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) AS definition FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm_version'",
-    );
-    assert.match(versionColumn?.definition ?? '', /^tinyint(\(3\))? unsigned:YES:NULL$/);
 
     // シードの8曲は BPM 列ができる前に登録された曲と同じく、BPM が空（未計測）の1秒の単音。
     const [seeded] = await pool.query('SELECT sound_hash, loudness_target, bpm FROM sound_link ORDER BY sound_hash');
@@ -71,18 +64,11 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
     assert.ok(seeded.every((row) => row.bpm === null));
 
     // 登録済みの曲を入れておく。未計測は bpm を NULL、計測済みは解析では出ない値にして、測り直されないことを確かめる。
-    // 前の方式で 0 にした曲（undetected）は bpm を 0、bpm_version を NULL にする（列を足す前に測った曲と同じ）。
-    // 今の方式で 0 にした曲（current）は bpm を 0、bpm_version を今の版にする。
-    const storedBpm = { unmeasured: null, undetected: 0, current: 0 };
     for (const song of BPM_FIXTURE_SONGS.filter((fixture) => fixture.state !== 'new')) {
       await pool.query(
-        `INSERT INTO sound_link (sound_hash, add_time, title, play_count, data_link, loudness_target, bpm, bpm_version)
-         VALUES (?, '2026-05-10 10:00:00', ?, 0, ?, ?, ?, ?)`,
-        [
-          soundHash(fixturePath(song)), song.file, fixturePath(song), REGISTERED_LOUDNESS,
-          song.state === 'measured' ? song.storedBpm : storedBpm[song.state],
-          song.state === 'current' ? CURRENT_BPM_VERSION : null,
-        ],
+        `INSERT INTO sound_link (sound_hash, add_time, title, play_count, data_link, loudness_target, bpm)
+         VALUES (?, '2026-05-10 10:00:00', ?, 0, ?, ?, ?)`,
+        [soundHash(fixturePath(song)), song.file, fixturePath(song), REGISTERED_LOUDNESS, song.state === 'measured' ? song.storedBpm : null],
       );
     }
     await pool.query("DELETE FROM registration_failures WHERE target LIKE '/music/contract-fixture/bpm-%'");
@@ -92,7 +78,7 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
     assert.deepEqual(await response.json(), { count: SEEDED_SONG_COUNT + BPM_FIXTURE_SONGS.length, failedCount: 0, failures: [] });
     await waitForAnalysisQueue(redis);
 
-    const [rows] = await pool.query('SELECT sound_hash, title, loudness_target, bpm, bpm_version FROM sound_link');
+    const [rows] = await pool.query('SELECT sound_hash, title, loudness_target, bpm FROM sound_link');
     const byHash = new Map(rows.map((row) => [row.sound_hash, row]));
     const [failureRows] = await pool.query('SELECT step, target FROM registration_failures');
     const failures = failureRows.map((row) => `${row.step}:${row.target}`);
@@ -105,17 +91,8 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
       assert.ok(!failures.includes(`1:${fixturePath(song)}`), `${label} has no registration failure`);
 
       if (song.state === 'measured') {
-        // 計測済みの曲は測り直さない。音量もそのまま。前の方式で 0 にした曲（storedBpm が 0）だけは測り直し、
-        // 拍の無い持続音なので今の方式でも 0 が入り、版が記録される。
+        // 計測済みの曲は、0（テンポを決められない）を含めて測り直さない。音量もそのまま。
         assert.equal(Number(row.bpm), song.storedBpm, `${label} keeps its stored BPM`);
-        assert.equal(row.bpm_version, song.storedBpm === 0 ? CURRENT_BPM_VERSION : null, `${label} BPM version`);
-        assert.equal(row.loudness_target, REGISTERED_LOUDNESS, `${label} keeps its loudness`);
-        continue;
-      }
-      if (song.state === 'current') {
-        // 今の方式で 0 にした曲は測り直さない（測り直すと拍のある曲なので 120 が入る）。版も音量もそのまま。
-        assert.equal(Number(row.bpm), 0, `${label} keeps BPM 0 without re-measuring`);
-        assert.equal(row.bpm_version, CURRENT_BPM_VERSION, `${label} keeps its BPM version`);
         assert.equal(row.loudness_target, REGISTERED_LOUDNESS, `${label} keeps its loudness`);
         continue;
       }
@@ -136,8 +113,6 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
         // 解析できない音源は未計測（NULL）のまま残り、次の全体登録で測り直す。
         assert.equal(row.bpm, null, `${label}: expected NULL (not measured), stored ${row.bpm}`);
       }
-      // 測れた曲には今の方式の版が入り、解析できない音源は NULL のまま。
-      assert.equal(row.bpm_version, song.audio === 'broken' ? null : CURRENT_BPM_VERSION, `${label} BPM version`);
       if (song.state === 'new') {
         if (song.audio === 'broken') {
           // 新しい曲で音声を取り出せない場合は、音量解析の失敗として記録される（BPM の失敗は記録しない）。
@@ -158,7 +133,6 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
     for (const seed of seeded) {
       const row = byHash.get(seed.sound_hash);
       assert.equal(Number(row.bpm), 0, `${seed.sound_hash} is too short for a tempo`);
-      assert.equal(row.bpm_version, CURRENT_BPM_VERSION, `${seed.sound_hash} BPM version`);
       assert.equal(row.loudness_target, seed.loudness_target, `${seed.sound_hash} loudness is kept`);
     }
   } finally {

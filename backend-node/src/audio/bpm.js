@@ -66,9 +66,6 @@ const PERIODICITY_HARMONICS = 4;
 // テンポを揺らした吹奏の讃美歌が 0.071 だったため（範囲は音質の違う2つのファイル）、その間で両側に約 1.5 倍の余裕を取った。
 // 曲を取りこぼさない側に寄せているため、白色雑音・不規則な雑音・朗読の声には BPM が付くことがある。
 const MIN_PERIODICITY = 0.04;
-// BPM を測った方式の版。sound_link.bpm_version に保存し、前の版で「テンポを決められない（0）」とした曲を測り直すのに使う。
-// 1 は #551 の方式（列が NULL の行）、2 はこの方式。
-const BPM_ANALYSIS_VERSION = 2;
 // ほぼ無音の音源はテンポ無しとする（-60 dBFS 相当）。
 const MIN_RMS = 0.001;
 // 拍の間隔を小数まで求め直す時に測る拍の数。長い周期で測るほど、1フレームの誤差の影響が小さくなる。
@@ -576,7 +573,6 @@ function rootMeanSquare(samples) {
 
 export {
   ANALYSIS_SAMPLE_RATE,
-  BPM_ANALYSIS_VERSION,
   MAX_ANALYSIS_SECONDS,
   analyzeBpm,
   averagedAutocorrelation,

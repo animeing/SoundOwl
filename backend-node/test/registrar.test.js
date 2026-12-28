@@ -369,32 +369,6 @@ test('SoundRegistrar 全体登録: 登録済み3曲（BPM 未計測・計測済�
   }
 });
 
-test('SoundRegistrar 全体登録: 前の方式で BPM 0 にした曲だけ測り直す（今の方式の 0・版の列が無い DB の 0 は測らない）', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-bpm-retry-'));
-  const files = ['old-zero', 'new-zero', 'no-version-column'].map((name) => path.join(root, `${name}.wav`).replaceAll('\\', '/'));
-  await Promise.all(files.map((file) => fs.writeFile(file, '')));
-  const [oldZero, newZero, noVersionColumn] = files;
-  const repo = fakeRepository();
-  // #551 の方式で「テンポを決められない」とした曲（bpm_version が NULL）。
-  repo.sounds.set('o', { sound_hash: 'o', data_link: oldZero, bpm: '0.0', bpm_version: null });
-  // 今の方式で測って 0 になった曲は、毎回の登録で測り直さない。
-  repo.sounds.set('w', { sound_hash: 'w', data_link: newZero, bpm: '0.0', bpm_version: 2 });
-  // bpm_version 列を足せなかった DB の行は、版が分からないため測り直さない。
-  repo.sounds.set('c', { sound_hash: 'c', data_link: noVersionColumn, bpm: '0.0' });
-  const jobs = [];
-  const registrar = new SoundRegistrar({
-    repository: repo,
-    redis: { enqueueAudioProcessing: async (job) => jobs.push(job) },
-    metadataReader: async () => assert.fail('registered sounds are not read again'),
-  });
-  try {
-    assert.deepEqual(await registrar.registerDirectory(root), { count: 3, failedCount: 0, failures: [] });
-    assert.deepEqual(jobs, [{ file_path: oldZero, hash: 'o', bpm_only: true }]);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
 test('SoundRegistrar 全体登録: BPM だけのジョブを積めない → 登録の失敗に数えず走査を続ける', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-bpm-queue-'));
   const unmeasured = path.join(root, 'unmeasured.wav').replaceAll('\\', '/');

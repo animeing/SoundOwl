@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { BPM_ANALYSIS_VERSION } from '../src/audio/bpm.js';
 import {
   UNDETECTED_BPM,
   bpmOnlyJob,
@@ -14,30 +13,29 @@ function recordingLogger() {
   return { errors, error: (...args) => errors.push(args) };
 }
 
-test('measureBpm: 解析が 128 BPM を返す → その曲の bpm に 128 と、測った方式の版（2）を保存し saved を返す', async () => {
+test('measureBpm: 解析が 128 BPM を返す → その曲の bpm に 128 を保存し saved を返す', async () => {
   const saved = [];
   const result = await measureBpm({
     analyzeBpm: async (filePath) => (filePath === '/music/a.flac' ? { bpm: 128 } : assert.fail(filePath)),
-    repository: { updateBpm: async (hash, bpm, version) => saved.push([hash, bpm, version]) },
+    repository: { updateBpm: async (hash, bpm) => saved.push([hash, bpm]) },
     filePath: '/music/a.flac',
     soundHash: 'h',
   });
   assert.deepEqual(result, { status: 'saved', bpm: 128 });
-  assert.equal(BPM_ANALYSIS_VERSION, 2);
-  assert.deepEqual(saved, [['h', 128, 2]]);
+  assert.deepEqual(saved, [['h', 128]]);
 });
 
 test('measureBpm: 解析が null（拍が無い）を返す → 未計測と区別する 0 を保存し、次の登録で測り直さない', async () => {
   const saved = [];
   const result = await measureBpm({
     analyzeBpm: async () => ({ bpm: null }),
-    repository: { updateBpm: async (hash, bpm, version) => saved.push([hash, bpm, version]) },
+    repository: { updateBpm: async (hash, bpm) => saved.push([hash, bpm]) },
     filePath: '/music/ambient.flac',
     soundHash: 'h',
   });
   assert.equal(UNDETECTED_BPM, 0);
   assert.deepEqual(result, { status: 'saved', bpm: 0 });
-  assert.deepEqual(saved, [['h', 0, BPM_ANALYSIS_VERSION]]);
+  assert.deepEqual(saved, [['h', 0]]);
 });
 
 test('measureBpm: 解析の失敗・保存の失敗 → 例外を投げず failed を返し、ログに出す（bpm は空のまま）', async () => {
@@ -80,16 +78,9 @@ test('measureBpm: ロガーを渡さずに失敗 → console.error にログを�
   assert.equal(errors.length, 1);
 });
 
-test('needsBpmMeasurement: 未計測の曲と、前の方式で 0 にした曲だけ true（計測済み・今の方式の 0・列の無い DB の行・行なしは false）', () => {
+test('needsBpmMeasurement: bpm が null の曲だけ true（計測済み・列の無い DB の行・行なしは false）', () => {
   assert.equal(needsBpmMeasurement({ bpm: null }), true);
-  assert.equal(needsBpmMeasurement({ bpm: null, bpm_version: null }), true);
-  assert.equal(needsBpmMeasurement({ bpm: '128.0', bpm_version: null }), false);
-  // #551 の方式（bpm_version が NULL か 1）で 0 にした曲は、テンポのある曲も含まれるため測り直す。
-  assert.equal(needsBpmMeasurement({ bpm: '0.0', bpm_version: null }), true);
-  assert.equal(needsBpmMeasurement({ bpm: '0.0', bpm_version: 1 }), true);
-  // 今の方式で 0 になった曲は、全体登録のたびに測り直さない。
-  assert.equal(needsBpmMeasurement({ bpm: '0.0', bpm_version: 2 }), false);
-  // bpm_version 列を足せなかった DB の行（bpm_version が undefined）は、版が分からないため測り直さない。
+  assert.equal(needsBpmMeasurement({ bpm: '128.0' }), false);
   assert.equal(needsBpmMeasurement({ bpm: '0.0' }), false);
   // 列がまだ無い DB の行（bpm が undefined）では測らない。保存先が無いため。
   assert.equal(needsBpmMeasurement({}), false);

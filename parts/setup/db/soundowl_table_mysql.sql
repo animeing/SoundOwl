@@ -109,7 +109,6 @@ CREATE TABLE `sound_link` (
   `data_link` varchar(4351) NOT NULL,
   `loudness_target` decimal(5,2) NOT NULL DEFAULT 0,
   `bpm` decimal(5,1) DEFAULT NULL,
-  `bpm_version` tinyint unsigned DEFAULT NULL,
   UNIQUE KEY `sound_hash` (`sound_hash`),
   KEY `play_count` (`play_count`),
   KEY `add_time` (`add_time`),
