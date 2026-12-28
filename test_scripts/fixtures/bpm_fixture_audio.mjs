@@ -34,8 +34,9 @@ const BPM_FIXTURE_SONGS = [
   //   tempo:            別の方法で確かめたテンポ（referenceBpm）と、拍の同じ速さ（倍・半分でない）で ±4% 以内（ffmpeg の版の違いを見込む）。
   //                     referenceBpm は librosa 0.11 の beat_track の拍の間隔の中央値（この PR の推定とは別の打撃音の求め方と拍の追い方）。
   //   tempo-unverified: 0 ではないことだけを確かめる。別の方法の値と合っていないため、今の推定値を期待値にしない。
-  //   none:             テンポの無い録音。0 が入る。
-  //   false-tempo:      拍の無い朗読。0 にしたいが今は BPM が付く（既知の誤検出）。増減を追うため、今の結果を確かめる。
+  //   none:             テンポの無い録音（鯨の歌、加速し続けるスネア、朗読2つ）。0 が入る。
+  //   false-tempo:      拍の無い朗読。0 にしたいが今は BPM が付く（既知の誤検出）。BPM が付くこと（0 でないこと）を確かめ、
+  //                     0 になったら none に移す。
   // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは登録済みで BPM 未計測の曲として BPM だけを測る。
   { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expect: 'tempo', referenceBpm: 152.0 },
   { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo', referenceBpm: 103.4 },
@@ -47,9 +48,9 @@ const BPM_FIXTURE_SONGS = [
   // テンポの無い録音（周期の無い鯨の歌、加速し続けるスネア）。テンポを決められない印の 0 が入る。
   { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg', expect: 'none' },
   { file: 'bpm-new-accelerating-snare.ogg', state: 'new', audio: 'recording', recording: 'snare-accelerate.ogg', expect: 'none' },
-  // 朗読3つ（既知の誤検出）。
-  { file: 'bpm-new-speech-1.ogg', state: 'new', audio: 'recording', recording: 'speech-sense-and-sensibility.ogg', expect: 'false-tempo' },
-  { file: 'bpm-new-speech-2.ogg', state: 'new', audio: 'recording', recording: 'speech-age-of-chivalry.ogg', expect: 'false-tempo' },
+  // 朗読3つ。2つは拍の間隔そのものの相関を見るようにしてから 0 になった。残る1つは既知の誤検出。
+  { file: 'bpm-new-speech-1.ogg', state: 'new', audio: 'recording', recording: 'speech-sense-and-sensibility.ogg', expect: 'none' },
+  { file: 'bpm-new-speech-2.ogg', state: 'new', audio: 'recording', recording: 'speech-age-of-chivalry.ogg', expect: 'none' },
   { file: 'bpm-new-speech-3.ogg', state: 'new', audio: 'recording', recording: 'speech-ashiel-mystery.ogg', expect: 'false-tempo' },
 ];
 
