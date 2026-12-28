@@ -60,4 +60,25 @@ async function queueBpmMeasurement(redis, sound, logger = console) {
   }
 }
 
-export { UNDETECTED_BPM, bpmOnlyJob, measureBpm, needsBpmMeasurement, queueBpmMeasurement };
+/**
+ * BPM が 0（テンポを決められなかった）の曲を測り直します。設定画面の測り直しのボタンから使います。
+ * 曲ごとに BPM を未計測（NULL）に戻してから、BPM だけを測るジョブを積みます。
+ * ジョブを積めなかった曲も NULL のまま残るため、次の全体登録で測られます。
+ * @param {{repository:{findSoundsWithUndetectedBpm:(soundHash:string|null)=>Promise<Array<{sound_hash:string,data_link:string}>>,
+ * clearUndetectedBpm:(soundHash:string)=>Promise<void>},redis:Parameters<typeof queueBpmMeasurement>[0],soundHash?:string|null,
+ * logger?:{error:(...messages:unknown[])=>void}}} options 保存先、解析キュー、1曲に絞る sound_hash（省略時は 0 の曲すべて）、ロガー。
+ * @returns {Promise<{count:number,queued:number}>} 未計測に戻した曲数と、そのうちジョブを積めた曲数。
+ */
+async function remeasureUndetectedBpm({ repository, redis, soundHash = null, logger = console }) {
+  const sounds = await repository.findSoundsWithUndetectedBpm(soundHash);
+  let queued = 0;
+  for (const sound of sounds) {
+    await repository.clearUndetectedBpm(sound.sound_hash);
+    if (await queueBpmMeasurement(redis, sound, logger)) {
+      queued++;
+    }
+  }
+  return { count: sounds.length, queued };
+}
+
+export { UNDETECTED_BPM, bpmOnlyJob, measureBpm, needsBpmMeasurement, queueBpmMeasurement, remeasureUndetectedBpm };

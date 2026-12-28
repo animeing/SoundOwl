@@ -356,6 +356,77 @@ paths:
                 properties:
                   count:
                     type: integer
+  /api/undetected_bpm_sounds:
+    get:
+      tags: [Sounds]
+      summary: List sounds whose BPM was measured as 0 (no tempo could be determined).
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 50, default: 25 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+          description: Matches the title or file path as plain text.
+      responses:
+        "200":
+          description: One page of sounds with a BPM of 0, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, sounds, limit, offset]
+                properties:
+                  total: { type: integer }
+                  sounds:
+                    type: array
+                    items:
+                      type: object
+                      required: [hash, title, path]
+                      properties:
+                        hash: { type: string }
+                        title: { type: string }
+                        path: { type: string }
+                  limit: { type: integer }
+                  offset: { type: integer }
+        "400": { description: Invalid parameters. }
+        "503": { description: The list could not be loaded. }
+  /api/bpm_remeasure:
+    post:
+      tags: [Sounds]
+      summary: Re-measure the BPM of sounds whose BPM is 0.
+      description: Sets the BPM back to unmeasured (NULL) and queues a BPM-only analysis job. Loudness is not re-measured. Send either hash or all=1.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                hash: { type: string, pattern: '^[0-9a-f]{40}$', description: sound_hash of one sound with a BPM of 0. }
+                all: { type: string, enum: ["1"], description: Re-measure every sound with a BPM of 0. }
+      responses:
+        "200":
+          description: Sounds set back to unmeasured (count) and the ones queued (queued). Sounds that could not be queued are measured by the next full registration.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count, queued]
+                properties:
+                  count: { type: integer }
+                  queued: { type: integer }
+        "400": { description: Neither or both of hash and all=1, or an invalid hash. }
+        "404": { description: The sound does not have a BPM of 0. }
+        "405": { description: Use POST. }
+        "409": { description: The DB settings are being changed. }
+        "503": { description: The BPM could not be reset or queued. }
   /api/action/sound_played:
     get:
       tags: [Sounds]

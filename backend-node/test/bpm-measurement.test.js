@@ -5,6 +5,7 @@ import {
   measureBpm,
   needsBpmMeasurement,
   queueBpmMeasurement,
+  remeasureUndetectedBpm,
 } from '../src/services/bpmMeasurement.js';
 
 /** console.error の代わりに呼び出しを記録する。 */
@@ -102,4 +103,47 @@ test('queueBpmMeasurement: キューに積めれば true、積めなければ例
   const logger = recordingLogger();
   assert.equal(await queueBpmMeasurement({ enqueueAudioProcessing: async () => { throw new Error('redis down'); } }, sound, logger), false);
   assert.equal(logger.errors.length, 1);
+});
+
+test('remeasureUndetectedBpm: BPM 0 の曲すべて → 1曲ずつ未計測に戻してから BPM だけのジョブを積み、曲数と積めた数を返す', async () => {
+  const steps = [];
+  const sounds = [{ sound_hash: 'a', data_link: '/music/a.flac' }, { sound_hash: 'b', data_link: '/music/b.flac' }];
+  const result = await remeasureUndetectedBpm({
+    repository: {
+      findSoundsWithUndetectedBpm: async (soundHash) => { steps.push(['find', soundHash]); return sounds; },
+      clearUndetectedBpm: async (soundHash) => steps.push(['clear', soundHash]),
+    },
+    redis: { enqueueAudioProcessing: async (job) => steps.push(['queue', job]) },
+  });
+  assert.deepEqual(result, { count: 2, queued: 2 });
+  assert.deepEqual(steps, [
+    ['find', null],
+    ['clear', 'a'], ['queue', { file_path: '/music/a.flac', hash: 'a', bpm_only: true }],
+    ['clear', 'b'], ['queue', { file_path: '/music/b.flac', hash: 'b', bpm_only: true }],
+  ]);
+});
+
+test('remeasureUndetectedBpm: 1曲を指定・ジョブを積めない → 未計測に戻したまま積めなかった数を除き、ログに出す', async () => {
+  const cleared = [];
+  const logger = recordingLogger();
+  const result = await remeasureUndetectedBpm({
+    repository: {
+      findSoundsWithUndetectedBpm: async (soundHash) => (soundHash === 'a' ? [{ sound_hash: 'a', data_link: '/music/a.flac' }] : assert.fail(soundHash)),
+      clearUndetectedBpm: async (soundHash) => cleared.push(soundHash),
+    },
+    redis: { enqueueAudioProcessing: async () => { throw new Error('redis down'); } },
+    soundHash: 'a',
+    logger,
+  });
+  assert.deepEqual(result, { count: 1, queued: 0 });
+  assert.deepEqual(cleared, ['a']);
+  assert.equal(logger.errors.length, 1);
+});
+
+test('remeasureUndetectedBpm: BPM 0 の曲が無い → 何も戻さず積まず、0件を返す', async () => {
+  const result = await remeasureUndetectedBpm({
+    repository: { findSoundsWithUndetectedBpm: async () => [], clearUndetectedBpm: async () => assert.fail('nothing to clear') },
+    redis: { enqueueAudioProcessing: async () => assert.fail('nothing to queue') },
+  });
+  assert.deepEqual(result, { count: 0, queued: 0 });
 });

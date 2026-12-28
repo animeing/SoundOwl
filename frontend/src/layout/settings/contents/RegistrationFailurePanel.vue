@@ -8,7 +8,7 @@
         </span>
       </v-expansion-panel-title>
       <v-expansion-panel-text>
-        <div class="registration-details" role="region" aria-label="Registration and analysis details">
+        <div class="registration-details d-flex flex-column ga-4" role="region" aria-label="Registration and analysis details">
           <div class="detail-sections" :class="{ 'has-two-sections': analysisGap > 0 }">
             <section class="failure-section" aria-labelledby="failure-heading">
               <h3 id="failure-heading" class="text-subtitle-1 font-weight-medium">Recorded file failures<span v-if="failureStatusReady && !loadError"> ({{ failureCount }})</span></h3>
@@ -47,6 +47,7 @@
             </section>
             <UnanalysedSoundList v-if="analysisGap > 0" ref="analysisList" />
           </div>
+          <UndetectedBpmSoundList ref="bpmList" />
         </div>
       </v-expansion-panel-text>
     </v-expansion-panel>
@@ -57,10 +58,11 @@
 import { BASE } from '../../../utilization/path';
 import FilePathDisplay from './FilePathDisplay.vue';
 import UnanalysedSoundList from './UnanalysedSoundList.vue';
+import UndetectedBpmSoundList from './UndetectedBpmSoundList.vue';
 
 export default {
   name: 'RegistrationFailurePanel',
-  components: { FilePathDisplay, UnanalysedSoundList },
+  components: { FilePathDisplay, UnanalysedSoundList, UndetectedBpmSoundList },
   props: {
     running: { type: Boolean, default: false },
     step1Running: { type: Boolean, default: false },
@@ -132,6 +134,7 @@ export default {
         if (this.failureStatusReady) this.refreshOnStatusUpdate();
         else this.refresh();
         if (this.$refs.analysisList && !this.$refs.analysisList.loading) this.refreshAnalysisList();
+        if (this.$refs.bpmList && !this.$refs.bpmList.loading) this.$refs.bpmList.refresh();
         this.$nextTick(() => this.$el.closest('.current-status-card')?.scrollIntoView({ block: 'start' }));
       }
     },

@@ -242,6 +242,29 @@ class SoundCatalogRepository {
   async updateBpm(soundHash, bpm) {
     await queryRows(this.db, 'UPDATE sound_link SET bpm = ? WHERE sound_hash = ?', [bpm, soundHash]);
   }
+
+  /**
+   * BPM が 0（テンポを決められなかった）の曲を取得する。測り直しの対象を選ぶために使う。
+   *
+   * @param {string|null} [soundHash=null] 1曲に絞る sound_hash。null の時は 0 の曲すべて。
+   * @returns {Promise<Array<{sound_hash:string,data_link:string}>>} 対象の曲。
+   */
+  async findSoundsWithUndetectedBpm(soundHash = null) {
+    return soundHash === null
+      ? queryRows(this.db, 'SELECT sound_hash, data_link FROM sound_link WHERE bpm = 0')
+      : queryRows(this.db, 'SELECT sound_hash, data_link FROM sound_link WHERE bpm = 0 AND sound_hash = ?', [soundHash]);
+  }
+
+  /**
+   * BPM が 0 の曲を未計測（NULL）に戻す。測り直しのジョブを積む前に戻し、積めなかった時も次の全体登録で測られるようにする。
+   * 0 以外の値の曲は変えない。
+   *
+   * @param {string} soundHash 音源hash。
+   * @returns {Promise<void>} 更新完了時にresolve。
+   */
+  async clearUndetectedBpm(soundHash) {
+    await queryRows(this.db, 'UPDATE sound_link SET bpm = NULL WHERE sound_hash = ? AND bpm = 0', [soundHash]);
+  }
 }
 
 /**
