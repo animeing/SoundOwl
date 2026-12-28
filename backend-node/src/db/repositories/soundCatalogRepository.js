@@ -1,5 +1,8 @@
 import { formatDateTime, mapSoundRecord, mimeFromPath, queryRows } from './common.js';
 
+/** 存在しない列を指定した時の MariaDB のエラー番号（ER_BAD_FIELD_ERROR）。 */
+const MYSQL_BAD_FIELD_ERRNO = 1054;
+
 /**
  * sound_linkを中心に、音源の検索・詳細・登録更新・再生回数・音量解析値を扱うDAO。
  */
@@ -233,14 +236,23 @@ class SoundCatalogRepository {
   }
 
   /**
-   * 音源のbpmを更新する。
+   * 音源のbpmと、測った方式の版（bpm_version）を更新する。
+   * bpm_version 列を足せなかった DB（列が無い：ER_BAD_FIELD_ERROR）では bpm だけを更新し、BPM の保存を止めない。
    *
    * @param {string} soundHash 音源hash。
    * @param {number} bpm 測ったテンポ。テンポを決められなかった曲は0。
+   * @param {number} version 測った方式の版（audio/bpm.js の BPM_ANALYSIS_VERSION）。
    * @returns {Promise<void>} 更新完了時にresolve。
    */
-  async updateBpm(soundHash, bpm) {
-    await queryRows(this.db, 'UPDATE sound_link SET bpm = ? WHERE sound_hash = ?', [bpm, soundHash]);
+  async updateBpm(soundHash, bpm, version) {
+    try {
+      await queryRows(this.db, 'UPDATE sound_link SET bpm = ?, bpm_version = ? WHERE sound_hash = ?', [bpm, version, soundHash]);
+    } catch (error) {
+      if (error?.errno !== MYSQL_BAD_FIELD_ERRNO) {
+        throw error;
+      }
+      await queryRows(this.db, 'UPDATE sound_link SET bpm = ? WHERE sound_hash = ?', [bpm, soundHash]);
+    }
   }
 }
 

@@ -6,7 +6,7 @@ import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
 import { ensurePlayHistoryRetention } from './db/playHistoryRetention.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureQueryIndexes } from './db/queryIndexes.js';
-import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
+import { ensureSoundLinkBpmColumn, ensureSoundLinkBpmVersionColumn } from './db/soundLinkColumns.js';
 import { ensureAlbumArtistColumn } from './db/albumColumns.js';
 import { createSchema, databaseHasData } from './db/schema.js';
 import { SoundOwlRepository } from './db/soundRepository.js';
@@ -83,6 +83,9 @@ async function buildRuntime(env = process.env) {
     // 曲のテンポを保存する bpm 列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
     // 列が足せなくても曲の再生・登録はできるため、保守は止めない（BPM の保存だけが失敗として記録される）。
     await ensureSoundLinkBpmColumn(db).catch((error) => console.error('sound_link bpm column maintenance failed:', error));
+    // BPM を測った方式の版を保存する列を足す。前の方式で 0（テンポを決められない）にした曲を、次の全体登録で測り直すため。
+    // 列が足せなくても BPM の保存は bpm 列だけで続く（0 の曲を測り直さないだけ）。
+    await ensureSoundLinkBpmVersionColumn(db).catch((error) => console.error('sound_link bpm_version column maintenance failed:', error));
     // 同名アルバムをアルバムアーティストで分けるため、album に album_artist 列を足す（#468）。既存のアルバムは NULL で始まる。
     // 列が足せなくても曲の登録はできるため、保守は止めない（アルバムアーティストを保存しないだけ）。
     await ensureAlbumArtistColumn(db).catch((error) => console.error('album album_artist column maintenance failed:', error));

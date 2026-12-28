@@ -6,12 +6,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** 実際の録音（recordings/README.md に出所と権利を書いた、パブリックドメインの2つ）を置いたディレクトリ。 */
+const RECORDINGS_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), 'recordings');
+
 const FIXTURE_SAMPLE_RATE = 22050;
 
 /**
  * BPM 結合試験で書き出す音源。
  * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
- * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源）。
+ * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源、
+ * recording: 実際の録音（recording にファイル名、hasTempo にテンポがあるか））。
+ * state の undetected は、前の方式（#551）で「テンポを決められない（0）」とされた登録済みの曲（bpm が 0、bpm_version が NULL）。
  * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
  */
 const BPM_FIXTURE_SONGS = [
@@ -24,6 +29,10 @@ const BPM_FIXTURE_SONGS = [
   { file: 'bpm-measured-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 77 },
   { file: 'bpm-measured-no-beat.wav', state: 'measured', audio: 'no_beat', storedBpm: 0 },
   { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
+  // 前の方式で 0 になっていたテンポのある録音（弦楽合奏、テンポが揺れる）。全体登録で測り直し、0 ではないテンポが入る。
+  { file: 'bpm-undetected-brahms.ogg', state: 'undetected', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', hasTempo: true },
+  // 周期の無い鯨の声の録音。テンポを決められない印の 0 が入る。
+  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg', hasTempo: false },
 ];
 
 /**
@@ -100,6 +109,65 @@ function synthesizeSong(bpm, { sampleRate = 22050, seconds = 40, seed = 1, patte
 }
 
 /**
+ * テンポの揺れる、拍を刻む打楽器の無いピアノ曲を合成します。毎拍の和音と8分の分散和音を、人の演奏のように拍ごとに少しずらし、
+ * テンポを周期的に揺らします（ルバート）。前の方式（#551）は、こうした曲の多くでテンポを決められず 0 にしていた。
+ * @param {number} bpm 揺れの中心のテンポ。
+ * @param {{sampleRate?:number,seconds?:number,seed?:number,jitterMs?:number,driftPercent?:number,driftSeconds?:number}} [options]
+ * jitterMs は音ごとのずれの標準偏差、driftPercent はテンポの揺れ幅、driftSeconds は揺れの周期。
+ * @returns {Float32Array} -1〜1 のモノラル波形。
+ */
+function synthesizeRubatoPiano(bpm, { sampleRate = 22050, seconds = 60, seed = 1, jitterMs = 25, driftPercent = 10, driftSeconds = 9 } = {}) {
+  const random = createRandom(seed);
+  const length = Math.floor(sampleRate * seconds);
+  const samples = new Float32Array(length);
+  const gaussian = () => Math.sqrt(-2 * Math.log(random() + 1e-12)) * Math.cos(2 * Math.PI * random());
+  const note = (start, frequency, level, decaySeconds) => {
+    const first = Math.floor(start * sampleRate);
+    for (let index = 0; index < sampleRate * decaySeconds * 3 && first + index < length; index += 1) {
+      if (first + index < 0) continue;
+      const time = index / sampleRate;
+      let value = 0;
+      for (let harmonic = 1; harmonic <= 5; harmonic += 1) value += Math.sin(2 * Math.PI * frequency * harmonic * time) / harmonic;
+      samples[first + index] += value * level * Math.min(1, time * 250) * Math.exp(-time / decaySeconds);
+    }
+  };
+  const chords = [[130.8, 164.8, 196], [110, 130.8, 164.8], [87.3, 110, 130.8], [98, 123.5, 146.8]];
+  let time = 0.5;
+  for (let eighth = 0; time < seconds; eighth += 1) {
+    const chord = chords[Math.floor(eighth / 8) % chords.length];
+    const played = time + (gaussian() * jitterMs) / 1000;
+    if (eighth % 2 === 0) {
+      for (const frequency of chord) note(played, frequency, 0.1, 0.8);
+    }
+    note(played, chord[eighth % 3] * 4, 0.12, 0.5);
+    const tempo = bpm * (1 + (driftPercent / 100) * Math.sin((2 * Math.PI * time) / driftSeconds));
+    time += 30 / tempo;
+  }
+  let peak = 0;
+  for (let index = 0; index < length; index += 1) peak = Math.max(peak, Math.abs(samples[index]));
+  for (let index = 0; index < length; index += 1) samples[index] = (samples[index] / peak) * 0.8;
+  return samples;
+}
+
+/**
+ * テンポが一定に定まらない（加速し続ける）スネアの連打を合成します。拍の間隔が毎拍変わるため、1つのテンポには決まらない。
+ * @param {{sampleRate?:number,seconds?:number,startBpm?:number,endBpm?:number,seed?:number}} [options] 始めと終わりのテンポ。
+ * @returns {Float32Array} -1〜1 のモノラル波形。
+ */
+function synthesizeAcceleratingSnare({ sampleRate = 22050, seconds = 30, startBpm = 60, endBpm = 240, seed = 5 } = {}) {
+  const random = createRandom(seed);
+  const samples = new Float32Array(Math.floor(sampleRate * seconds));
+  for (let time = 0.2; time < seconds;) {
+    const first = Math.floor(time * sampleRate);
+    for (let index = 0; index < sampleRate * 0.06 && first + index < samples.length; index += 1) {
+      samples[first + index] += (random() * 2 - 1) * 0.5 * Math.exp((-index / sampleRate) * 60);
+    }
+    time += 60 / (startBpm * (endBpm / startBpm) ** (time / seconds));
+  }
+  return samples;
+}
+
+/**
  * 拍の無い持続音（オルガンのように鳴り続ける和音）を合成します。音の立ち上がりも音量の揺れも無い。
  * @param {{sampleRate?:number,seconds?:number,frequencies?:number[]}} [options] 和音の周波数。
  * @returns {Float32Array} -1〜1 のモノラル波形。
@@ -147,11 +215,15 @@ function encodeWav(samples, sampleRate) {
 /**
  * 結合試験の音源1件分のファイル内容を作ります。
  * broken は WAV の形式番号を存在しない値（0x7777）にしたもので、タグは読めても ffmpeg は音声を取り出せない。
- * @param {{audio:'beat'|'no_beat'|'broken',bpm?:number,pattern?:'rock'|'four'|'halftime'}} song BPM_FIXTURE_SONGS の1件。
- * @returns {Buffer} WAV ファイルの内容。
+ * recording は recordings ディレクトリの録音をそのまま使う。
+ * @param {{audio:'beat'|'no_beat'|'broken'|'recording',bpm?:number,pattern?:'rock'|'four'|'halftime',recording?:string}} song BPM_FIXTURE_SONGS の1件。
+ * @returns {Buffer} 音源ファイルの内容（合成した曲は WAV）。
  */
 function fixtureFile(song) {
   const sampleRate = FIXTURE_SAMPLE_RATE;
+  if (song.audio === 'recording') {
+    return fs.readFileSync(path.join(RECORDINGS_DIRECTORY, song.recording));
+  }
   if (song.audio === 'beat') {
     return encodeWav(synthesizeSong(song.bpm, { sampleRate, pattern: song.pattern }), sampleRate);
   }
@@ -175,4 +247,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
 }
 
-export { BPM_FIXTURE_SONGS, createRandom, encodeWav, fixtureFile, synthesizeDrone, synthesizeSong };
+export {
+  BPM_FIXTURE_SONGS,
+  createRandom,
+  encodeWav,
+  fixtureFile,
+  synthesizeAcceleratingSnare,
+  synthesizeDrone,
+  synthesizeRubatoPiano,
+  synthesizeSong,
+};

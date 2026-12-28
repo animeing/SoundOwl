@@ -3,11 +3,18 @@ import {
   ANALYSIS_SAMPLE_RATE,
   MAX_ANALYSIS_SECONDS,
   analyzeBpm,
+  averagedAutocorrelation,
   estimateBpm,
   pcmFromBuffer,
   refineLag,
+  strongestPeriodicity,
 } from '../src/audio/bpm.js';
-import { createRandom, synthesizeDrone, synthesizeSong } from '../../test_scripts/fixtures/bpm_fixture_audio.mjs';
+import {
+  synthesizeAcceleratingSnare,
+  synthesizeDrone,
+  synthesizeRubatoPiano,
+  synthesizeSong,
+} from '../../test_scripts/fixtures/bpm_fixture_audio.mjs';
 
 const RATE = ANALYSIS_SAMPLE_RATE;
 // 合成曲の推定は1曲あたり約1秒かかり、網羅計測中はさらに遅くなるため、既定の5秒より長く待つ。
@@ -48,29 +55,37 @@ test('estimateBpm: 7 秒・55 BPM（4拍分の補正が入らない短い曲）�
   assert.ok(estimated > 0);
 });
 
-test('estimateBpm: 5 秒の曲・無音・直流・白色雑音・不規則な雑音の塊 → null（拍が無い）', SLOW, async () => {
-  const random = createRandom(7);
+test('estimateBpm: 5 秒の曲・無音・直流・加速し続けるスネア → null（テンポが無い）', SLOW, async () => {
   // 6秒に満たない音源。
   assert.equal(await estimateBpm(synthesizeSong(120, { sampleRate: RATE, seconds: 5 }), RATE), null);
   // 無音。
   assert.equal(await estimateBpm(new Float32Array(RATE * 20), RATE), null);
   // 一定の値（直流）は音量があっても変化が無い。
   assert.equal(await estimateBpm(new Float32Array(RATE * 20).fill(0.5), RATE), null);
-  // 白色雑音には拍の周期が無い。
-  assert.equal(await estimateBpm(Float32Array.from({ length: RATE * 30 }, () => (random() * 2 - 1) * 0.3), RATE), null);
-  // 不規則な間隔で鳴る雑音の塊は、音量は大きく揺れるが周期が無い。
-  const burstRandom = createRandom(3);
-  const bursts = new Float32Array(RATE * 30);
-  for (let position = 0; position < bursts.length;) {
-    const gap = Math.floor((0.05 + burstRandom() * 0.6) * RATE);
-    const length = Math.floor((0.02 + burstRandom() * 0.3) * RATE);
-    const level = 0.1 + burstRandom() * 0.5;
-    for (let index = 0; index < length && position + gap + index < bursts.length; index += 1) {
-      bursts[position + gap + index] = (burstRandom() * 2 - 1) * level;
-    }
-    position += gap + length;
+  // 拍の間隔が毎拍変わり（60 から 240 BPM へ加速し続ける）、1つのテンポに決まらない。
+  // テンポのある曲を取りこぼさない側に寄せたため、白色雑音や不規則な雑音の塊には BPM が付くことがある（bpm.js の MIN_PERIODICITY を参照）。
+  assert.equal(await estimateBpm(synthesizeAcceleratingSnare({ sampleRate: RATE }), RATE), null);
+});
+
+test('estimateBpm: 拍を刻む打楽器の無い、テンポの揺れるピアノ曲（96 BPM、ずれ 45 ms、揺れ ±12%）→ null ではなく 96 の ±10% 以内', SLOW, async () => {
+  // 前の方式（2分全体で1回の自己相関、ぼかし無し）は、この曲でテンポを決められず 0 を保存していた。
+  for (const seed of [1, 2]) {
+    const estimated = await estimateBpm(synthesizeRubatoPiano(96, { sampleRate: RATE, jitterMs: 45, driftPercent: 12, seed }), RATE);
+    assert.ok(estimated !== null && Math.abs(estimated - 96) <= 9.6, `seed ${seed}: expected about 96, got ${estimated}`);
   }
-  assert.equal(await estimateBpm(bursts, RATE), null);
+});
+
+test('averagedAutocorrelation・strongestPeriodicity: 音の無い列 → 区間を数えず周期性 0、区間より長い倍数の間隔は使わない', async () => {
+  // 全区間に音が無い（平均を引くと0）列は、どの区間も数えず、周期性はすべて0のまま。
+  const silent = await averagedAutocorrelation(new Float32Array(1000), 86, 20, 400);
+  assert.equal(silent.longestComputedLag, 400);
+  assert.equal(strongestPeriodicity(silent, 20, 100), 0);
+  // 区間（列全体の 60 フレーム）より長いずらし幅は求めず、倍数の間隔は求めた分だけで平均する。
+  const pulses = Float32Array.from({ length: 60 }, (_, index) => (index % 20 === 0 ? 1 : 0));
+  const short = await averagedAutocorrelation(pulses, 86, 10, 80);
+  assert.equal(short.longestComputedLag, 59);
+  // 20 フレームおきの山: 20・40 の間隔で強く、60・80 は区間を超えるため使わない。
+  assert.ok(strongestPeriodicity(short, 10, 30) > 0.5);
 });
 
 test('estimateBpm: 鳴り続ける和音・正弦波・のこぎり波 → null（持続音を拍と取り違えない）', SLOW, async () => {
