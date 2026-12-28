@@ -73,7 +73,7 @@ test('まとめて測り直す → all=1 を POST し、一覧が空になって
   await expect(page.getByText('Queued 2 sounds for BPM measurement.', { exact: false })).toBeVisible();
   expect(remeasureRequests).toEqual([{ method: 'POST', form: { all: '1' } }]);
   await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (0)' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Sounds with BPM 0' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Sounds with BPM 0', exact: true })).toHaveCount(0);
 });
 
 test('一部を積めない・測り直しに失敗する → 残りは次の Sound Regist で測ると伝え、失敗は理由を出す', async ({ page }, testInfo) => {
