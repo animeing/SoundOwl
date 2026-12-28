@@ -290,7 +290,7 @@ jobs:
 
       - name: Remove BPM fixture songs
         if: always()
-        run: rm -f test_scripts/fixtures/music/contract-fixture/bpm-*.wav test_scripts/fixtures/music/contract-fixture/bpm-*.ogg
+        run: rm -f test_scripts/fixtures/music/contract-fixture/bpm-*.wav
 
       - name: Restore fixture data for playlist browser-to-database tests
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql

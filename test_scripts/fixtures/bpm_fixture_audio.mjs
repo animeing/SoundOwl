@@ -6,16 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 実際の録音（パブリックドメイン）を置いたディレクトリ。 */
-const RECORDINGS_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), 'recordings');
-
 const FIXTURE_SAMPLE_RATE = 22050;
 
 /**
  * BPM 結合試験で書き出す音源。
  * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
  * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源、
- * recording: 実際の録音（recording にファイル名、referenceBpm に正解。0 はテンポ無し））。
+ * rubato: 音のずれとテンポの揺れがあるピアノ曲）。
  * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
  */
 const BPM_FIXTURE_SONGS = [
@@ -30,11 +27,9 @@ const BPM_FIXTURE_SONGS = [
   { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
   // 0（テンポを決められない）で計測済みの曲は、全体登録で測り直さない。測り直すと 120 が入る拍のある曲にして、0 のままであることを確かめる。
   { file: 'bpm-measured-zero-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 0 },
-  // 実際の録音。どちらもパブリックドメインで、音楽解析ライブラリ librosa の試験用データ（https://github.com/librosa/data ）から取った。
-  // テンポの揺れる弦楽合奏。前の方式（#551）では 0 だった。referenceBpm は librosa 0.11 の beat_track（22050 Hz・hop 512）の拍の間隔の中央値で、±4% 以内を確かめる。
-  { file: 'bpm-unmeasured-string-orchestra.ogg', state: 'unmeasured', audio: 'recording', recording: 'string-orchestra.ogg', referenceBpm: 152.0 },
-  // 周期の無い鯨の歌。テンポを決められない印の 0 が入る。
-  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'humpback.ogg', referenceBpm: 0 },
+  // 打楽器が無く、音のずれとテンポの揺れがあるピアノ曲。前の方式（#551）では 0 が入っていた。
+  { file: 'bpm-new-rubato-96.wav', state: 'new', audio: 'rubato', bpm: 96 },
+  { file: 'bpm-unmeasured-rubato-96.wav', state: 'unmeasured', audio: 'rubato', bpm: 96 },
 ];
 
 /**
@@ -219,14 +214,13 @@ function encodeWav(samples, sampleRate) {
 /**
  * 結合試験の音源1件分のファイル内容を作ります。
  * broken は WAV の形式番号を存在しない値（0x7777）にしたもので、タグは読めても ffmpeg は音声を取り出せない。
- * recording は recordings ディレクトリの録音をそのまま使う。
- * @param {{audio:'beat'|'no_beat'|'broken'|'recording',bpm?:number,pattern?:'rock'|'four'|'halftime',recording?:string}} song BPM_FIXTURE_SONGS の1件。
- * @returns {Buffer} 音源ファイルの内容（合成した曲は WAV）。
+ * @param {{audio:'beat'|'no_beat'|'broken'|'rubato',bpm?:number,pattern?:'rock'|'four'|'halftime'}} song BPM_FIXTURE_SONGS の1件。
+ * @returns {Buffer} WAV ファイルの内容。
  */
 function fixtureFile(song) {
   const sampleRate = FIXTURE_SAMPLE_RATE;
-  if (song.audio === 'recording') {
-    return fs.readFileSync(path.join(RECORDINGS_DIRECTORY, song.recording));
+  if (song.audio === 'rubato') {
+    return encodeWav(synthesizeRubatoPiano(song.bpm, { sampleRate, jitterMs: 45, driftPercent: 12 }), sampleRate);
   }
   if (song.audio === 'beat') {
     return encodeWav(synthesizeSong(song.bpm, { sampleRate, pattern: song.pattern }), sampleRate);

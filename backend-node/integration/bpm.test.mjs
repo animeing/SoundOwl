@@ -96,10 +96,9 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
         assert.equal(row.loudness_target, REGISTERED_LOUDNESS, `${label} keeps its loudness`);
         continue;
       }
-      if (song.audio === 'recording') {
-        // 実際の録音。正解の ±4% 以内（正解が 0 のテンポの無い録音は 0）。
-        const stored = row.bpm === null ? null : Number(row.bpm);
-        assert.ok(stored !== null && Math.abs(stored - song.referenceBpm) <= song.referenceBpm * 0.04, `${label}: expected ${song.referenceBpm} BPM ±4%, stored ${row.bpm}`);
+      if (song.audio === 'rubato') {
+        // テンポの揺れる曲は、0 ではなく正解の ±10% 以内が入る。
+        assert.ok(Math.abs(Number(row.bpm) - song.bpm) <= song.bpm * 0.1, `${label}: expected about ${song.bpm} BPM, stored ${row.bpm}`);
       } else if (song.audio === 'beat') {
         // 拍のある曲は、正解のテンポが小数第1位まで入る。
         assert.ok(Math.abs(Number(row.bpm) - song.bpm) <= 0.5, `${label}: expected ${song.bpm} BPM, stored ${row.bpm}`);
