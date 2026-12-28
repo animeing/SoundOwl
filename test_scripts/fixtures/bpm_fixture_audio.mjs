@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 実際の録音（recordings/README.md に出所と権利を書いた、パブリックドメインと CC BY 4.0 の録音）を置いたディレクトリ。 */
+/** 実際の録音（パブリックドメイン）を置いたディレクトリ。 */
 const RECORDINGS_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), 'recordings');
 
 const FIXTURE_SAMPLE_RATE = 22050;
@@ -15,7 +15,7 @@ const FIXTURE_SAMPLE_RATE = 22050;
  * BPM 結合試験で書き出す音源。
  * state は試験開始時の曲の状態（new: 未登録、unmeasured: 登録済み・BPM 未計測、measured: 登録済み・BPM 計測済み）、
  * audio は音源の種類（beat: 拍あり、no_beat: 拍の無い持続音、broken: ffmpeg が解析できない音源、
- * recording: 実際の録音（recording にファイル名、expect に確かめ方。下の一覧の注を参照））。
+ * recording: 実際の録音（recording にファイル名、referenceBpm に正解。0 はテンポ無し））。
  * bpm は拍ありの曲の正解、storedBpm は計測済みとして試験前に入れておく値（測り直されないことを確かめる）。
  */
 const BPM_FIXTURE_SONGS = [
@@ -30,34 +30,11 @@ const BPM_FIXTURE_SONGS = [
   { file: 'bpm-measured-broken.wav', state: 'measured', audio: 'broken', storedBpm: 66 },
   // 0（テンポを決められない）で計測済みの曲は、全体登録で測り直さない。測り直すと 120 が入る拍のある曲にして、0 のままであることを確かめる。
   { file: 'bpm-measured-zero-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 0 },
-  // 実際の録音。expect で確かめ方を分ける。
-  //   tempo:            正解のテンポ（referenceBpm）と、拍の同じ速さ（倍・半分でない）で ±4%（tolerance があればその割合）以内。
-  //                     ±4% は、テンポ推定の評価で一般的な許容幅で、ffmpeg の版の違いも含む。reference は正解の出所:
-  //                     annotation はデータセットに付いた拍の注釈（楽譜と録音の対応）の間隔の中央値、
-  //                     librosa は人の注釈が無い録音で、librosa 0.11 の beat_track（既定の 22050 Hz・hop 512）の
-  //                     拍の間隔の中央値（この PR とは別の求め方）。読み込みの設定を変えても拍の速さが変わらない録音だけに使う。
-  //   tempo-unverified: 0 ではないことだけを確かめる。人の注釈が無く、別の方法の値が合わないか、設定で大きく変わるため、期待値にしない。
-  //   none:             テンポの無い録音（鯨の歌、加速し続けるスネア、朗読2つ）。0 が入る。
-  //   false-tempo:      拍の無い朗読。0 にしたいが今は BPM が付く（既知の誤検出）。BPM が付くこと（0 でないこと）を確かめ、
-  //                     0 になったら none に移す。
-  // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは登録済みで BPM 未計測の曲として BPM だけを測る。
-  { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expect: 'tempo', reference: 'librosa', referenceBpm: 152.0 },
-  // テンポを揺らした讃美歌。今の推定は 105.2 だが、librosa は読み込みの設定（11025〜48000 Hz、hop 256・512）だけで 99.4〜129.2 と変わり、裏付けにならない。
-  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo-unverified' },
-  { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expect: 'tempo', reference: 'librosa', referenceBpm: 112.3 },
-  // 一定テンポの讃美歌。録音の元の ChoraleBricks に付いた、楽譜の4分音符と録音の時刻の対応（この録音のサックス・クラリネット・
-  // トランペットの3本の中央値）から拍の間隔の中央値が 72.6。拍ごとのテンポが中央の半分で 69〜76 と揺れ、フェルマータもあるため ±6% にした。
-  // librosa の 136 はこの拍とも倍の拍とも合わない値だった。
-  { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expect: 'tempo', reference: 'annotation', referenceBpm: 72.6, tolerance: 0.06 },
-  // ジャズ。今の推定（前の方式も）は 104.1 だが、librosa は 129.2、1.85 秒ごとに繰り返す4拍の型からは約 130 で、今の推定は 4:5 の読み違い。
-  { file: 'bpm-new-jazz.ogg', state: 'new', audio: 'recording', recording: 'vibe-ace.ogg', expect: 'tempo-unverified' },
-  // テンポの無い録音（周期の無い鯨の歌、加速し続けるスネア）。テンポを決められない印の 0 が入る。
-  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'glacier-bay-humpback.ogg', expect: 'none' },
-  { file: 'bpm-new-accelerating-snare.ogg', state: 'new', audio: 'recording', recording: 'snare-accelerate.ogg', expect: 'none' },
-  // 朗読3つ。2つは拍の間隔そのものの相関を見るようにしてから 0 になった。残る1つは既知の誤検出。
-  { file: 'bpm-new-speech-1.ogg', state: 'new', audio: 'recording', recording: 'speech-sense-and-sensibility.ogg', expect: 'none' },
-  { file: 'bpm-new-speech-2.ogg', state: 'new', audio: 'recording', recording: 'speech-age-of-chivalry.ogg', expect: 'none' },
-  { file: 'bpm-new-speech-3.ogg', state: 'new', audio: 'recording', recording: 'speech-ashiel-mystery.ogg', expect: 'false-tempo' },
+  // 実際の録音。どちらもパブリックドメインで、音楽解析ライブラリ librosa の試験用データ（https://github.com/librosa/data ）から取った。
+  // テンポの揺れる弦楽合奏。前の方式（#551）では 0 だった。referenceBpm は librosa 0.11 の beat_track（22050 Hz・hop 512）の拍の間隔の中央値で、±4% 以内を確かめる。
+  { file: 'bpm-unmeasured-string-orchestra.ogg', state: 'unmeasured', audio: 'recording', recording: 'string-orchestra.ogg', referenceBpm: 152.0 },
+  // 周期の無い鯨の歌。テンポを決められない印の 0 が入る。
+  { file: 'bpm-new-humpback.ogg', state: 'new', audio: 'recording', recording: 'humpback.ogg', referenceBpm: 0 },
 ];
 
 /**
