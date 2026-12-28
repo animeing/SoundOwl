@@ -214,8 +214,8 @@ test('the playing list in the footer keeps long names beside the image and insid
   await openRoute(page, testInfo, '/search?SearchWord=Synthetic');
   const searchRows = page.locator('.audio-list > button.audio-item');
   await expect(searchRows).toHaveCount(TRACKS.length);
-  // 検索結果の曲を押すと、検索結果が再生の順番になる。
-  await searchRows.first().click();
+  // 検索結果の曲を押すと、検索結果が再生の順番になる。行の真ん中はチップ（リンク）に当たることがあるので、画像を押す。
+  await searchRows.first().locator('.album').click();
   await page.locator('.control-button', { has: page.locator('.mdi-playlist-music') }).first().click();
   const rows = page.locator('#current-audio-list button.draggable-item');
   await expect(rows).toHaveCount(TRACKS.length);
