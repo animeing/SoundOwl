@@ -48,14 +48,15 @@ function createRandom(seed) {
 /**
  * テンポの決まった曲を合成します。
  * @param {number} bpm 曲のテンポ。
- * @param {{sampleRate?:number,seconds?:number,seed?:number,pattern?:'rock'|'four'|'halftime',noise?:number}} [options]
+ * @param {{sampleRate?:number,seconds?:number,seed?:number,pattern?:'rock'|'four'|'halftime'|'syncopated',noise?:number}} [options]
  * pattern は rock（1・3拍目にキック、2・4拍目にスネア、8分のハイハット）、four（毎拍キック、裏拍にハイハット）、
- * halftime（1拍目にキック、3拍目にスネア、8分のハイハット）。noise は全体に足す雑音の大きさ。
+ * halftime（1拍目にキック、3拍目にスネア、8分のハイハット）、syncopated（1拍目と3拍目の裏にキック、2・4拍目にスネア、8分のハイハット、
+ * 和音とベースを2拍目の裏・3拍目の裏に食わせる。1.5拍の間隔の相関が強く、テンポを 2/3 に読み違えやすい）。noise は全体に足す雑音の大きさ。
  * @returns {Float32Array} -1〜1 のモノラル波形。
  */
 function synthesizeSong(bpm, { sampleRate = 22050, seconds = 40, seed = 1, pattern = 'rock', noise = 0.01 } = {}) {
   // 無い名前を黙ってロックとして合成すると、別の曲を試したつもりの試験が通ってしまう。
-  if (!['rock', 'four', 'halftime'].includes(pattern)) throw new Error(`Unknown pattern: ${pattern}`);
+  if (!['rock', 'four', 'halftime', 'syncopated'].includes(pattern)) throw new Error(`Unknown pattern: ${pattern}`);
   const random = createRandom(seed);
   const length = Math.floor(sampleRate * seconds);
   const samples = new Float32Array(length);
@@ -81,6 +82,17 @@ function synthesizeSong(bpm, { sampleRate = 22050, seconds = 40, seed = 1, patte
     const chord = chords[Math.floor(index / 4) % chords.length];
     if (pattern === 'four') {
       add(time, 0.25, kick);
+      add(time + beat / 2, 0.05, hat);
+    } else if (pattern === 'syncopated') {
+      if (position === 0) {
+        add(time, 0.25, kick);
+        for (const offset of [1.5, 2.5]) {
+          add(time + offset * beat, 0.25, offset === 2.5 ? kick : tone(chord[0] / 2, 0.25));
+          for (const frequency of chord) add(time + offset * beat, beat, tone(frequency * 2, 0.06));
+        }
+      }
+      if (position % 2 === 1) add(time, 0.18, snare);
+      add(time, 0.05, hat);
       add(time + beat / 2, 0.05, hat);
     } else {
       const kickBeats = pattern === 'halftime' ? [0] : [0, 2];

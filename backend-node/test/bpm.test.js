@@ -11,6 +11,8 @@ import {
   requiredPeriodicity,
   strongestPeriodicity,
   supportedBeatLag,
+  threeToTwoAlternative,
+  wholeAutocorrelation,
 } from '../src/audio/bpm.js';
 import {
   synthesizeAcceleratingSnare,
@@ -277,6 +279,45 @@ test('estimateBpm: 拍が明瞭なのが短い区間だけの曲 → 拍の区�
   const beatThenDrone = concatenate(synthesizeSong(120, { sampleRate: RATE, seconds: 20 }), synthesizeDrone({ sampleRate: RATE, seconds: 40 }));
   const early = await estimateBpm(beatThenDrone, RATE);
   assert.ok(early !== null && Math.abs(early - 120) <= 0.5, `expected 120, got ${early}`);
+});
+
+test('supportedBeatLag: 最も強い周期性の6割に届かない裏付けしか無い間隔は、重みで有利でも選ばない', () => {
+  const framesPerSecond = ANALYSIS_SAMPLE_RATE / 128;
+  // 75 BPM（69 フレーム）とその倍数がそろって 0.3。その 2/3 の 46 フレーム（112 BPM）は相関 0.4 と高いが、
+  // 倍数の間隔（92・138・184）の平均は 0.175 で、最も強い周期性 0.3 の 0.58 倍。120 BPM 寄りの重みでは 46 フレームが勝つ。
+  const tempogram = tempogramWith({ 69: 0.3, 138: 0.3, 207: 0.3, 276: 0.3, 46: 0.4 });
+  assert.equal(supportedBeatLag(tempogram, 23, 104, framesPerSecond), 69);
+});
+
+test('threeToTwoAlternative: 2:3・3:2 の関係の間隔は、ぼかす前の2分全体の相関で選び直す', () => {
+  const framesPerSecond = ANALYSIS_SAMPLE_RATE / 128;
+  // 34 フレーム（152 BPM）と、その 1.5 倍の 51 フレーム（101 BPM）がどちらも裏付けを持つ。区間ごとの相関では 51 を選んだが、
+  // 2分全体の相関は 34 が 0.30、51 が 0.21 で、重みを掛けても 34 が大きい（拍の注釈付きのギターの録音 154 BPM と同じ形）。
+  const tempogram = tempogramWith({ 34: 0.3, 68: 0.3, 102: 0.3, 136: 0.3, 51: 0.3, 153: 0.3, 204: 0.3 });
+  const whole = new Float64Array(401);
+  whole[34] = 0.3;
+  whole[51] = 0.21;
+  assert.equal(threeToTwoAlternative(tempogram, whole, 51, 23, 104, framesPerSecond), 34);
+  // 2分全体の相関でも 51 が大きい時は、そのまま。
+  whole[51] = 0.35;
+  assert.equal(threeToTwoAlternative(tempogram, whole, 51, 23, 104, framesPerSecond), 51);
+});
+
+test('wholeAutocorrelation: 一定の列 → すべて 0、20 フレームおきの山 → 20 で高く、30 で負', () => {
+  assert.ok(wholeAutocorrelation(new Float32Array(400).fill(1), 10, 40).every((value) => value === 0));
+  const pulses = Float32Array.from({ length: 400 }, (_, index) => (index % 20 === 0 ? 1 : 0));
+  const correlations = wholeAutocorrelation(pulses, 10, 40);
+  assert.equal(correlations[5], 0);
+  assert.ok(correlations[20] > 0.9);
+  assert.ok(correlations[30] < 0);
+});
+
+test('estimateBpm: 2拍目と3拍目の裏を食う 150 BPM の曲 → 2/3 の 100 と読まない（main とこの変更の前は 100）', SLOW, async () => {
+  // ユーザーの照合で、160 BPM の曲（441）を 106.7（2/3）と読んだのと同じ形の読み違い。倍・半分（75）は許す。
+  for (const seed of [1, 2]) {
+    const estimated = await estimateBpm(synthesizeSong(150, { sampleRate: RATE, seconds: 60, pattern: 'syncopated', seed }), RATE);
+    assert.ok(estimated !== null && [150, 75].some((bpm) => Math.abs(estimated - bpm) <= 0.5), `seed ${seed}: expected 150 or 75, got ${estimated}`);
+  }
 });
 
 test('estimateBpm: 途中で倍速・半速の候補が入れ替わる曲 → 前半のテンポのまま（新旧で比べる）', SLOW, async () => {
