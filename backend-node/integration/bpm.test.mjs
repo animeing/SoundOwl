@@ -135,6 +135,44 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
       assert.equal(Number(row.bpm), 0, `${seed.sound_hash} is too short for a tempo`);
       assert.equal(row.loudness_target, seed.loudness_target, `${seed.sound_hash} loudness is kept`);
     }
+
+    // 設定画面の BPM 0 の一覧と測り直し。0 で計測済みの拍のある曲（測り直すと 120 が入る）を1曲だけ測り直し、
+    // 続けて残りの 0 の曲をまとめて測り直す。測り直しは BPM だけで、音量は変えない。
+    const zeroHashes = async () => (await pool.query('SELECT sound_hash FROM sound_link WHERE bpm = 0 ORDER BY sound_hash'))[0].map((row) => row.sound_hash);
+    const beforeRemeasure = await zeroHashes();
+    const zeroBeat = BPM_FIXTURE_SONGS.find((song) => song.file === 'bpm-measured-zero-beat-120.wav');
+    const zeroBeatHash = soundHash(fixturePath(zeroBeat));
+    assert.ok(beforeRemeasure.includes(zeroBeatHash), 'the song stored as 0 is still 0 after registration');
+    const listResponse = await fetch(`${BASE_URL}/api/undetected_bpm_sounds?limit=50&offset=0`);
+    assert.equal(listResponse.status, 200);
+    const list = await listResponse.json();
+    assert.equal(list.total, beforeRemeasure.length, 'the list counts every song with BPM 0');
+    assert.deepEqual(list.sounds.map((sound) => sound.hash).sort(), beforeRemeasure, 'the list shows every song with BPM 0');
+    assert.deepEqual(list.sounds.find((sound) => sound.hash === zeroBeatHash), { hash: zeroBeatHash, title: zeroBeat.file, path: fixturePath(zeroBeat) });
+    const searchResponse = await fetch(`${BASE_URL}/api/undetected_bpm_sounds?limit=10&offset=0&search=zero-beat`);
+    assert.deepEqual((await searchResponse.json()).sounds.map((sound) => sound.hash), [zeroBeatHash]);
+
+    const remeasure = (form) => fetch(`${BASE_URL}/api/bpm_remeasure`, { method: 'POST', body: new URLSearchParams(form) });
+    const one = await remeasure({ hash: zeroBeatHash });
+    assert.equal(one.status, 200);
+    assert.deepEqual(await one.json(), { count: 1, queued: 1 });
+    await waitForAnalysisQueue(redis);
+    const [[remeasured]] = await pool.query('SELECT bpm, loudness_target FROM sound_link WHERE sound_hash = ?', [zeroBeatHash]);
+    assert.ok(Math.abs(Number(remeasured.bpm) - zeroBeat.bpm) <= 0.5, `re-measured BPM: expected ${zeroBeat.bpm}, stored ${remeasured.bpm}`);
+    assert.equal(remeasured.loudness_target, REGISTERED_LOUDNESS, 're-measuring keeps the loudness');
+    // 0 でない曲は測り直さない。
+    assert.equal((await remeasure({ hash: zeroBeatHash })).status, 404);
+
+    const rest = beforeRemeasure.filter((hash) => hash !== zeroBeatHash);
+    const [loudnessBefore] = await pool.query('SELECT sound_hash, loudness_target FROM sound_link ORDER BY sound_hash');
+    const all = await remeasure({ all: '1' });
+    assert.equal(all.status, 200);
+    assert.deepEqual(await all.json(), { count: rest.length, queued: rest.length });
+    await waitForAnalysisQueue(redis);
+    // 残りはテンポの無い音（持続音・短い単音・鯨の歌・加速するスネア）なので、測り直しても 0 に戻る。
+    assert.deepEqual(await zeroHashes(), rest, 'sounds without a tempo come back as 0');
+    const [loudnessAfter] = await pool.query('SELECT sound_hash, loudness_target FROM sound_link ORDER BY sound_hash');
+    assert.deepEqual(loudnessAfter, loudnessBefore, 're-measuring all keeps every loudness');
   } finally {
     await redis.quit();
     await pool.end();
