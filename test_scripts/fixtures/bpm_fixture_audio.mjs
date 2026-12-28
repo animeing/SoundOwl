@@ -34,14 +34,16 @@ const BPM_FIXTURE_SONGS = [
   //   tempo:            正解のテンポ（referenceBpm）と、拍の同じ速さ（倍・半分でない）で ±4%（tolerance があればその割合）以内。
   //                     ±4% は、テンポ推定の評価で一般的な許容幅で、ffmpeg の版の違いも含む。reference は正解の出所:
   //                     annotation はデータセットに付いた拍の注釈（人が付けた拍、または演奏が合わせたメトロノーム）の間隔の中央値、
-  //                     librosa は人の注釈が無い録音で、librosa 0.11 の beat_track の拍の間隔の中央値（この PR とは別の求め方）。
-  //   tempo-unverified: 0 ではないことだけを確かめる。人の注釈が無く、別の方法の値とも合っていないため、今の推定値を期待値にしない。
+  //                     librosa は人の注釈が無い録音で、librosa 0.11 の beat_track（既定の 22050 Hz・hop 512）の
+  //                     拍の間隔の中央値（この PR とは別の求め方）。読み込みの設定を変えても拍の速さが変わらない録音だけに使う。
+  //   tempo-unverified: 0 ではないことだけを確かめる。人の注釈が無く、別の方法の値が合わないか、設定で大きく変わるため、期待値にしない。
   //   none:             テンポの無い録音（鯨の歌、加速し続けるスネア、朗読2つ）。0 が入る。
   //   false-tempo:      拍の無い朗読。0 にしたいが今は BPM が付く（既知の誤検出）。BPM が付くこと（0 でないこと）を確かめ、
   //                     0 になったら none に移す。
   // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ、ギターの演奏2つ）を含め、そのうち4つは登録済みで BPM 未計測の曲として BPM だけを測る。
   { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expect: 'tempo', reference: 'librosa', referenceBpm: 152.0 },
-  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo', reference: 'librosa', referenceBpm: 103.4 },
+  // テンポを揺らした讃美歌。今の推定は 105.2 だが、librosa は読み込みの設定（11025〜48000 Hz、hop 256・512）だけで 99.4〜129.2 と変わり、裏付けにならない。
+  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo-unverified' },
   // ギターの演奏（GuitarSet）。演奏者がメトロノーム（130・84 BPM）に合わせて弾いた録音で、拍の注釈もメトロノームの拍。
   { file: 'bpm-unmeasured-guitar-jazz.ogg', state: 'unmeasured', audio: 'recording', recording: 'guitarset-jazz-130-comp.ogg', expect: 'tempo', reference: 'annotation', referenceBpm: 130.0 },
   { file: 'bpm-unmeasured-guitar-solo.ogg', state: 'unmeasured', audio: 'recording', recording: 'guitarset-singer-songwriter-84-solo.ogg', expect: 'tempo', reference: 'annotation', referenceBpm: 84.0 },
@@ -85,6 +87,8 @@ function createRandom(seed) {
  * @returns {Float32Array} -1〜1 のモノラル波形。
  */
 function synthesizeSong(bpm, { sampleRate = 22050, seconds = 40, seed = 1, pattern = 'rock', noise = 0.01 } = {}) {
+  // 無い名前を黙ってロックとして合成すると、別の曲を試したつもりの試験が通ってしまう。
+  if (!['rock', 'four', 'halftime'].includes(pattern)) throw new Error(`Unknown pattern: ${pattern}`);
   const random = createRandom(seed);
   const length = Math.floor(sampleRate * seconds);
   const samples = new Float32Array(length);

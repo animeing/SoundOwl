@@ -5,6 +5,7 @@ import {
   analyzeBpm,
   averagedAutocorrelation,
   estimateBpm,
+  octaveOfSteadyBeat,
   pcmFromBuffer,
   refineLag,
   requiredPeriodicity,
@@ -242,6 +243,30 @@ test('supportedBeatLag: 間隔そのものの周期性が弱くても、倍速�
   assert.equal(supportedBeatLag(tempogram, 23, 104, framesPerSecond), 34);
 });
 
+test('octaveOfSteadyBeat: ぼかす前の列で拍がそろう演奏は、倍・半分のうちその列で強い方を選び直す。拍がずれる演奏は選び直さない', () => {
+  const framesPerSecond = ANALYSIS_SAMPLE_RATE / 128;
+  // 82 BPM（63 フレーム）の拍がそろい、倍の 32 フレーム（約 161 BPM）は弱い。
+  const beats = { 32: 0.6, 63: 0.98, 126: 0.98, 189: 0.98, 252: 0.98 };
+  assert.equal(octaveOfSteadyBeat(tempogramWith(beats), 32, 23, 104, framesPerSecond), 63);
+  // 倍の間隔（2倍・半分の候補の片方は探す範囲の外）を選んでいても、強い方のままなら変わらない。
+  assert.equal(octaveOfSteadyBeat(tempogramWith(beats), 63, 23, 104, framesPerSecond), 63);
+  // 同じ形で周期性が 0.3 に届かない（拍がずれる）列では、渡された間隔のまま。
+  const weakBeats = Object.fromEntries(Object.entries(beats).map(([lag, value]) => [lag, value * 0.25]));
+  assert.equal(octaveOfSteadyBeat(tempogramWith(weakBeats), 32, 23, 104, framesPerSecond), 32);
+});
+
+test('estimateBpm: 倍・半分の境目に近い速さの、拍がそろった曲 → 倍・半分に読まない（前の方式で合っていた速さ）', SLOW, async () => {
+  // ぼかした列だけで選ぶと、四つ打ちの 81〜84 を 162〜168、ロックの 156・158 を 78・79 と読んでいた。
+  for (const [pattern, bpm] of [['four', 81], ['four', 82], ['four', 83], ['four', 84], ['rock', 156], ['rock', 158]]) {
+    const estimated = await estimateBpm(synthesizeSong(bpm, { sampleRate: RATE, seconds: 30, pattern }), RATE);
+    assert.ok(estimated !== null && Math.abs(estimated - bpm) <= 0.5, `${pattern}: expected ${bpm}, got ${estimated}`);
+  }
+});
+
+test('synthesizeSong: 無い拍の型は、ロックとして合成せずに失敗する', () => {
+  assert.throws(() => synthesizeSong(120, { pattern: 'half' }), /Unknown pattern: half/);
+});
+
 test('estimateBpm: 拍が明瞭なのが短い区間だけの曲 → 拍の区間のテンポ（新旧で比べる）', SLOW, async () => {
   // 持続音 40 秒の後に 12 秒だけ 100 BPM のロック。区間ごとに割ってから平均すると持続音の区間の揺れで拍が薄まり、
   // 200 BPM と読んでいた（前の方式の2分全体の自己相関は 100）。打撃音の強さで重み付けして 100 に戻した。
@@ -258,7 +283,7 @@ test('estimateBpm: 途中で倍速・半速の候補が入れ替わる曲 → �
   // 120 BPM のロックから同じテンポのハーフタイム（強い拍が 60 BPM）へ移る曲。前の方式も 120。
   const rockThenHalf = concatenate(
     synthesizeSong(120, { sampleRate: RATE, seconds: 30, pattern: 'rock' }),
-    synthesizeSong(120, { sampleRate: RATE, seconds: 30, pattern: 'half', seed: 3 }),
+    synthesizeSong(120, { sampleRate: RATE, seconds: 30, pattern: 'halftime', seed: 3 }),
   );
   const halfTime = await estimateBpm(rockThenHalf, RATE);
   assert.ok(halfTime !== null && Math.abs(halfTime - 120) <= 0.5, `expected 120, got ${halfTime}`);

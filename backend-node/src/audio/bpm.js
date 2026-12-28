@@ -42,7 +42,8 @@ const BIN_COUNT = FRAME_SIZE >> 1;
 // テンポの対数（オクターブ）上の正規分布で、曲に多い 120 BPM 付近を優先する。
 // librosa（音楽解析ライブラリ）のテンポ推定も、同じ形の重み（中心 120 BPM、幅 1 オクターブ）を使っている。
 // 幅は合成曲の試験で、キックが1・3拍目の 150 BPM の曲を半分の 75 と読まない 0.6 オクターブにした。
-// このため、およそ 85 BPM より遅い曲や 170 BPM より速い曲は、倍・半分のテンポとして読まれることがある。
+// このため、およそ 80 BPM より遅い曲や 160 BPM より速い曲は、倍・半分のテンポとして読まれることがある
+// （合成曲では、四つ打ちの 80 を 160、ロックの 160 を 80 と読む。境目の速さは曲の拍の型で変わる）。
 const PRIOR_CENTER_BPM = 120;
 const PRIOR_OCTAVE_WIDTH = 0.6;
 // 打撃音の強さの列をぼかす幅（ガウス関数の標準偏差、フレーム数）。2フレームは約 23 ms。
@@ -74,6 +75,13 @@ const CHANCE_PERIODICITY = 0.3;
 // 保存するテンポの裏付けを探す幅。その拍の間隔と倍速・半速の間隔から ±6% の間隔の周期性を見る。
 // テンポが ±15% 揺れる合成のピアノ曲で、倍数の間隔の山が 6% ずれていた（140 BPM の半速 70 の山が 64 フレームに出た）ため。
 const SUPPORT_TOLERANCE = 0.06;
+// ぼかす前の列の周期性がこれ以上なら、拍のずれが小さい演奏として、倍・半分のどちらで読むかをぼかす前の列で選び直す。
+// ぼかした列では、拍の間の弱い音の山も高くなり、四つ打ちの 82 を 164、ロックの 156 を 78 と読んでいた。
+// 拍のはっきりした録音（ジャズ・太鼓の合奏・管弦楽）は 0.32〜0.49、残りのテンポのある録音は 0.12 以下だったため、その間にした。
+// 合成曲 236 曲の正解数は 0.2〜0.5 のどれでも同じで、0.1 では揺れるピアノ曲の2曲が外れた。
+const STEADY_PERIODICITY = 0.3;
+// 倍・半分の間隔の近くで山を探す幅（フレーム数）。整数の間隔を2倍・半分にした時のずれを見込む。
+const OCTAVE_SEARCH_FRAMES = 2;
 // ほぼ無音の音源はテンポ無しとする（-60 dBFS 相当）。
 const MIN_RMS = 0.001;
 // 拍の間隔を小数まで求め直す時に測る拍の数。長い周期で測るほど、1フレームの誤差の影響が小さくなる。
@@ -166,7 +174,7 @@ async function estimateBpm(samples, sampleRate) {
     return null;
   }
   const framesPerSecond = sampleRate / HOP_SIZE;
-  const { envelope, bandFluctuation } = await onsetEnvelope(samples, sampleRate);
+  const { strengths, envelope, bandFluctuation } = await onsetEnvelope(samples, sampleRate);
   if (bandFluctuation < MIN_BAND_FLUCTUATION_DB) {
     return null;
   }
@@ -176,7 +184,9 @@ async function estimateBpm(samples, sampleRate) {
   if (strongestPeriodicity(tempogram, shortestLag, longestLag) < requiredPeriodicity(tempogram)) {
     return null;
   }
-  const lag = supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond);
+  const supportedLag = supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond);
+  const unsmoothedTempogram = await averagedAutocorrelation(strengths, framesPerSecond, shortestLag, longestLag * PERIODICITY_HARMONICS);
+  const lag = octaveOfSteadyBeat(unsmoothedTempogram, supportedLag, shortestLag, longestLag, framesPerSecond);
   const bpm = lagToBpm(refineLag(envelope, lag), framesPerSecond);
   return Math.round(bpm * BPM_DECIMAL_SCALE) / BPM_DECIMAL_SCALE;
 }
@@ -217,7 +227,7 @@ function tempoPriorWeight(bpm) {
  * 判定を通した周期と関係の無い、1か所だけ相関の高い間隔をテンポとして保存しないためです。
  * 判定（strongestPeriodicity が requiredPeriodicity 以上）を通った音源では、その最大の間隔自身が裏付けを持つので、必ずどれかが選ばれます。
  * 短い音源で判定の閾値を上げても、裏付けは MIN_PERIODICITY のままにします。裏付けも上げると、テンポの揺れる26秒の讃美歌の録音で
- * 揺れの幅の一端（112 BPM）を選び、別の方法（librosa）で拍を求めた値（103 BPM）から離れたためです。
+ * 選ぶ値が 105 から 112 BPM に動いたためです（この録音には、どちらが正しいかを決められる拍の注釈がありません）。
  * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
  * @param {number} shortestLag 探す最も短い拍の間隔（MAX_BPM、フレーム数）。
  * @param {number} longestLag 探す最も長い拍の間隔（MIN_BPM、フレーム数）。
@@ -257,6 +267,36 @@ function beatSupport(tempogram, lag, shortestLag, longestLag) {
     }
   }
   return support;
+}
+
+/**
+ * 拍のずれが小さい演奏（ぼかす前の列の周期性が STEADY_PERIODICITY 以上）で、選んだ拍の間隔とその2倍・半分のうち、
+ * ぼかす前の列の自己相関に 120 BPM 寄りの重みを掛けた値が最も大きいものを選び直します。拍がずれる演奏では選び直しません。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} unsmoothedTempogram ぼかす前の列の averagedAutocorrelation の結果。
+ * @param {number} supportedLag supportedBeatLag で選んだ拍の間隔（フレーム数）。
+ * @param {number} shortestLag 探す最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 探す最も長い拍の間隔（フレーム数）。
+ * @param {number} framesPerSecond 1秒あたりのフレーム数。
+ * @returns {number} 拍の間隔（フレーム数）。
+ */
+function octaveOfSteadyBeat(unsmoothedTempogram, supportedLag, shortestLag, longestLag, framesPerSecond) {
+  if (strongestPeriodicity(unsmoothedTempogram, shortestLag, longestLag) < STEADY_PERIODICITY) {
+    return supportedLag;
+  }
+  let bestLag = supportedLag;
+  let bestScore = -Infinity;
+  for (const octaveLag of [supportedLag, supportedLag * 2, supportedLag / 2]) {
+    const firstLag = Math.max(shortestLag, Math.floor(octaveLag) - OCTAVE_SEARCH_FRAMES);
+    const lastLag = Math.min(longestLag, Math.ceil(octaveLag) + OCTAVE_SEARCH_FRAMES);
+    for (let lag = firstLag; lag <= lastLag; lag++) {
+      const score = unsmoothedTempogram.correlations[lag] * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+      if (score > bestScore) {
+        bestScore = score;
+        bestLag = lag;
+      }
+    }
+  }
+  return bestLag;
 }
 
 /**
@@ -381,7 +421,8 @@ function refineLag(envelope, lag) {
  * 演奏のずれで山が消えないよう少しぼかして（smoothEnvelope）、全体の平均を引いたものです。
  * @param {Float32Array|number[]} samples モノラルのサンプル列。
  * @param {number} sampleRate サンプリング周波数。
- * @returns {Promise<{envelope:Float32Array,bandFluctuation:number}>} HOP_SIZE ごとの打撃音の強さと、帯域ごとの音量の揺れの最大（dB）。
+ * @returns {Promise<{strengths:Float32Array,envelope:Float32Array,bandFluctuation:number}>} HOP_SIZE ごとの打撃音の強さ（ぼかす前の strengths と、
+ * ぼかして平均を引いた envelope）と、帯域ごとの音量の揺れの最大（dB）。
  */
 async function onsetEnvelope(samples, sampleRate) {
   const { spectralFlux, bandLevels } = await spectralFrames(samples, sampleRate);
@@ -398,7 +439,7 @@ async function onsetEnvelope(samples, sampleRate) {
   const envelope = smoothEnvelope(strengths, ONSET_SMOOTHING_SIGMA_FRAMES);
   // 全体の平均を引いておく。正の値だけの列のままでは、周期と無関係な雑音でも自己相関が大きくなる。
   subtractMean(envelope);
-  return { envelope, bandFluctuation };
+  return { strengths, envelope, bandFluctuation };
 }
 
 /**
@@ -640,6 +681,7 @@ export {
   analyzeBpm,
   averagedAutocorrelation,
   estimateBpm,
+  octaveOfSteadyBeat,
   pcmFromBuffer,
   refineLag,
   requiredPeriodicity,
