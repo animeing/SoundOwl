@@ -31,18 +31,27 @@ const BPM_FIXTURE_SONGS = [
   // 0（テンポを決められない）で計測済みの曲は、全体登録で測り直さない。測り直すと 120 が入る拍のある曲にして、0 のままであることを確かめる。
   { file: 'bpm-measured-zero-beat-120.wav', state: 'measured', audio: 'beat', bpm: 120, pattern: 'rock', storedBpm: 0 },
   // 実際の録音。expect で確かめ方を分ける。
-  //   tempo:            別の方法で確かめたテンポ（referenceBpm）と、拍の同じ速さ（倍・半分でない）で ±4% 以内（ffmpeg の版の違いを見込む）。
-  //                     referenceBpm は librosa 0.11 の beat_track の拍の間隔の中央値（この PR の推定とは別の打撃音の求め方と拍の追い方）。
-  //   tempo-unverified: 0 ではないことだけを確かめる。別の方法の値と合っていないため、今の推定値を期待値にしない。
+  //   tempo:            正解のテンポ（referenceBpm）と、拍の同じ速さ（倍・半分でない）で ±4%（tolerance があればその割合）以内。
+  //                     ±4% は、テンポ推定の評価で一般的な許容幅で、ffmpeg の版の違いも含む。reference は正解の出所:
+  //                     annotation はデータセットに付いた拍の注釈（人が付けた拍、または演奏が合わせたメトロノーム）の間隔の中央値、
+  //                     librosa は人の注釈が無い録音で、librosa 0.11 の beat_track の拍の間隔の中央値（この PR とは別の求め方）。
+  //   tempo-unverified: 0 ではないことだけを確かめる。人の注釈が無く、別の方法の値とも合っていないため、今の推定値を期待値にしない。
   //   none:             テンポの無い録音（鯨の歌、加速し続けるスネア、朗読2つ）。0 が入る。
   //   false-tempo:      拍の無い朗読。0 にしたいが今は BPM が付く（既知の誤検出）。BPM が付くこと（0 でないこと）を確かめ、
   //                     0 になったら none に移す。
-  // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ）を含め、そのうち2つは登録済みで BPM 未計測の曲として BPM だけを測る。
-  { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expect: 'tempo', referenceBpm: 152.0 },
-  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo', referenceBpm: 103.4 },
-  { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expect: 'tempo', referenceBpm: 112.3 },
-  // 一定テンポの讃美歌。今の推定は 75.3（拍2つ分）。librosa は 136、音の立ち上がりの間隔からは約 150（拍1つ分）で、別の方法どうしも合わない。
-  { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expect: 'tempo-unverified' },
+  // 前の方式（#551）で 0 になっていた録音（弦楽合奏、吹奏の讃美歌2つ、ギターの演奏2つ）を含め、そのうち4つは登録済みで BPM 未計測の曲として BPM だけを測る。
+  { file: 'bpm-unmeasured-brahms.ogg', state: 'unmeasured', audio: 'recording', recording: 'brahms-hungarian-dance-5.ogg', expect: 'tempo', reference: 'librosa', referenceBpm: 152.0 },
+  { file: 'bpm-unmeasured-chorale-tempo.ogg', state: 'unmeasured', audio: 'recording', recording: 'drese-jesu-geh-voran-tempo.ogg', expect: 'tempo', reference: 'librosa', referenceBpm: 103.4 },
+  // ギターの演奏（GuitarSet）。演奏者がメトロノーム（130・84 BPM）に合わせて弾いた録音で、拍の注釈もメトロノームの拍。
+  { file: 'bpm-unmeasured-guitar-jazz.ogg', state: 'unmeasured', audio: 'recording', recording: 'guitarset-jazz-130-comp.ogg', expect: 'tempo', reference: 'annotation', referenceBpm: 130.0 },
+  { file: 'bpm-unmeasured-guitar-solo.ogg', state: 'unmeasured', audio: 'recording', recording: 'guitarset-singer-songwriter-84-solo.ogg', expect: 'tempo', reference: 'annotation', referenceBpm: 84.0 },
+  { file: 'bpm-new-orchestra.ogg', state: 'new', audio: 'recording', recording: 'sugar-plum-fairy.ogg', expect: 'tempo', reference: 'librosa', referenceBpm: 112.3 },
+  // カンドンベの太鼓の合奏。専門家が付けた拍の注釈（先頭 45 秒の拍の間隔の中央値 134.6）。
+  { file: 'bpm-new-candombe.ogg', state: 'new', audio: 'recording', recording: 'candombe-ansina-1995-01.ogg', expect: 'tempo', reference: 'annotation', referenceBpm: 134.6 },
+  // 一定テンポの讃美歌。録音の元の ChoraleBricks に付いた、楽譜の4分音符と録音の時刻の対応（この録音のサックス・クラリネット・
+  // トランペットの3本の中央値）から拍の間隔の中央値が 72.6。拍ごとのテンポが中央の半分で 69〜76 と揺れ、フェルマータもあるため ±6% にした。
+  // librosa の 136 はこの拍とも倍の拍とも合わない値だった。
+  { file: 'bpm-new-chorale.ogg', state: 'new', audio: 'recording', recording: 'drese-jesu-geh-voran.ogg', expect: 'tempo', reference: 'annotation', referenceBpm: 72.6, tolerance: 0.06 },
   // ジャズ。今の推定（前の方式も）は 104.1 だが、librosa は 129.2、1.85 秒ごとに繰り返す4拍の型からは約 130 で、今の推定は 4:5 の読み違い。
   { file: 'bpm-new-jazz.ogg', state: 'new', audio: 'recording', recording: 'vibe-ace.ogg', expect: 'tempo-unverified' },
   // テンポの無い録音（周期の無い鯨の歌、加速し続けるスネア）。テンポを決められない印の 0 が入る。

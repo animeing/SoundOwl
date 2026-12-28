@@ -100,7 +100,8 @@ test(`registration measures BPM for every song state and audio kind (${DB_KIND} 
         // 実際の録音。確かめ方は bpm_fixture_audio.mjs の expect の注を参照。
         const stored = row.bpm === null ? null : Number(row.bpm);
         if (song.expect === 'tempo') {
-          assert.ok(Math.abs(stored - song.referenceBpm) <= song.referenceBpm * 0.04, `${label}: expected about ${song.referenceBpm} BPM (independent reference), stored ${row.bpm}`);
+          const tolerance = song.tolerance ?? 0.04;
+          assert.ok(Math.abs(stored - song.referenceBpm) <= song.referenceBpm * tolerance, `${label}: expected ${song.referenceBpm} BPM ±${tolerance * 100}% (${song.reference} reference), stored ${row.bpm}`);
         } else if (song.expect === 'none') {
           assert.equal(stored, 0, `${label}: expected 0 (no tempo), stored ${row.bpm}`);
         } else {
