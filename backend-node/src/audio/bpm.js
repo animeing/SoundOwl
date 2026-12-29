@@ -75,6 +75,16 @@ const CHANCE_PERIODICITY = 0.3;
 // 保存するテンポの裏付けを探す幅。その拍の間隔と倍速・半速の間隔から ±6% の間隔の周期性を見る。
 // テンポが ±15% 揺れる合成のピアノ曲で、倍数の間隔の山が 6% ずれていた（140 BPM の半速 70 の山が 64 フレームに出た）ため。
 const SUPPORT_TOLERANCE = 0.06;
+// 保存するテンポの候補に求める裏付けの強さ（音源の中で最も強い周期性に対する割合）。
+// 120 BPM 寄りの重みは倍・半分を区別するためのもので、裏付けの弱い間隔（1.5 拍の間隔など）を重みだけで選ばせないため。
+// 拍の注釈付きの実録音415曲の一致数は、0: 279、0.5: 282、0.6: 284、0.7: 288、0.75: 291、0.8: 287、0.9: 289 曲（0.9 では main で合っていた15曲が外れた）。
+// 0.7 以上では、テンポの揺れる讃美歌の録音（拍の注釈なし）の値が 105 から揺れの一端の 112 BPM に動いたため、揺れる曲を優先して 0.6 にした。
+const MIN_SUPPORT_RATIO = 0.6;
+// テンポを選ぶ時、ぼかす前の列の2分全体の自己相関（main の推定と同じもの）に掛ける重み。区間ごとの相関と比べ、大きい方を使う。
+// ぼかして区間ごとに求めた相関は、伴奏の 1.5 拍の間隔の山も高くなり、main で合っていた曲をテンポの 2/3 に読んでいた。
+// 1 にすると、テンポが ±15% 揺れる合成のピアノ曲で、揺れでずれた2分全体の山を選び許容を外れたため、同じくらいなら区間ごとの相関を優先する。
+// 拍の注釈付きの実録音415曲の一致数は、0.8: 284、0.9: 284、1: 283 曲。
+const WHOLE_CORRELATION_WEIGHT = 0.9;
 // ぼかす前の列の周期性がこれ以上なら、拍のずれが小さい演奏として、倍・半分のどちらで読むかをぼかす前の列で選び直す。
 // ぼかした列では、拍の間の弱い音の山も高くなり、四つ打ちの 82 を 164、ロックの 156 を 78 と読んでいた。
 // 拍のはっきりした録音（ジャズ・管弦楽など）は 0.32〜0.49、残りのテンポのある録音は 0.12 以下だったため、その間にした。
@@ -184,7 +194,10 @@ async function estimateBpm(samples, sampleRate) {
   if (strongestPeriodicity(tempogram, shortestLag, longestLag) < requiredPeriodicity(tempogram)) {
     return null;
   }
-  const supportedLag = supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond);
+  const wholeCorrelations = wholeAutocorrelation(strengths, shortestLag, longestLag);
+  const selectionCorrelations = wholeCorrelations.map((whole, lag) => Math.max(WHOLE_CORRELATION_WEIGHT * whole, tempogram.correlations[lag]));
+  const beatLag = supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond, selectionCorrelations);
+  const supportedLag = threeToTwoAlternative(tempogram, wholeCorrelations, beatLag, shortestLag, longestLag, framesPerSecond);
   const unsmoothedTempogram = await averagedAutocorrelation(strengths, framesPerSecond, shortestLag, longestLag * PERIODICITY_HARMONICS);
   const lag = octaveOfSteadyBeat(unsmoothedTempogram, supportedLag, shortestLag, longestLag, framesPerSecond);
   const bpm = lagToBpm(refineLag(envelope, lag), framesPerSecond);
@@ -222,30 +235,93 @@ function tempoPriorWeight(bpm) {
 }
 
 /**
- * MIN_BPM〜MAX_BPM の範囲で、周期性に裏付けられた拍の間隔のうち、区間ごとの自己相関の平均に重みを掛けた値が最も大きいものを選びます。
- * 裏付けとは、その間隔か、倍速・半速に当たる間隔（間隔の半分・2倍）の周期性が MIN_PERIODICITY 以上であることです。
- * 判定を通した周期と関係の無い、1か所だけ相関の高い間隔をテンポとして保存しないためです。
- * 判定（strongestPeriodicity が requiredPeriodicity 以上）を通った音源では、その最大の間隔自身が裏付けを持つので、必ずどれかが選ばれます。
- * 短い音源で判定の閾値を上げても、裏付けは MIN_PERIODICITY のままにします。裏付けも上げると、テンポの揺れる26秒の讃美歌の録音で
- * 選ぶ値が 105 から 112 BPM に動いたためです（この録音には、どちらが正しいかを決められる拍の注釈がありません）。
+ * MIN_BPM〜MAX_BPM の範囲で、周期性に裏付けられた拍の間隔のうち、選ぶための相関（selectionCorrelations）に重みを掛けた値が最も大きいものを選びます。
+ * 裏付けとは、その間隔か、倍速・半速に当たる間隔（間隔の半分・2倍）の周期性が requiredSupport 以上であることです。
+ * 判定を通した周期と関係の無い、1か所だけ相関の高い間隔や、裏付けの弱い間隔をテンポとして保存しないためです。
+ * 最も強い周期性を持つ間隔自身は必ず裏付けを持つので、どれかが選ばれます。
+ * 短い音源で判定の閾値（requiredPeriodicity）を上げても、裏付けの下限は MIN_PERIODICITY のままにします。下限も上げると、
+ * テンポの揺れる26秒の讃美歌の録音で選ぶ値が 105 から 112 BPM に動いたためです（この録音には、どちらが正しいかを決められる拍の注釈がありません）。
  * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
  * @param {number} shortestLag 探す最も短い拍の間隔（MAX_BPM、フレーム数）。
  * @param {number} longestLag 探す最も長い拍の間隔（MIN_BPM、フレーム数）。
  * @param {number} framesPerSecond 1秒あたりのフレーム数。
+ * @param {Float64Array} [selectionCorrelations] 選ぶための相関。省略時は区間ごとの自己相関の平均。
  * @returns {number} 選んだ拍の間隔（フレーム数）。
  */
-function supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond) {
+function supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond, selectionCorrelations = tempogram.correlations) {
+  const support = requiredSupport(tempogram, shortestLag, longestLag);
   let best = { lag: shortestLag, score: -Infinity };
   for (let lag = shortestLag; lag <= longestLag; lag++) {
-    if (beatSupport(tempogram, lag, shortestLag, longestLag) < MIN_PERIODICITY) {
+    if (beatSupport(tempogram, lag, shortestLag, longestLag) < support) {
       continue;
     }
-    const score = tempogram.correlations[lag] * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+    const score = selectionCorrelations[lag] * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
     if (score > best.score) {
       best = { lag, score };
     }
   }
   return best.lag;
+}
+
+/**
+ * テンポの候補に求める裏付けの強さを求めます。最も強い周期性の MIN_SUPPORT_RATIO 倍と MIN_PERIODICITY の大きい方です。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {number} shortestLag 最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 最も長い拍の間隔（フレーム数）。
+ * @returns {number} 裏付けの下限。
+ */
+function requiredSupport(tempogram, shortestLag, longestLag) {
+  return Math.max(MIN_PERIODICITY, MIN_SUPPORT_RATIO * strongestPeriodicity(tempogram, shortestLag, longestLag));
+}
+
+/**
+ * 選んだ拍の間隔と 2:3・3:2 の関係にある間隔（±SUPPORT_TOLERANCE）のうち、ぼかす前の列の2分全体の自己相関に
+ * 120 BPM 寄りの重みを掛けた値が最も大きいものを選び直します（裏付けが requiredSupport 以上の間隔だけ）。
+ * ギターの伴奏のように 1.5 拍ごとに強い音がある曲では、ぼかして区間ごとに求めた相関で 1.5 拍の間隔が拍と同じくらい高くなり、
+ * テンポの 2/3 に読んでいた（拍の注釈付きの実録音で、main で合っていた 154・142・130 BPM の曲を 103・95・87 と読んだ）。
+ * 2分全体の相関（main の推定と同じ）では、拍の間隔の方が高い。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {Float64Array} wholeCorrelations wholeAutocorrelation の結果。
+ * @param {number} beatLag supportedBeatLag で選んだ拍の間隔（フレーム数）。
+ * @param {number} shortestLag 探す最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 探す最も長い拍の間隔（フレーム数）。
+ * @param {number} framesPerSecond 1秒あたりのフレーム数。
+ * @returns {number} 拍の間隔（フレーム数）。
+ */
+function threeToTwoAlternative(tempogram, wholeCorrelations, beatLag, shortestLag, longestLag, framesPerSecond) {
+  const support = requiredSupport(tempogram, shortestLag, longestLag);
+  const score = (lag) => wholeCorrelations[lag] * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+  let best = { lag: beatLag, score: score(beatLag) };
+  for (const ratio of [2 / 3, 3 / 2]) {
+    const firstLag = Math.max(shortestLag, Math.ceil(beatLag * ratio * (1 - SUPPORT_TOLERANCE)));
+    const lastLag = Math.min(longestLag, Math.floor(beatLag * ratio * (1 + SUPPORT_TOLERANCE)));
+    for (let lag = firstLag; lag <= lastLag; lag++) {
+      if (beatSupport(tempogram, lag, shortestLag, longestLag) >= support && score(lag) > best.score) {
+        best = { lag, score: score(lag) };
+      }
+    }
+  }
+  return best.lag;
+}
+
+/**
+ * ぼかす前の打撃音の強さの列から平均を引き、2分全体で1回だけ自己相関を求め、0ずらしの値で割ります（main の推定と同じ求め方）。
+ * @param {Float32Array} strengths ぼかす前の打撃音の強さの列。
+ * @param {number} shortestLag 求める最も短いずらし幅（フレーム数）。
+ * @param {number} longestLag 求める最も長いずらし幅（フレーム数）。
+ * @returns {Float64Array} ずらし幅ごとの値（shortestLag 未満は 0）。列が一定（0ずらしが 0）の時はすべて 0。
+ */
+function wholeAutocorrelation(strengths, shortestLag, longestLag) {
+  const values = Float32Array.from(strengths);
+  subtractMean(values);
+  const zeroLagCorrelation = autocorrelation(values, 0);
+  const correlations = new Float64Array(longestLag + 1);
+  if (zeroLagCorrelation > 0) {
+    for (let lag = shortestLag; lag <= longestLag && lag < values.length; lag++) {
+      correlations[lag] = autocorrelation(values, lag) / zeroLagCorrelation;
+    }
+  }
+  return correlations;
 }
 
 /**
@@ -687,4 +763,6 @@ export {
   requiredPeriodicity,
   strongestPeriodicity,
   supportedBeatLag,
+  threeToTwoAlternative,
+  wholeAutocorrelation,
 };
