@@ -141,9 +141,14 @@ export default {
     SoundOwlProperty.WebSocket.EventTarget.removeEventListener('update', this.updateCurrentStatus);
   },
   methods:{
-    /** Reload the detail lists (failures, analysis gap, sounds with BPM 0) after a backend change or registration action. */
-    refreshRegistrationDetails() {
+    /**
+     * Reload the detail lists (failures, analysis gap, sounds with BPM 0) after a backend change or registration action.
+     * @param {{silent?:boolean}} [options] silent keeps the current rows on screen while the lists are checked again
+     * (used when registration or analysis ends on its own, which happens once for every re-measured sound).
+     */
+    refreshRegistrationDetails(options = {}) {
       const panel = this.$refs.failurePanel;
+      if (options?.silent === true) return Promise.all([panel?.refreshOnStatusUpdate(), panel?.refreshAnalysisList({ silent: true })]);
       return Promise.all([panel?.refresh(), panel?.refreshAnalysisList(), panel?.refreshBpmList()]);
     },
     reloadBackendSettings() {
@@ -208,7 +213,9 @@ export default {
       this.registStatusStep1=SoundOwlProperty.SoundRegist.registStatusStep1;
       this.registStatusStep2=SoundOwlProperty.SoundRegist.registStatusStep2;
       if (wasRegistering && !this.registStatusStep1 && !this.registStatusStep2) {
-        this.refreshRegistrationDetails();
+        // Each Step2 job (for example one re-measured sound) ends with this broadcast. Replacing the lists with
+        // loading messages every time made them hard to read, so check them again in the background.
+        this.refreshRegistrationDetails({ silent: true });
       } else if (!this.registStatus) {
         // A short Step2 job can start and finish between WebSocket broadcasts.
         this.$refs.failurePanel?.refreshOnStatusUpdate();

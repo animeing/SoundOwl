@@ -133,20 +133,25 @@ export default {
         // analysis list below it, and a click aimed at its Refresh results button would land elsewhere.
         if (this.failureStatusReady) this.refreshOnStatusUpdate();
         else this.refresh();
-        if (this.$refs.analysisList && !this.$refs.analysisList.loading) this.refreshAnalysisList();
-        if (this.$refs.bpmList && !this.$refs.bpmList.loading) this.$refs.bpmList.refresh();
+        // The lists below are checked again in the background too, so their rows stay on screen while they reload.
+        if (this.$refs.analysisList && !this.$refs.analysisList.loading) this.refreshAnalysisList({ silent: true });
+        this.refreshBpmList();
         this.$nextTick(() => this.$el.closest('.current-status-card')?.scrollIntoView({ block: 'start' }));
       }
     },
     analysisGap(value, previous) {
-      if (value > 0 && previous > 0 && value !== previous) this.refreshAnalysisList();
+      // The count changes while sounds are analyzed, so keep the current rows on screen while the list is checked again.
+      if (value > 0 && previous > 0 && value !== previous) this.refreshAnalysisList({ silent: true });
     }
   },
   mounted() { this.refresh(); },
   beforeUnmount() { this.pendingStatusRefresh = false; },
   methods: {
-    /** Reload the analysis list after the backend or registration state changes. */
-    refreshAnalysisList() { return this.$refs.analysisList?.refresh(); },
+    /**
+     * Reload the analysis list after the backend or registration state changes.
+     * @param {{silent?:boolean}} [options] silent keeps the current rows on screen while the list is checked again.
+     */
+    refreshAnalysisList(options = {}) { return this.$refs.analysisList?.refresh(options); },
     /** Check the sounds with BPM 0 again without a loading message, e.g. after re-measured sounds finish analysis. */
     refreshBpmList() {
       const list = this.$refs.bpmList;

@@ -59,11 +59,18 @@ export default {
   mounted() { this.refresh(); },
   beforeUnmount() { this.requestNumber += 1; },
   methods: {
-    /** Reload the current bounded page and full-library search result without starting analysis. */
-    async refresh() {
+    /**
+     * Reload the current bounded page and full-library search result without starting analysis.
+     * @param {{silent?:boolean}} [options] silent keeps the current rows on screen while checking again in the background
+     * (used when the analysis count changes or analysis ends, so the list does not flash a loading message).
+     */
+    async refresh(options = {}) {
+      const silent = options?.silent === true;
       const currentRequest = ++this.requestNumber;
-      this.loading = true;
-      this.loadError = false;
+      if (!silent) {
+        this.loading = true;
+        this.loadError = false;
+      }
       try {
         const parameters = new URLSearchParams({ limit: String(this.pageSize), offset: String(this.offset) });
         if (this.activeSearch) parameters.set('search', this.activeSearch);
@@ -76,8 +83,9 @@ export default {
         if (currentRequest !== this.requestNumber) return;
         if (result.total > 0 && this.offset >= result.total) {
           this.offset = Math.floor((result.total - 1) / this.pageSize) * this.pageSize;
-          return this.refresh();
+          return this.refresh({ silent });
         }
+        this.loadError = false;
         this.total = result.total;
         this.sounds = result.sounds;
       } catch {
