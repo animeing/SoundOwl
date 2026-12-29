@@ -141,10 +141,10 @@ export default {
     SoundOwlProperty.WebSocket.EventTarget.removeEventListener('update', this.updateCurrentStatus);
   },
   methods:{
-    /** Reload both detail lists after a backend change or registration action. */
+    /** Reload the detail lists (failures, analysis gap, sounds with BPM 0) after a backend change or registration action. */
     refreshRegistrationDetails() {
       const panel = this.$refs.failurePanel;
-      return Promise.all([panel?.refresh(), panel?.refreshAnalysisList()]);
+      return Promise.all([panel?.refresh(), panel?.refreshAnalysisList(), panel?.refreshBpmList()]);
     },
     reloadBackendSettings() {
       return new Promise((resolve, reject) => {

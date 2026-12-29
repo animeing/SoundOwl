@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { sha1 } from '../utils/hash.js';
 import { FailureHistoryUnavailableError } from '../db/registrationFailureStore.js';
-import { needsBpmMeasurement, queueBpmMeasurement } from './bpmMeasurement.js';
+import { needsBpmMeasurement, queueBpmMeasurement, remeasureUndetectedBpm } from './bpmMeasurement.js';
 
 const SOUND_EXTENSIONS = /\.(mp3|m4a|wav|ogg|flac|ape)$/i;
 
@@ -143,6 +143,16 @@ class SoundRegistrar {
       };
     }
     return { count: await this.repository.countSounds() };
+  }
+
+  /**
+   * BPM が 0（テンポを決められなかった）の曲を、未計測に戻して BPM だけを測り直すジョブを積みます。
+   * 設定画面の測り直しのボタンから使います。音量は測り直しません。
+   * @param {string|null} [soundHash=null] 1曲に絞る sound_hash。null の時は 0 の曲すべて。
+   * @returns {Promise<{count:number,queued:number}>} 未計測に戻した曲数と、そのうちジョブを積めた曲数。
+   */
+  remeasureUndetectedBpm(soundHash = null) {
+    return remeasureUndetectedBpm({ repository: this.repository, redis: this.redis, soundHash });
   }
 
   /**
