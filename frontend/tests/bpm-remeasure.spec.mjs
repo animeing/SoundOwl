@@ -21,13 +21,14 @@ function hashOf(index) {
  * BPM が 0 の曲を持つ backend の代役を用意して設定画面を開く。
  * 測り直した曲は一覧から外れ（未計測に戻る）、送られた要求を remeasureRequests に残す。
  */
-async function openSettings(page, testInfo, { soundCount = 2, remeasureResponse = null, listFails = false } = {}) {
+async function openSettings(page, testInfo, { soundCount = 2, remeasureResponse = null, listFails = false, beforeList = null } = {}) {
   const frontendUrl = testInfo.project.use.baseURL;
   let sounds = Array.from({ length: soundCount }, (_, index) => ({ hash: hashOf(index), title: `Quiet ballad ${index}`, path: `/music/ballad-${index}.flac` }));
   const remeasureRequests = [];
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
   await installSyntheticFrontendConfigMock(page, frontendUrl, DEFAULT_SYNTHETIC_BACKEND_URL);
   await page.route('**/api/undetected_bpm_sounds*', async (route) => {
+    if (beforeList) await beforeList();
     if (listFails) {
       await route.fulfill({ status: 503, headers: HEADERS, body: JSON.stringify({ status: 'error', detail: 'Could not load sounds without a BPM.' }) });
       return;
@@ -155,6 +156,29 @@ test('測り直した曲の解析が終わる → 一覧を読み直し、テン
   sendStatus({ regist_status: true, regist_status_step2: true });
   sendStatus();
   await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (2)' })).toBeVisible();
+});
+
+test('詳細を開き直す → 読み直しの間も今の行を出したままにし、届いた結果に入れ替える', async ({ page }, testInfo) => {
+  let holdList = false;
+  const heldLists = [];
+  const { setSounds } = await openSettings(page, testInfo, {
+    beforeList: async () => {
+      if (holdList) await new Promise((resolve) => { heldLists.push(resolve); });
+    },
+  });
+  await expect(page.getByText('Quiet ballad 1', { exact: true })).toBeVisible();
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('Quiet ballad 1', { exact: true })).toBeHidden();
+  holdList = true;
+  await page.locator('.status-detail-title').click();
+  await expect.poll(() => heldLists.length).toBeGreaterThanOrEqual(1);
+  await expect(bpmSection(page).getByText('Loading sounds…')).toHaveCount(0);
+  await expect(page.getByText('Quiet ballad 1', { exact: true })).toBeVisible();
+  setSounds([{ hash: hashOf(0), title: 'Quiet ballad 0', path: '/music/ballad-0.flac' }]);
+  holdList = false;
+  for (const release of heldLists) release();
+  await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (1)' })).toBeVisible();
+  await expect(page.getByText('Quiet ballad 1', { exact: true })).toHaveCount(0);
 });
 
 test('BPM が 0 でなくなっていた曲を測り直す → その理由を出し、接続を確かめるようには言わない', async ({ page }, testInfo) => {

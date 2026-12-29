@@ -625,6 +625,31 @@ test('a changed Analysis Count keeps the analysis rows on screen while the list 
   await expect(page.getByText('Gap track after')).toBeVisible();
 });
 
+test('reopening Detail keeps the analysis rows on screen while they are checked again', async ({ page }, testInfo) => {
+  let holdLookups = false;
+  const heldLookups = [];
+  let analysisTitle = 'Reopen track before';
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' }, () => ({
+    counts: { step1: 0, step2: 0 }, total: 0, failures: [],
+  }), async () => {
+    if (holdLookups) await new Promise((resolve) => { heldLookups.push(resolve); });
+    return { total: 1, sounds: [{ hash: 'reopen', title: analysisTitle, path: '/music/reopen.wav' }] };
+  });
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('Reopen track before')).toBeVisible();
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('Reopen track before')).toBeHidden();
+  holdLookups = true;
+  await page.locator('.status-detail-title').click();
+  await expect.poll(() => heldLookups.length).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText('Loading sounds…')).toHaveCount(0);
+  await expect(page.getByText('Reopen track before')).toBeVisible();
+  analysisTitle = 'Reopen track after';
+  holdLookups = false;
+  for (const release of heldLookups) release();
+  await expect(page.getByText('Reopen track after')).toBeVisible();
+});
+
 test('long failure lists can be browsed in bounded pages on Settings', async ({ page }, testInfo) => {
   const failures = Array.from({ length: 30 }, (_, index) => ({
     step: 1,
