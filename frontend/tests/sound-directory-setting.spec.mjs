@@ -41,7 +41,7 @@ async function openSettings(page, testInfo, directorySettings, failureResponse =
   }
   if (analysisResponse) {
     await page.route('**/api/unanalysed_sounds*', async (route) => {
-      const result = analysisResponse(new URL(route.request().url()));
+      const result = await analysisResponse(new URL(route.request().url()));
       await route.fulfill({
         status: result.status || 200,
         headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -555,6 +555,74 @@ test('an idle status update waits for an in-flight failure lookup before refresh
   await expect(page.getByText('/music/delayed-step2.wav')).toBeVisible();
   await expect(page.getByText('Loading failure details…')).toHaveCount(0);
   releaseLookup();
+});
+
+test('the end of a Step2 job keeps the failure and analysis rows on screen while they are checked again', async ({ page }, testInfo) => {
+  let statusSocket;
+  let holdLookups = false;
+  const heldLookups = [];
+  let failureTarget = '/music/before-step2.wav';
+  let analysisTitle = 'Waiting track before';
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:8080\//, (webSocket) => {
+    statusSocket = webSocket;
+    webSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  });
+  /** Hold a lookup that starts while holdLookups is set, and answer with the values at release time. */
+  const held = async (answer) => {
+    if (holdLookups) await new Promise((resolve) => { heldLookups.push(resolve); });
+    return answer();
+  };
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' },
+    () => held(() => ({ counts: { step1: 0, step2: 1 }, total: 1, failures: [{ step: 2, target: failureTarget, reason: 'Could not analyze audio loudness.' }] })),
+    () => held(() => ({ total: 1, sounds: [{ hash: 'waiting', title: analysisTitle, path: '/music/waiting.wav' }] })));
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('/music/before-step2.wav')).toBeVisible();
+  await expect(page.getByText('Waiting track before')).toBeVisible();
+  holdLookups = true;
+  // A short Step2 job (for example one re-measured sound) starts and ends.
+  statusSocket.send(JSON.stringify({ ...LAYOUT_WEBSOCKET_STATUS, context: { ...LAYOUT_WEBSOCKET_STATUS.context, regist_status: true, regist_status_step2: true } }));
+  statusSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  await expect.poll(() => heldLookups.length).toBeGreaterThanOrEqual(2);
+  await expect(page.getByText('Loading failure details…')).toHaveCount(0);
+  await expect(page.getByText('Loading sounds…')).toHaveCount(0);
+  await expect(page.getByText('/music/before-step2.wav')).toBeVisible();
+  await expect(page.getByText('Waiting track before')).toBeVisible();
+  failureTarget = '/music/after-step2.wav';
+  analysisTitle = 'Waiting track after';
+  holdLookups = false;
+  for (const release of heldLookups) release();
+  await expect(page.getByText('/music/after-step2.wav')).toBeVisible();
+  await expect(page.getByText('Waiting track after')).toBeVisible();
+});
+
+test('a changed Analysis Count keeps the analysis rows on screen while the list is checked again', async ({ page }, testInfo) => {
+  let statusSocket;
+  let holdLookups = false;
+  const heldLookups = [];
+  let analysisTitle = 'Gap track before';
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:8080\//, (webSocket) => {
+    statusSocket = webSocket;
+    webSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  });
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' }, () => ({
+    counts: { step1: 0, step2: 0 }, total: 0, failures: [],
+  }), async () => {
+    if (holdLookups) await new Promise((resolve) => { heldLookups.push(resolve); });
+    return { total: 1, sounds: [{ hash: 'gap', title: analysisTitle, path: '/music/gap.wav' }] };
+  });
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('Gap track before')).toBeVisible();
+  holdLookups = true;
+  const context = LAYOUT_WEBSOCKET_STATUS.context;
+  statusSocket.send(JSON.stringify({ ...LAYOUT_WEBSOCKET_STATUS, context: { ...context, regist_data_count: { ...context.regist_data_count, analysis_sound: context.regist_data_count.analysis_sound - 1 } } }));
+  await expect.poll(() => heldLookups.length).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText('3 sounds outside Analysis Count', { exact: false })).toBeVisible();
+  await expect(page.getByText('Loading sounds…')).toHaveCount(0);
+  await expect(page.getByText('Gap track before')).toBeVisible();
+  analysisTitle = 'Gap track after';
+  holdLookups = false;
+  for (const release of heldLookups) release();
+  await expect(page.getByText('Gap track after')).toBeVisible();
 });
 
 test('long failure lists can be browsed in bounded pages on Settings', async ({ page }, testInfo) => {
