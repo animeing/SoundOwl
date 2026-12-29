@@ -133,9 +133,8 @@ export default {
         // analysis list below it, and a click aimed at its Refresh results button would land elsewhere.
         if (this.failureStatusReady) this.refreshOnStatusUpdate();
         else this.refresh();
-        // The lists below are checked again in the background too, so their rows stay on screen while they reload.
-        if (this.$refs.analysisList && !this.$refs.analysisList.loading) this.refreshAnalysisList({ silent: true });
-        this.refreshBpmList();
+        if (this.$refs.analysisList && !this.$refs.analysisList.loading) this.refreshAnalysisList();
+        if (this.$refs.bpmList && !this.$refs.bpmList.loading) this.$refs.bpmList.refresh();
         this.$nextTick(() => this.$el.closest('.current-status-card')?.scrollIntoView({ block: 'start' }));
       }
     },
