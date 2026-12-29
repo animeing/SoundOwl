@@ -68,6 +68,53 @@
       "kind": "history",
       "reference": "docs/improvement-decisions/websocket-status-push.json（#530）",
       "finding": "定期配信は取りこぼしや外部からの DB 変更を拾う役割として残された。今回の利用者の判断で取りやめる。"
+    },
+    {
+      "kind": "test",
+      "reference": "PR #601 の CI（1699da6）",
+      "finding": "Backend Contract の単体テスト・網羅率ゲート（status-push・origin）と契約テスト、画面チェックの8ジョブがすべて成功。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "WebSocket は接続した時にその対象にのみ配信する",
+        "delivered": "接続直後の状態はその接続へだけ送る（変更前から同じ）。その後の配信は、接続ごとに前回送った状態と違う時だけ送る。",
+        "evidence": "runtime-realtime.test.js の、後から接続して同じ状態を受け取った端末には送らないテストと、初回と同じ状態は送り直さないテスト。",
+        "status": "met"
+      },
+      {
+        "requested": "サーバーの状態に配信すべき変更があった時にのみ配信する",
+        "delivered": "配信は StatusChangeNotifier からの通知だけで行い、前回と同じ状態は送らない。定期配信が拾っていた設定の保存・DB のセットアップ・BPM の測り直しでも通知する。状態に失敗の記録の件数と最新時刻、BPM 0 の曲数を載せた。",
+        "evidence": "status-change-only-push.test.js（通知と状態の項目）、契約テスト『websocket sends no periodic status and sends a changed status when the settings change』（設定の保存で変わった状態が届く）。",
+        "status": "met"
+      },
+      {
+        "requested": "WebSocket で〇秒ごとに配信するのをやめる",
+        "delivered": "statusWebSocket.js から定期配信（start と interval）を外し、config の WEBSOCKET_INTERVAL_MS を削除した。",
+        "evidence": "runtime-realtime.test.js（start が無い）、契約テスト（6秒待っても同じ状態が続けて届かない）。",
+        "status": "met"
+      },
+      {
+        "requested": "画面の一覧は読み込み中を出さず、届いた値が変わった時だけ更新する",
+        "delivered": "SettingFormComponent が、失敗の記録・曲数と解析済み数・BPM 0 の曲数のうち変わった値の一覧だけを、今の行を出したまま読み直す。登録終了時と待機中の配信での読み直しはやめた。",
+        "evidence": "sound-directory-setting.spec.mjs の3件（読み込み中を出さない2件、値が変わらなければ読まない・変わった一覧だけ読む1件）と bpm-remeasure.spec.mjs。CI の画面チェック8ジョブで成功。",
+        "status": "met"
+      },
+      {
+        "requested": "テストを既存 CI に組み込み、実装箇所の網羅率100%を目指す",
+        "delivered": "新しい集計（statusSummary.js）は test:coverage:status-push で C0/C1 100% を確かめ、backend-contract.yml に組み込んだ。statusWebSocket.js は既存の origin ゲートで100%。",
+        "evidence": "CI の Backend Contract ジョブ（1699da6）。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "定期配信が拾っていた変更が画面へ届かなくならないか、同じ状態を送らない判定で必要な配信が落ちないか、重なった配信で古い状態が届かないか、画面が最初の受信で無駄に読み直さないか、失敗の記録が読めない時に状態全体の配信が止まらないかを反証した。",
+      "finding": "件数を変える API のうち設定の保存・DB のセットアップ・BPM の測り直しは通知を出していなかった。外部から DB を直接変えた場合は通知されない。",
+      "response": "3つの API に通知を足してテストした。外部からの DB 変更は、利用者の依頼どおり定期配信を残さないため対象外とし、next_check に書いた。失敗の記録の集計に失敗した時は項目を null にして残りを送るようにした。",
+      "verified_against_source": "server.js の配線、handlers.js の通知位置、statusWebSocket.js の送信判定、websocket.js と SettingFormComponent.vue の受信処理を照合し、CI の単体テスト・契約テスト・画面テストで確かめた。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
