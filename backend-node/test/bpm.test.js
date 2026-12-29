@@ -5,6 +5,7 @@ import {
   analyzeBpm,
   averagedAutocorrelation,
   estimateBpm,
+  octaveOfAlternation,
   octaveOfSteadyBeat,
   pcmFromBuffer,
   refineLag,
@@ -320,7 +321,7 @@ test('estimateBpm: 2拍目と3拍目の裏を食う 150 BPM の曲 → 2/3 の 1
   }
 });
 
-test('estimateBpm: 途中で倍速・半速の候補が入れ替わる曲 → 前半のテンポのまま（新旧で比べる）', SLOW, async () => {
+test('estimateBpm: 途中で倍速・半速の候補が入れ替わる曲 → 120 のまま、四つ打ち 140 から 70 のロックへ移る曲は後半の 70（前の方式は 140）', SLOW, async () => {
   // 120 BPM のロックから同じテンポのハーフタイム（強い拍が 60 BPM）へ移る曲。前の方式も 120。
   const rockThenHalf = concatenate(
     synthesizeSong(120, { sampleRate: RATE, seconds: 30, pattern: 'rock' }),
@@ -328,13 +329,55 @@ test('estimateBpm: 途中で倍速・半速の候補が入れ替わる曲 → �
   );
   const halfTime = await estimateBpm(rockThenHalf, RATE);
   assert.ok(halfTime !== null && Math.abs(halfTime - 120) <= 0.5, `expected 120, got ${halfTime}`);
-  // 140 BPM の四つ打ちから、半分の 70 BPM のロックへ移る曲。前の方式も 140（倍速の 140 で読み続ける）。
+  // 140 BPM の四つ打ちから、半分の 70 BPM のロックへ移る曲。main と 65b7754 は 140（倍速の 140 で読み続ける）。
+  // 前半の四つ打ちにはスネアが無く、キックの後にスネアが交互に鳴るのは後半の 70 だけなので、70 と読む。どちらの区間の速さとも言えるため、後半の速さを期待値にする。
   const fourThenHalf = concatenate(
     synthesizeSong(140, { sampleRate: RATE, seconds: 30, pattern: 'four' }),
     synthesizeSong(70, { sampleRate: RATE, seconds: 30, pattern: 'rock', seed: 4 }),
   );
   const switched = await estimateBpm(fourThenHalf, RATE);
-  assert.ok(switched !== null && Math.abs(switched - 140) <= 0.5, `expected 140, got ${switched}`);
+  assert.ok(switched !== null && Math.abs(switched - 70) <= 0.5, `expected 70, got ${switched}`);
+});
+
+test('estimateBpm: キックとスネアが交互に鳴る速いロック 170・160、遅いロック 74、ハーフタイム 80 → 倍・半分に読まない（65b7754 は 85・80・148・160）', SLOW, async () => {
+  await assertTempo(170, { pattern: 'rock' });
+  await assertTempo(160, { pattern: 'rock' });
+  await assertTempo(74, { pattern: 'rock' });
+  await assertTempo(80, { pattern: 'halftime' });
+});
+
+/** 拍の間隔 beatLag ごとに、低音（キック）と中音（スネア）を交互に置いた強さの列を作る。 */
+function alternatingStrengths(beatLag, length) {
+  const low = new Float32Array(length);
+  const mid = new Float32Array(length);
+  for (let beat = 0; beat * beatLag < length; beat++) {
+    (beat % 2 === 0 ? low : mid)[Math.round(beat * beatLag)] = 1;
+  }
+  return { low, mid };
+}
+
+test('octaveOfAlternation: キックの1拍後にスネアが鳴る間隔へ、倍・半分から選び直す。交互に鳴らない列や範囲外の速さでは動かさない', () => {
+  const fps = FRAMES_PER_SECOND;
+  const beatLag = (60 * fps) / 100;
+  const { low, mid } = alternatingStrengths(beatLag, Math.round(fps * 60));
+  // 半分の 50 BPM で読んでいたら速い方の 100 へ、倍の 200 BPM で読んでいたら遅い方の 100 へ。
+  assert.equal(octaveOfAlternation(low, mid, beatLag * 2, fps), beatLag);
+  assert.equal(octaveOfAlternation(low, mid, beatLag / 2, fps), beatLag);
+  assert.equal(octaveOfAlternation(low, mid, beatLag, fps), beatLag);
+  // 低音と中音が同時に鳴るだけの列では、交互に鳴る間隔が無いので動かさない。
+  const together = new Float32Array(low.length);
+  for (let index = 0; index < together.length; index += Math.round(beatLag)) together[index] = 1;
+  assert.equal(octaveOfAlternation(together, together, beatLag, fps), beatLag);
+  // 半分にすると 50 BPM 未満、倍にすると 220 BPM を超える時は、その向きを試さない。
+  const slowLag = (60 * fps) / 60;
+  const slow = alternatingStrengths(slowLag / 2, Math.round(fps * 60));
+  assert.equal(octaveOfAlternation(slow.low, slow.mid, slowLag * 1.2, fps), slowLag * 1.2);
+  const fastLag = (60 * fps) / 200;
+  const fast = alternatingStrengths(fastLag * 2, Math.round(fps * 60));
+  assert.equal(octaveOfAlternation(fast.low, fast.mid, fastLag, fps), fastLag * 2);
+  // 音の無い列（全て 0）でも止まらず、そのまま返す。
+  const silent = new Float32Array(low.length);
+  assert.equal(octaveOfAlternation(silent, silent, beatLag, fps), beatLag);
 });
 
 test('estimateBpm: 白色雑音 → null、不規則な雑音の塊（既知の誤検出）→ 今は BPM が付く。減ったら期待値をこの結果に合わせて更新する', SLOW, async () => {

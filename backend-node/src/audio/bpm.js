@@ -92,6 +92,21 @@ const WHOLE_CORRELATION_WEIGHT = 0.9;
 const STEADY_PERIODICITY = 0.3;
 // 倍・半分の間隔の近くで山を探す幅（フレーム数）。整数の間隔を2倍・半分にした時のずれを見込む。
 const OCTAVE_SEARCH_FRAMES = 2;
+// キックとスネアが交互に鳴る間隔から倍・半分を選び直すための、低音と中音の境目（Hz）。
+// 低音はキック・ベース、中音はスネアの胴・歌・伴奏を拾う。高音（2500 Hz〜）はハイハットが拍の間も刻むため使わない。
+const LOW_BAND_MAX_HZ = 150;
+const MID_BAND_MAX_HZ = 2500;
+// 低音と中音の列の相互相関を測る間隔の幅（秒）。拍の間隔を2倍・半分にした時のずれと、キックとスネアのわずかなずれを見込む。
+const ALTERNATION_SEARCH_SECONDS = 0.03;
+// 選び直すのは、交互に鳴る強さに速さの重みを掛けた点数が、今の拍の 1.3 倍を超える時だけ。
+// ギターだけの録音では、ベース音と和音が交互に鳴るだけで倍・半分に動き、合っていた曲が外れるため、差がはっきりした時に限る。
+// 拍の注釈付きの実録音415曲 / GTZAN 999曲の一致数（選び直し無しは 284 / 726）は、
+// 1.2: 284 / 756、1.3: 286 / 748、1.5: 287 / 739 曲。main で合っていて外れる曲は 1.2: 5、1.3: 3、1.5: 2 曲。
+const ALTERNATION_MARGIN = 1.3;
+// 遅い方へ選び直す時は、速さの重みを弱める（重みの平方根を掛ける）。120 BPM 寄りの重みが、遅いバラードを倍で読ませるため。
+// GTZAN の 80 BPM 未満 117 曲の一致数は、平方根で 53、そのまま（1乗）で 48 曲（選び直し無しは 51）。
+// 415曲では平方根で 286、そのままで 288 曲。報告の多い遅い曲を優先して平方根にした。
+const SLOWER_ALTERNATION_PRIOR_EXPONENT = 0.5;
 // ほぼ無音の音源はテンポ無しとする（-60 dBFS 相当）。
 const MIN_RMS = 0.001;
 // 拍の間隔を小数まで求め直す時に測る拍の数。長い周期で測るほど、1フレームの誤差の影響が小さくなる。
@@ -184,7 +199,7 @@ async function estimateBpm(samples, sampleRate) {
     return null;
   }
   const framesPerSecond = sampleRate / HOP_SIZE;
-  const { strengths, envelope, bandFluctuation } = await onsetEnvelope(samples, sampleRate);
+  const { strengths, lowStrengths, midStrengths, envelope, bandFluctuation } = await onsetEnvelope(samples, sampleRate);
   if (bandFluctuation < MIN_BAND_FLUCTUATION_DB) {
     return null;
   }
@@ -200,7 +215,8 @@ async function estimateBpm(samples, sampleRate) {
   const supportedLag = threeToTwoAlternative(tempogram, wholeCorrelations, beatLag, shortestLag, longestLag, framesPerSecond);
   const unsmoothedTempogram = await averagedAutocorrelation(strengths, framesPerSecond, shortestLag, longestLag * PERIODICITY_HARMONICS);
   const lag = octaveOfSteadyBeat(unsmoothedTempogram, supportedLag, shortestLag, longestLag, framesPerSecond);
-  const bpm = lagToBpm(refineLag(envelope, lag), framesPerSecond);
+  const finalLag = octaveOfAlternation(lowStrengths, midStrengths, refineLag(envelope, lag), framesPerSecond);
+  const bpm = lagToBpm(finalLag, framesPerSecond);
   return Math.round(bpm * BPM_DECIMAL_SCALE) / BPM_DECIMAL_SCALE;
 }
 
@@ -376,6 +392,86 @@ function octaveOfSteadyBeat(unsmoothedTempogram, supportedLag, shortestLag, long
 }
 
 /**
+ * キックとスネアが交互に鳴る間隔から、倍・半分のどちらで読むかを選び直します。
+ * 全周波数を合計した列では、キック・スネア・ハイハットが同じ山になり、交互に鳴る2つの音を区別できません。
+ * そこで、低音（キック・ベース）の打撃音の、拍の間隔だけ後に中音（スネアの胴など）が鳴る強さと、その逆の強さを相互相関で測り、平均します。
+ * まず半分の間隔（速い方）を、次に倍の間隔（遅い方、重みを弱める）を、今の拍と比べ、点数が ALTERNATION_MARGIN 倍を超えた方へ移します。
+ * 歌と伴奏だけの曲のように低音と中音が交互に鳴らない曲では、どちらも超えず、今の拍のままです。
+ * @param {Float32Array} lowStrengths 低音の打撃音の強さの列
+ * @param {Float32Array} midStrengths 中音の打撃音の強さの列
+ * @param {number} lag 今の拍の間隔（フレーム数、小数可）
+ * @param {number} framesPerSecond 1秒あたりのフレーム数
+ * @returns {number} 選び直した拍の間隔（フレーム数）
+ */
+function octaveOfAlternation(lowStrengths, midStrengths, lag, framesPerSecond) {
+  const low = normalizedSeries(lowStrengths);
+  const mid = normalizedSeries(midStrengths);
+  const searchFrames = Math.max(1, Math.round(ALTERNATION_SEARCH_SECONDS * framesPerSecond));
+  const alternationAt = (octaveLag) =>
+    (bestCrossCorrelation(low, mid, octaveLag, searchFrames) + bestCrossCorrelation(mid, low, octaveLag, searchFrames)) / 2;
+  // 今の拍で交互に鳴る強さが負（ずれている）の時は 0 として比べる。負の値に倍率を掛けると、弱い候補でも越えてしまうため。
+  const currentAlternation = Math.max(0, alternationAt(lag));
+  const currentWeight = tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+  const fasterLag = lag / 2;
+  const fasterBpm = lagToBpm(fasterLag, framesPerSecond);
+  if (fasterBpm <= MAX_BPM && alternationAt(fasterLag) * tempoPriorWeight(fasterBpm) > ALTERNATION_MARGIN * currentAlternation * currentWeight) {
+    return fasterLag;
+  }
+  const slowerLag = lag * 2;
+  const slowerBpm = lagToBpm(slowerLag, framesPerSecond);
+  if (
+    slowerBpm >= MIN_BPM &&
+    alternationAt(slowerLag) * tempoPriorWeight(slowerBpm) ** SLOWER_ALTERNATION_PRIOR_EXPONENT >
+      ALTERNATION_MARGIN * currentAlternation * currentWeight ** SLOWER_ALTERNATION_PRIOR_EXPONENT
+  ) {
+    return slowerLag;
+  }
+  return lag;
+}
+/**
+ * 列から平均を引き、長さ（2乗和の平方根）を1にします。2つの列の相互相関を -1〜1 で比べるために使います。
+ * @param {Float32Array} series 列
+ * @returns {Float64Array} 平均0・長さ1の列（全て同じ値なら全て0）
+ */
+function normalizedSeries(series) {
+  let mean = 0;
+  for (const value of series) {
+    mean += value;
+  }
+  mean /= series.length;
+  const normalized = new Float64Array(series.length);
+  let energy = 0;
+  for (let index = 0; index < series.length; index++) {
+    normalized[index] = series[index] - mean;
+    energy += normalized[index] * normalized[index];
+  }
+  const scale = energy > 0 ? 1 / Math.sqrt(energy) : 0;
+  for (let index = 0; index < normalized.length; index++) {
+    normalized[index] *= scale;
+  }
+  return normalized;
+}
+/**
+ * first の後、centerLag の前後 searchFrames フレームの間隔で second が続く強さ（相互相関の最大値）を求めます。
+ * @param {Float64Array} first 先に鳴る列（平均0・長さ1）
+ * @param {Float64Array} second 後に鳴る列（平均0・長さ1）
+ * @param {number} centerLag 間隔（フレーム数、小数可）
+ * @param {number} searchFrames 前後に探す幅（フレーム数）
+ * @returns {number} 相互相関の最大値
+ */
+function bestCrossCorrelation(first, second, centerLag, searchFrames) {
+  let best = -Infinity;
+  const lastLag = Math.min(first.length - 1, Math.ceil(centerLag) + searchFrames);
+  for (let lag = Math.max(1, Math.floor(centerLag) - searchFrames); lag <= lastLag; lag++) {
+    let sum = 0;
+    for (let index = 0; index + lag < first.length; index++) {
+      sum += first[index] * second[index + lag];
+    }
+    best = Math.max(best, sum);
+  }
+  return best;
+}
+/**
  * 1つの拍の間隔の周期性を求めます。その間隔と2〜PERIODICITY_HARMONICS 倍の間隔の自己相関の平均で、区間より長い倍数の間隔は使いません。
  * ただし、その間隔自身の自己相関の方が小さい時はそちらにします。2回だけの打撃（4倍の間隔に1組だけ山がある）のように、
  * その間隔で繰り返していない列を、倍数の間隔の1組の山だけで周期があるとしないためです。
@@ -501,21 +597,34 @@ function refineLag(envelope, lag) {
  * ぼかして平均を引いた envelope）と、帯域ごとの音量の揺れの最大（dB）。
  */
 async function onsetEnvelope(samples, sampleRate) {
-  const { spectralFlux, bandLevels } = await spectralFrames(samples, sampleRate);
+  const { spectralFlux, lowFlux, midFlux, bandLevels } = await spectralFrames(samples, sampleRate);
   // 前後約0.5秒（合わせて約1秒）の平均を取る半径（フレーム数）。
   const averageRadius = Math.round(sampleRate / HOP_SIZE / 2);
   const bandFluctuation = largestBandFluctuation(bandLevels, averageRadius);
 
   // 曲の盛り上がりのようなゆっくりした変化を除き、平均より強い瞬間（打撃音）だけを残す。
-  const localAverages = movingAverages(spectralFlux, averageRadius);
-  const strengths = new Float32Array(spectralFlux.length);
-  for (let frameIndex = 0; frameIndex < spectralFlux.length; frameIndex++) {
-    strengths[frameIndex] = Math.max(0, spectralFlux[frameIndex] - localAverages[frameIndex]);
-  }
+  const strengths = onsetStrengths(spectralFlux, averageRadius);
+  // 低音と中音の列は、キックとスネアが交互に鳴る間隔を測るためだけに使う。
+  const lowStrengths = onsetStrengths(lowFlux, averageRadius);
+  const midStrengths = onsetStrengths(midFlux, averageRadius);
   const envelope = smoothEnvelope(strengths, ONSET_SMOOTHING_SIGMA_FRAMES);
   // 全体の平均を引いておく。正の値だけの列のままでは、周期と無関係な雑音でも自己相関が大きくなる。
   subtractMean(envelope);
-  return { strengths, envelope, bandFluctuation };
+  return { strengths, lowStrengths, midStrengths, envelope, bandFluctuation };
+}
+/**
+ * 周波数成分の増えた分の列から、前後約1秒の平均を引き、平均より強い瞬間（打撃音）だけを残します。
+ * @param {Float32Array} flux 増えた分の列
+ * @param {number} averageRadius 平均を取る半径（フレーム数）
+ * @returns {Float32Array} 打撃音の強さの列
+ */
+function onsetStrengths(flux, averageRadius) {
+  const localAverages = movingAverages(flux, averageRadius);
+  const strengths = new Float32Array(flux.length);
+  for (let frameIndex = 0; frameIndex < flux.length; frameIndex++) {
+    strengths[frameIndex] = Math.max(0, flux[frameIndex] - localAverages[frameIndex]);
+  }
+  return strengths;
 }
 
 /**
@@ -539,6 +648,10 @@ async function spectralFrames(samples, sampleRate) {
   let currentLogMagnitudes = new Float64Array(BIN_COUNT);
   const bandEnergy = new Float64Array(bandCount);
   const spectralFlux = new Float32Array(frameCount);
+  const lowFlux = new Float32Array(frameCount);
+  const midFlux = new Float32Array(frameCount);
+  const lowBandEndBin = Math.ceil((LOW_BAND_MAX_HZ * FRAME_SIZE) / sampleRate);
+  const midBandEndBin = Math.ceil((MID_BAND_MAX_HZ * FRAME_SIZE) / sampleRate);
   const bandLevels = Array.from({ length: bandCount }, () => new Float32Array(frameCount));
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
@@ -549,25 +662,35 @@ async function spectralFrames(samples, sampleRate) {
     fft.realTransform(spectrum, frame);
     bandEnergy.fill(0);
     let weightedIncreaseSum = 0;
+    let lowIncreaseSum = 0;
+    let midIncreaseSum = 0;
     for (let bin = 1; bin < BIN_COUNT; bin++) {
       // fft.js の出力は実部と虚部を交互に並べた列（bin 番目の実部が 2*bin、虚部が 2*bin+1）。
       const magnitude = Math.hypot(spectrum[2 * bin], spectrum[2 * bin + 1]);
       currentLogMagnitudes[bin] = Math.log1p(LOG_COMPRESSION_GAIN * magnitude);
       const increase = currentLogMagnitudes[bin] - previousLogMagnitudes[bin];
       if (frameIndex > 0 && increase > 0) {
-        weightedIncreaseSum += increase * binWeights[bin];
+        const weightedIncrease = increase * binWeights[bin];
+        weightedIncreaseSum += weightedIncrease;
+        if (bin < lowBandEndBin) {
+          lowIncreaseSum += weightedIncrease;
+        } else if (bin < midBandEndBin) {
+          midIncreaseSum += weightedIncrease;
+        }
       }
       if (bandOfBin[bin] >= 0) {
         bandEnergy[bandOfBin[bin]] += magnitude * magnitude;
       }
     }
     spectralFlux[frameIndex] = weightedIncreaseSum;
+    lowFlux[frameIndex] = lowIncreaseSum;
+    midFlux[frameIndex] = midIncreaseSum;
     for (let band = 0; band < bandCount; band++) {
       bandLevels[band][frameIndex] = 10 * Math.log10(bandEnergy[band] + BAND_ENERGY_FLOOR);
     }
     [previousLogMagnitudes, currentLogMagnitudes] = [currentLogMagnitudes, previousLogMagnitudes];
   }
-  return { spectralFlux, bandLevels };
+  return { spectralFlux, lowFlux, midFlux, bandLevels };
 }
 
 /**
@@ -757,6 +880,7 @@ export {
   analyzeBpm,
   averagedAutocorrelation,
   estimateBpm,
+  octaveOfAlternation,
   octaveOfSteadyBeat,
   pcmFromBuffer,
   refineLag,
