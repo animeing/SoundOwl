@@ -131,16 +131,12 @@ export default {
       if (value !== null && value !== undefined) {
         // Once records are shown, check again in the background: the taller loading message would move the
         // analysis list below it, and a click aimed at its Refresh results button would land elsewhere.
-        if (this.failureStatusReady) this.refreshOnStatusUpdate();
+        if (this.failureStatusReady) this.refreshFailuresQuietly();
         else this.refresh();
         if (this.$refs.analysisList && !this.$refs.analysisList.loading) this.refreshAnalysisList();
         if (this.$refs.bpmList && !this.$refs.bpmList.loading) this.$refs.bpmList.refresh();
         this.$nextTick(() => this.$el.closest('.current-status-card')?.scrollIntoView({ block: 'start' }));
       }
-    },
-    analysisGap(value, previous) {
-      // The count changes while sounds are analyzed, so keep the current rows on screen while the list is checked again.
-      if (value > 0 && previous > 0 && value !== previous) this.refreshAnalysisList({ silent: true });
     }
   },
   mounted() { this.refresh(); },
@@ -157,10 +153,8 @@ export default {
       if (!list || list.loading) return;
       return list.refresh({ silent: true });
     },
-    /** Check saved failures on idle status broadcasts, including jobs missed between broadcasts. */
-    refreshOnStatusUpdate() {
-      // A re-measured sound without a tempo comes back to the BPM 0 list when its short Step2 job ends between broadcasts.
-      this.refreshBpmList();
+    /** Check saved failures again in the background, e.g. when the failure counts in the status change. */
+    refreshFailuresQuietly() {
       if (this.loading || this.backgroundRefreshInProgress) {
         this.pendingStatusRefresh = true;
         return;

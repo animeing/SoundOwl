@@ -1086,7 +1086,7 @@ test('websocket refuses a page from another site', { timeout: 10000 }, async () 
   assert.equal(status, 403);
 });
 
-test('websocket sends periodic status with expected fixture counts', { timeout: 15000 }, async () => {
+test('websocket sends no periodic status and sends a changed status when the settings change', { timeout: 20000 }, async () => {
   if (!IS_FIXTURE) {
     return;
   }
@@ -1100,13 +1100,30 @@ test('websocket sends periodic status with expected fixture counts', { timeout: 
     await waitFor(() => messages.length > 0);
     assertStatusEnvelope(messages[0]);
 
-    const firstTime = messages[0].time;
-    // The server's interval starts before this connection, so the first periodic tick can arrive immediately.
-    await waitFor(() => messages.length > 1, 10000);
-    const periodic = messages[1];
-    assertStatusEnvelope(periodic);
-    assert.ok(periodic.time >= firstTime);
-    assert.equal(Object.hasOwn(periodic.context, 'message'), false);
+    // 一定間隔では送らない（以前の既定は5秒ごと）。解析が動いていれば変わった状態は届くが、同じ状態は続けて届かない。
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    for (let index = 1; index < messages.length; index += 1) {
+      assert.notDeepEqual(messages[index].context, messages[index - 1].context, 'an unchanged status is not sent again');
+    }
+    const sentBeforeUpdate = messages.length;
+
+    // 再接続の設定を変えると、変わった状態がすぐ届く。
+    const { json: current } = await fetchJson('/api/get_setting');
+    const retryCount = String(current.websocket_retry_count) === '9' ? '8' : '9';
+    const update = await fetchText('/api/update_setting', formRequest({
+      db_ip_address: 'soundowl-db',
+      db_name: 'sound',
+      db_user: 'root',
+      db_pass: 'sound',
+      redis_ip_address: 'soundowl-redis',
+      sound_directory: '/music',
+      exclusionPaths: 'NONE',
+      websocket_retry_count: retryCount,
+      websocket_retry_interval: '4321',
+    }));
+    assert.equal(update.response.status, 200);
+    await waitFor(() => messages.slice(sentBeforeUpdate).some((message) => String(message.context.websocket.retry_count) === retryCount));
+    for (const message of messages.slice(sentBeforeUpdate)) assertStatusEnvelope(message);
   } finally {
     socket.close();
   }

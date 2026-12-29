@@ -6,6 +6,7 @@ import { createAllowedOriginHandlers } from './allowedOrigins.js';
 import { MAX_IMPULSE_RESPONSE_FILE_BYTES } from './bodyLimits.js';
 import { SEARCH_PAGE_SIZE_MAX, parseSearchPage } from './searchPaging.js';
 import { parseHistoryCursor } from './historyCursor.js';
+import { countUndetectedBpmSounds, summarizeRegistrationFailures } from './statusSummary.js';
 import {
   SETTINGS_SOURCE,
   databaseCacheNamespace,
@@ -48,7 +49,21 @@ function createApiHandlers(deps) {
     database,
     onDatabaseChanged,
     countPendingAnalysis,
+    onStatusChanged,
   } = deps;
+
+  /**
+   * 状態の配信に載る値（件数、再接続の設定、失敗の記録など）を変えた後に呼ぶ。WebSocket は値が変わった時だけ送るため、
+   * 定期配信に頼らずここで知らせる。通知の失敗は API の結果に影響させない。
+   * @returns {void}
+   */
+  function notifyStatusChanged() {
+    try {
+      onStatusChanged?.();
+    } catch (error) {
+      console.error('Status change notification failed:', error);
+    }
+  }
 
   /** 設定の保存を直列にするための、直前の保存の完了。 */
   let settingsWrites = Promise.resolve();
@@ -137,7 +152,7 @@ function createApiHandlers(deps) {
     ...(deps.allowedOrigins ? createAllowedOriginHandlers(deps.allowedOrigins) : {}),
 
     async siteStatus() {
-      return json(await statusPayload(repository, deps.lockService, true, settingsStore));
+      return json(await statusPayload(repository, deps.lockService, true, settingsStore, failureStore));
     },
 
     async lockStatus() {
@@ -167,7 +182,11 @@ function createApiHandlers(deps) {
      */
     updateSetting(request) {
       // DB の切替と別の保存が重なると、後から書いた方が接続先と違う DB 欄を残すため、保存を直列にする。
-      const run = settingsWrites.then(() => saveSettings(request));
+      const run = settingsWrites.then(() => saveSettings(request)).then((response) => {
+        // 再接続の設定や接続先の DB（件数）が変わった可能性があるので、保存できたら状態の配信へ知らせる。
+        if (response.status === 200) notifyStatusChanged();
+        return response;
+      });
       settingsWrites = run.catch(() => {});
       return run;
     },
@@ -203,6 +222,8 @@ function createApiHandlers(deps) {
           });
         }
         await schemaService.create();
+        // 作り直した DB では件数も失敗の記録も変わるので、状態の配信へ知らせる。
+        notifyStatusChanged();
         return json({ status: 'success' });
       } finally {
         leaveDatabase();
@@ -292,6 +313,8 @@ function createApiHandlers(deps) {
         if (hash !== null && result.count === 0) {
           return json({ status: 'error', detail: 'This sound does not have a BPM of 0.' }, 404);
         }
+        // 未計測に戻した曲は BPM 0 の数から外れるので、状態の配信へ知らせる。
+        if (result.count > 0) notifyStatusChanged();
         return json(result);
       } catch (error) {
         console.error('Could not re-measure BPM:', error);
@@ -590,9 +613,10 @@ function createApiHandlers(deps) {
  * @param {Object} lockService lock状態取得service。
  * @param {boolean} includeCounts 件数を含めるか。
  * @param {{read:Function}} [settingsStore] WebSocket retry設定取得store。
+ * @param {{list:Function}} [failureStore] 登録失敗の記録。件数を含めるときに、失敗の記録の件数と最新の更新時刻を加える。
  * @returns {Promise<Object>} PHP互換status payload。
  */
-async function statusPayload(repository, lockService, includeCounts, settingsStore) {
+async function statusPayload(repository, lockService, includeCounts, settingsStore, failureStore) {
   const lock = await lockService.status();
   const payload = {
     regist_status: lock.regist_status,
@@ -606,6 +630,13 @@ async function statusPayload(repository, lockService, includeCounts, settingsSto
       album: await repository.countAlbums(),
       analysis_sound: repository.countAnalysisSounds ? await repository.countAnalysisSounds() : 0,
     };
+    // 設定画面の BPM 0 の一覧と失敗の記録は、この値が変わった時だけ読み直す。
+    if (repository.listSoundsWithUndetectedBpm) {
+      payload.regist_data_count.undetected_bpm = await countUndetectedBpmSounds(repository);
+    }
+    if (failureStore) {
+      payload.registration_failures = await summarizeRegistrationFailures(failureStore);
+    }
   }
   if (settingsStore) {
     const settings = await settingsStore.read();

@@ -761,7 +761,7 @@ paths:
     get:
       tags: [WebSocket]
       summary: WebSocket server contract.
-      description: The Node.js backend runs the WebSocket server separately on port 8080. On open, every 5 seconds, and when the lock state or registered data changes, it sends an envelope with time and context. Client messages are ignored and not relayed, and messages larger than 1024 bytes close the connection with 1009. A browser page whose Origin is not allowed by CORS_ALLOW_ORIGINS (and the origins added by /api/update_allowed_origins) is refused with 403.
+      description: The Node.js backend runs the WebSocket server separately on port 8080. On open it sends the current status to that connection only. After that it sends an envelope with time and context only when the status changes (the lock state, registered data, settings, failure records or the number of sounds with BPM 0), and never sends the same context to a connection twice in a row. There is no periodic broadcast. Client messages are ignored and not relayed, and messages larger than 1024 bytes close the connection with 1009. A browser page whose Origin is not allowed by CORS_ALLOW_ORIGINS (and the origins added by /api/update_allowed_origins) is refused with 403.
       x-websocket-url: ws://{host}:8080
       responses:
         "101":
@@ -831,6 +831,24 @@ components:
                   type: integer
                 album:
                   type: integer
+                analysis_sound:
+                  type: integer
+                undetected_bpm:
+                  type: integer
+                  description: BPM を測ったがテンポを決められなかった（0 の）曲の数。設定画面は、この値が変わった時だけ BPM 0 の一覧を読み直す。
+            registration_failures:
+              type: object
+              nullable: true
+              description: 登録失敗の記録の件数と、いちばん新しい記録の更新時刻。設定画面は、この値が変わった時だけ失敗の記録を読み直す。集計できなかったときは null。
+              required: [step1, step2, latest]
+              properties:
+                step1:
+                  type: integer
+                step2:
+                  type: integer
+                latest:
+                  type: string
+                  nullable: true
     SuccessStatus:
       type: object
       required: [status]

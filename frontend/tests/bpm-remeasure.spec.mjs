@@ -145,15 +145,15 @@ test('測り直した曲の解析が終わる → 一覧を読み直し、テン
   await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (0)' })).toBeVisible();
   // 検索していないので、検索に当たらないという文は出さない。
   await expect(page.getByText('No songs match this search.', { exact: false })).toHaveCount(0);
-  // 放送の間に終わった短い解析: 待機中の状態が届いたら読み直す。
+  // 状態は値が変わった時だけ届く。BPM 0 の曲の数が変わった状態が届いたら読み直す（放送の間に終わった短い解析）。
   setSounds([{ hash: hashOf(0), title: 'Quiet ballad 0', path: '/music/ballad-0.flac' }]);
-  sendStatus();
+  sendStatus({ regist_data_count: { ...LAYOUT_WEBSOCKET_STATUS.context.regist_data_count, undetected_bpm: 1 } });
   await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (1)' })).toBeVisible();
   await expect(page.getByText('Quiet ballad 0', { exact: true })).toBeVisible();
-  // 解析中の表示が出てから終わった時も読み直す。
+  // 解析中の表示が出てから終わった時も、BPM 0 の曲の数が変わった状態で読み直す。
   setSounds([{ hash: hashOf(0), title: 'Quiet ballad 0', path: '/music/ballad-0.flac' }, { hash: hashOf(1), title: 'Quiet ballad 1', path: '/music/ballad-1.flac' }]);
-  sendStatus({ regist_status: true, regist_status_step2: true });
-  sendStatus();
+  sendStatus({ regist_status: true, regist_status_step2: true, regist_data_count: { ...LAYOUT_WEBSOCKET_STATUS.context.regist_data_count, undetected_bpm: 1 } });
+  sendStatus({ regist_data_count: { ...LAYOUT_WEBSOCKET_STATUS.context.regist_data_count, undetected_bpm: 2 } });
   await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (2)' })).toBeVisible();
 });
 

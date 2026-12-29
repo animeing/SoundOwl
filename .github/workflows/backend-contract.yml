@@ -78,6 +78,9 @@ jobs:
       - name: Check DB initialization unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:schema --prefix backend-node
 
+      - name: Check status push unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:status-push --prefix backend-node
+
       - name: Create fixture files and settings
         run: |
           mkdir -p test_scripts/fixtures/music/contract-fixture api/lock parts backend-node/config

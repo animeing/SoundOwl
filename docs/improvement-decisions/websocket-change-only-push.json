@@ -1,0 +1,73 @@
+{
+  "title": "WebSocket の定期配信をやめ、配信する値が変わった時だけ送る",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（issue なし、PR #601 のスレッド）で、WebSocket の5秒ごとの定期配信をやめ、接続した端末への初回と、配信する値が変わった時だけ送る形にし、設定画面の一覧は届いた値が変わった時だけ読み直す理由を残す。実行時には読み込まない。",
+  "baseline": "main / 48c6b70",
+  "concern": "設定画面の「Registration and analysis」で、失敗の記録と Outside Analysis Count の一覧が定期的に読み込み中の表示に変わり、確認しづらいと利用者から報告があった。画面は WebSocket の配信を受け取るたびに一覧を API から読み直しており、配信は5秒ごとの定期配信と変化時の通知の両方で届く。利用者の言葉では「WebSocketで〇秒ごとに配信するのは無意味なので取りやめ」「Serverの状態の変更があった時にのみ配信(配信すべき変更があった時)」「WebSocketは接続時にその対象にのみ配信」。",
+  "existing": {
+    "behavior": "backend-node/src/realtime/statusWebSocket.js は接続直後にその接続へ状態を送り、WEBSOCKET_INTERVAL_MS（既定5000ms）ごとと、StatusChangeNotifier からの通知（登録・解析の開始と終了、曲・解析結果の保存による件数変化）で全 client へ同じ状態を送る。状態が前回と同じでも送る。frontend の SettingFormComponent は、登録・解析が終わった配信で失敗の記録と Outside Analysis Count を読み込み中の表示で読み直し、待機中の配信のたびに失敗の記録と BPM 0 の一覧を裏で読み直す。",
+    "reason_checked": "statusWebSocket.js、statusChangeNotifier.js、server.js、config.js、api/handlers.js（statusPayload・updateSetting・setupDatabaseTable・bpmRemeasure）、db/registrationFailureStore.js、db/repositories/metricsRepository.js、frontend/src/websocket.js、SettingFormComponent.vue、RegistrationFailurePanel.vue、UnanalysedSoundList.vue、UndetectedBpmSoundList.vue、docs/improvement-decisions/websocket-status-push.json（#530）と 543-websocket-relay.json（#566）を確認した。",
+    "intent": "#530 の検討記録では、定期配信は「接続直後の取りこぼしや外部からのDB変更を拾う役割として残す」とされていた。今回、利用者が定期配信は不要と判断し、取りやめを依頼した。設定の保存、DB のセットアップ、BPM の測り直しは件数や再接続設定を変えるが、変化時の通知を出しておらず、定期配信で拾われていた。"
+  },
+  "keep_current": "定期配信を残せば、通知を出し忘れた変更や外部からの DB 変更も5秒以内に画面へ届く。一方で、待機中も5秒ごとに件数集計の SQL と全端末への送信が走り、画面はそのたびに一覧を API から読み直す。",
+  "scenarios": {
+    "used": {
+      "current": "登録・解析中は変化時の通知と5秒ごとの配信が届き、仕事が1件終わるたびに2つの一覧が読み込み中の表示に変わる。",
+      "proposed": "配信は変化時の通知だけになり、各接続へは前回送った値と違う時だけ送る。画面は、失敗の記録の件数と最新の更新時刻、曲数と解析済み数、BPM 0 の曲数のうち変わったものに対応する一覧だけを、今の行を出したまま読み直す。",
+      "tradeoff": "状態の配信に、失敗の記録の件数と最新時刻、BPM 0 の曲数の集計が加わる（変化時の通知と同じ間引きで、登録中は最大毎秒2回）。"
+    },
+    "unused": {
+      "current": "何もしていない間も5秒ごとに件数集計の SQL と全端末への送信が走り、画面は失敗の記録と BPM 0 の一覧を読み直す。",
+      "proposed": "何も変わらなければ何も送らず、画面も読み直さない。",
+      "tradeoff": "外部から DB を直接変えた場合は、次に何かの変化が通知されるか、画面を開き直すまで画面に届かない。"
+    },
+    "first": {
+      "current": "接続直後にその接続へ現在の状態を送る。",
+      "proposed": "変わらない。接続直後の状態はその接続へだけ送る。画面は最初の受信では一覧を読み直さない（一覧は表示時に自分で読む）。",
+      "tradeoff": "初回の表示は同じ。"
+    },
+    "reuse": {
+      "current": "再接続後は接続直後の送信と定期配信で追いつく。",
+      "proposed": "再接続後は接続直後の送信で追いつく。届いた値が前回と違えば、画面は対応する一覧を読み直す。Backend Server の切り替え後は、これまでどおり画面が一覧を読み直す。",
+      "tradeoff": "なし。"
+    },
+    "failure": {
+      "current": "定期配信の状態取得に失敗しても次の間隔で送り直される。失敗の記録の表が読めないと状態全体が取れない経路はない（状態に含めていない）。",
+      "proposed": "失敗の記録の集計に失敗した場合は、その項目を null にして残りの状態を送る。通知の取りこぼしを補う定期配信は無くなるため、件数を変える操作（設定の保存、DB のセットアップ、BPM の測り直し）でも通知を出す。",
+      "tradeoff": "通知を出す場所が増えた分、今後件数を変える操作を足す時に通知を忘れると画面へ届かない。各通知はテストで確かめる。"
+    },
+    "concurrent": {
+      "current": "重なった配信では古い状態を送らない（#566）。同じ状態でも配信のたびに送る。",
+      "proposed": "古い状態を送らない仕組みはそのまま。加えて、接続ごとに最後に送った状態を覚え、同じなら送らない。",
+      "tradeoff": "接続ごとに最後に送った状態の文字列を1つ保持する（接続が切れれば消える）。"
+    }
+  },
+  "costs": "statusWebSocket.js から定期配信を外し、接続ごとの重複送信の抑止を足す。失敗の記録と BPM 0 の集計を api/statusSummary.js に足し、状態に載せる（網羅率100%のゲートを新設）。handlers の設定保存・セットアップ・BPM の測り直しに通知を足す。画面は websocket.js の受信と SettingFormComponent の更新判定を変え、登録終了時と待機中の配信での読み直しをやめる。WEBSOCKET_INTERVAL_MS は使われなくなる。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が定期配信は不要と判断し、変化時だけの配信を求めた。画面の一覧が定期的に読み込み中に変わる問題も、届いた値の変化で読み直す一覧を選ぶことで、変化の無い読み直しを無くせる。定期配信が拾っていた変更は、件数を変える API の通知で補う。",
+  "comparison_result": "変更前は、待機中も5秒ごとに状態が全端末へ送られ、画面は毎回2つの一覧を読み直し、登録・解析が終わるたびに2つの一覧が読み込み中の表示に変わった。変更後は、値が変わった時だけ送り、画面は変わった値に対応する一覧だけを今の行を出したまま読み直す。単体テストと画面のテストで確かめる（completion を参照）。",
+  "unresolved": [],
+  "next_check": "外部から DB を直接変えた場合の反映は今回の対象外（利用者の依頼どおり定期配信は残さない）。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/realtime/statusWebSocket.js @ 48c6b70",
+      "finding": "start() が intervalMs ごとに broadcastStatus を呼び、状態が同じでも全 client へ送る。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/config.js @ 48c6b70",
+      "finding": "WEBSOCKET_INTERVAL_MS の既定は5000ms。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/contents/SettingFormComponent.vue @ 48c6b70",
+      "finding": "登録・解析の終了を受け取ると一覧を読み込み中の表示で読み直し、待機中の配信のたびに失敗の記録と BPM 0 の一覧を読み直す。"
+    },
+    {
+      "kind": "history",
+      "reference": "docs/improvement-decisions/websocket-status-push.json（#530）",
+      "finding": "定期配信は取りこぼしや外部からの DB 変更を拾う役割として残された。今回の利用者の判断で取りやめる。"
+    }
+  ]
+}

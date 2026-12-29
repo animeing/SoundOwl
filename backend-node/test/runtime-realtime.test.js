@@ -3,29 +3,23 @@ import { EventEmitter } from 'node:events';
 import { MAX_CLIENT_MESSAGE_BYTES, createStatusWebSocket } from '../src/realtime/statusWebSocket.js';
 import { createWorkerLoop } from '../src/runtime/workerLoop.js';
 
-test('createStatusWebSocket sends initial status, ignores client messages, runs timer, and stops', async () => {
-  const intervals = [];
-  const clears = [];
+test('createStatusWebSocket sends initial status, ignores client messages, has no periodic broadcast, and stops', async () => {
   let statusReads = 0;
+  let status = { regist_status: false };
   const websocket = createStatusWebSocket({
     port: 8080,
     statusProvider: async () => {
       statusReads += 1;
-      return { regist_status: false };
+      return status;
     },
     clock: () => 123,
     WebSocketServerImpl: FakeWebSocketServer,
-    setIntervalImpl: (fn, delay) => {
-      intervals.push({ fn, delay });
-      return 'timer-1';
-    },
-    clearIntervalImpl: (timer) => clears.push(timer),
   });
 
   assert.equal(websocket.server.options.port, 8080);
   assert.equal(websocket.server.options.maxPayload, MAX_CLIENT_MESSAGE_BYTES);
-  websocket.start();
-  assert.equal(intervals[0].delay, 5000);
+  // 一定間隔で配る仕組みは無い（値が変わった時だけ送る）。
+  assert.equal(websocket.start, undefined);
   const connection = new FakeConnection();
   websocket.server.clients.add(connection);
   websocket.server.emit('connection', connection);
@@ -39,15 +33,42 @@ test('createStatusWebSocket sends initial status, ignores client messages, runs 
   assert.equal(connection.sent.length, 1);
   assert.equal(statusReads, 1);
 
+  // 初回と同じ状態は送り直さない。配信の本文は返す。
   const payload = await websocket.broadcastStatus();
   assert.deepEqual(JSON.parse(payload), { time: 123, context: { regist_status: false } });
+  assert.equal(connection.sent.length, 1);
+
+  status = { regist_status: true };
+  await websocket.broadcastStatus();
+  assert.deepEqual(JSON.parse(connection.sent[1]), { time: 123, context: { regist_status: true } });
+  await websocket.broadcastStatus();
   assert.equal(connection.sent.length, 2);
 
-  intervals[0].fn();
-  await nextTick();
   await websocket.stop();
-  assert.deepEqual(clears, ['timer-1']);
   assert.equal(websocket.server.closed, true);
+});
+
+test('createStatusWebSocket sends a changed status only to the connections that have not received it', async () => {
+  let status = { regist_status: false };
+  const websocket = createStatusWebSocket({
+    port: 8080,
+    clock: () => 1,
+    statusProvider: async () => status,
+    WebSocketServerImpl: FakeWebSocketServer,
+  });
+  const before = new FakeConnection();
+  websocket.server.clients.add(before);
+  websocket.server.emit('connection', before);
+  await nextTick();
+  status = { regist_status: true };
+  const after = new FakeConnection();
+  websocket.server.clients.add(after);
+  websocket.server.emit('connection', after);
+  await nextTick();
+  await websocket.broadcastStatus();
+  // 先に接続した端末には変わった状態が届き、後から接続して同じ状態を受け取った端末には送らない。
+  assert.deepEqual(registStatuses(before), [false, true]);
+  assert.deepEqual(registStatuses(after), [true]);
 });
 
 test('createStatusWebSocket attaches to an HTTP server and skips closed clients', async () => {
@@ -195,8 +216,7 @@ test('createStatusWebSocket falls back to the default allow list when no cors is
   assert.deepEqual(results, [[false, 403, 'Forbidden']]);
 });
 
-test('createStatusWebSocket covers no-client, timer-error, and close-error branches', async () => {
-  const intervals = [];
+test('createStatusWebSocket covers no-client, status-error, and close-error branches', async () => {
   const noClientWebSocket = createStatusWebSocket({
     port: 8081,
     statusProvider: () => ({ ok: true }),
@@ -209,16 +229,8 @@ test('createStatusWebSocket covers no-client, timer-error, and close-error branc
     port: 8082,
     statusProvider: async () => { throw new Error('status failed'); },
     WebSocketServerImpl: FakeWebSocketServer,
-    setIntervalImpl: (fn, delay) => {
-      intervals.push({ fn, delay });
-      return 'timer-error';
-    },
-    clearIntervalImpl: () => {},
   });
-  rejectingWebSocket.start();
-  rejectingWebSocket.start();
-  intervals[0].fn();
-  await nextTick();
+  await assert.rejects(rejectingWebSocket.broadcastStatus(), /status failed/);
   await rejectingWebSocket.stop();
 
   const closeErrorWebSocket = createStatusWebSocket({
