@@ -147,8 +147,16 @@ export default {
   methods: {
     /** Reload the analysis list after the backend or registration state changes. */
     refreshAnalysisList() { return this.$refs.analysisList?.refresh(); },
+    /** Check the sounds with BPM 0 again without a loading message, e.g. after re-measured sounds finish analysis. */
+    refreshBpmList() {
+      const list = this.$refs.bpmList;
+      if (!list || list.loading) return;
+      return list.refresh({ silent: true });
+    },
     /** Check saved failures on idle status broadcasts, including jobs missed between broadcasts. */
     refreshOnStatusUpdate() {
+      // A re-measured sound without a tempo comes back to the BPM 0 list when its short Step2 job ends between broadcasts.
+      this.refreshBpmList();
       if (this.loading || this.backgroundRefreshInProgress) {
         this.pendingStatusRefresh = true;
         return;

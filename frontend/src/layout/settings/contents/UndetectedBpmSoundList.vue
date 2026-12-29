@@ -12,7 +12,7 @@
     </form>
     <p v-if="loading" role="status" class="text-body-2 bpm-message border rounded-lg ma-0">Loading sounds…</p>
     <p v-else-if="loadError" role="alert" class="text-error bpm-message border rounded-lg ma-0">Could not load sounds with BPM 0. Check the backend connection and refresh.</p>
-    <p v-else-if="total === 0" role="status" class="text-body-2 bpm-message border rounded-lg ma-0">No songs match this search. Try another title or path, or clear the search.</p>
+    <p v-else-if="total === 0 && activeSearch" role="status" class="text-body-2 bpm-message border rounded-lg ma-0">No songs match this search. Try another title or path, or clear the search.</p>
     <v-btn v-if="loadError" size="small" variant="tonal" class="align-self-start" @click="refresh">Refresh results</v-btn>
     <p v-if="!loading && !loadError && total > 0" class="text-body-2 ma-0">Showing {{ offset + 1 }}–{{ Math.min(offset + pageSize, total) }} of {{ total }} · newest first</p>
     <v-sheet v-if="!loading && !loadError && total > 0" class="bpm-list overflow-y-auto border rounded" color="transparent" max-height="360" role="region" aria-label="Sounds with BPM 0" tabindex="0">
@@ -38,6 +38,19 @@
 <script>
 import { BASE } from '../../../utilization/path';
 import FilePathDisplay from './FilePathDisplay.vue';
+
+/**
+ * Explain a refused re-measure in words that match its cause.
+ * @param {number} status HTTP status of the re-measure response.
+ * @param {unknown} detail detail text from the backend, if any.
+ * @returns {string} The message to show.
+ */
+function remeasureErrorMessage(status, detail) {
+  const reason = typeof detail === 'string' && detail ? detail : 'Could not re-measure BPM.';
+  if (status === 404) return `${reason} The list was refreshed.`;
+  if (status === 409) return reason;
+  return `${reason} Check the backend connection and try again.`;
+}
 
 export default {
   name: 'UndetectedBpmSoundList',
@@ -74,11 +87,18 @@ export default {
   mounted() { this.refresh(); },
   beforeUnmount() { this.requestNumber += 1; },
   methods: {
-    /** Reload the current page of sounds with BPM 0. */
-    async refresh() {
+    /**
+     * Reload the current page of sounds with BPM 0.
+     * @param {{silent?:boolean}} [options] silent keeps the current rows on screen while checking again in the background
+     * (used when a measurement finishes, so the list does not flash a loading message).
+     */
+    async refresh(options = {}) {
+      const silent = options?.silent === true;
       const currentRequest = ++this.requestNumber;
-      this.loading = true;
-      this.loadError = false;
+      if (!silent) {
+        this.loading = true;
+        this.loadError = false;
+      }
       try {
         const parameters = new URLSearchParams({ limit: String(this.pageSize), offset: String(this.offset) });
         if (this.activeSearch) parameters.set('search', this.activeSearch);
@@ -91,8 +111,9 @@ export default {
         if (currentRequest !== this.requestNumber) return;
         if (result.total > 0 && this.offset >= result.total) {
           this.offset = Math.floor((result.total - 1) / this.pageSize) * this.pageSize;
-          return this.refresh();
+          return this.refresh({ silent });
         }
+        this.loadError = false;
         this.total = result.total;
         this.sounds = result.sounds;
       } catch {
@@ -117,17 +138,18 @@ export default {
         const response = await fetch(`${BASE.API}bpm_remeasure`, { method: 'POST', body });
         const result = await response.json().catch(() => null);
         if (!response.ok || !result || !Number.isSafeInteger(result.count) || !Number.isSafeInteger(result.queued)) {
-          throw new Error(typeof result?.detail === 'string' ? result.detail : 'Could not re-measure BPM.');
+          this.remeasureError = remeasureErrorMessage(response.status, result?.detail);
+          return;
         }
         const queuedText = `Queued ${result.queued} ${result.queued === 1 ? 'sound' : 'sounds'} for BPM measurement.`;
         const leftText = result.queued < result.count ? ` ${result.count - result.queued} could not be queued and will be measured by the next Sound Regist.` : '';
-        this.resultMessage = `${queuedText}${leftText} Sounds still without a tempo come back to this list after measurement.`;
-      } catch (error) {
-        this.remeasureError = `${error.message} Check the backend connection and try again.`;
+        this.resultMessage = `${queuedText}${leftText} Sounds still without a tempo come back to this list after measurement. Sounds that cannot be measured (for example, a file that cannot be read) leave this list and are measured again by the next Sound Regist.`;
+      } catch {
+        this.remeasureError = 'Could not reach the backend. Check the backend connection and try again.';
       } finally {
         this.remeasuring = null;
+        await this.refresh();
       }
-      await this.refresh();
     },
     /** Search all sounds with BPM 0 and restart from the first page. */
     applySearch() {

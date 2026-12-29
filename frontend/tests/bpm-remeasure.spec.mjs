@@ -5,10 +5,12 @@ import {
   installSyntheticFrontendConfigMock,
   installSyntheticNetworkMocks,
 } from './layout-synthetic-mocks.mjs';
+import { LAYOUT_WEBSOCKET_STATUS } from './mocks/layout-websocket/status.mjs';
 
 // 設定の「Registration and analysis」で、BPM が 0 の曲を一覧し、1曲ずつ・まとめて測り直す。
 
 const HEADERS = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
+const WEBSOCKET_PATTERN = /^ws:\/\/127\.0\.0\.1:8080\//;
 
 /** 40桁の sound_hash を番号から作る。 */
 function hashOf(index) {
@@ -51,7 +53,22 @@ async function openSettings(page, testInfo, { soundCount = 2, remeasureResponse 
   });
   await page.goto(buildRouteUrl(frontendUrl, '/setting'), { waitUntil: 'domcontentloaded' });
   await page.locator('.status-detail-title').click();
-  return { remeasureRequests };
+  return { remeasureRequests, setSounds: (next) => { sounds = next; } };
+}
+
+/** 状態の WebSocket を代わりに開き、送り口を返す。開いた直後に待機中の状態を送る。 */
+async function routeStatusSocket(page) {
+  const socket = {};
+  await page.routeWebSocket(WEBSOCKET_PATTERN, (webSocket) => {
+    socket.current = webSocket;
+    webSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  });
+  return (context = {}) => socket.current.send(JSON.stringify({ ...LAYOUT_WEBSOCKET_STATUS, context: { ...LAYOUT_WEBSOCKET_STATUS.context, ...context } }));
+}
+
+/** BPM 0 の一覧の枠。 */
+function bpmSection(page) {
+  return page.locator('section[aria-labelledby="bpm-gap-heading"]');
 }
 
 test('BPM 0 の曲を一覧し、1曲を測り直すとその曲の hash を POST して一覧から外れる', async ({ page }, testInfo) => {
@@ -86,7 +103,8 @@ test('一部を積めない・測り直しに失敗する → 残りは次の So
   await page.getByRole('button', { name: 'Re-measure all 2' }).click();
   await expect(page.getByText('Queued 1 sound for BPM measurement. 1 could not be queued and will be measured by the next Sound Regist.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Re-measure Quiet ballad 1' }).click();
-  await expect(page.getByRole('alert')).toContainText('Could not re-measure BPM. Check the backend connection and try again.');
+  // 設定画面には入力欄など他にも alert があるため、一覧の枠の中で探す。
+  await expect(bpmSection(page).getByRole('alert')).toContainText('Could not re-measure BPM. Check the backend connection and try again.');
 });
 
 test('BPM 0 の曲が無い → 一覧の見出しも出さない。一覧を読めない → 読み直しのボタンを出す', async ({ page }, testInfo) => {
@@ -94,6 +112,8 @@ test('BPM 0 の曲が無い → 一覧の見出しも出さない。一覧を読
   await expect(page.getByRole('heading', { name: /Recorded file failures/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Sounds with BPM 0/ })).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+  // 同じ URL を開き直すだけでは画面が読み直されず、前の一覧が残るため、いったん空のページを開く。
+  await page.goto('about:blank');
   await openSettings(page, testInfo, { listFails: true });
   await expect(page.getByText('Could not load sounds with BPM 0. Check the backend connection and refresh.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh results' })).toBeVisible();
@@ -112,4 +132,32 @@ test('11曲以上 → 10曲ずつページを送り、検索はタイトルと�
   await expect(page.getByRole('button', { name: /Re-measure all/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear search' }).click();
   await expect(page.getByText('Showing 1–10 of 12 · newest first')).toBeVisible();
+});
+
+test('測り直した曲の解析が終わる → 一覧を読み直し、テンポが無かった曲が戻る（短い解析・解析中の表示の両方）', async ({ page }, testInfo) => {
+  const sendStatus = await routeStatusSocket(page);
+  const { setSounds } = await openSettings(page, testInfo);
+  await page.getByRole('button', { name: 'Re-measure all 2' }).click();
+  await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (0)' })).toBeVisible();
+  // 検索していないので、検索に当たらないという文は出さない。
+  await expect(page.getByText('No songs match this search.', { exact: false })).toHaveCount(0);
+  // 放送の間に終わった短い解析: 待機中の状態が届いたら読み直す。
+  setSounds([{ hash: hashOf(0), title: 'Quiet ballad 0', path: '/music/ballad-0.flac' }]);
+  sendStatus();
+  await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (1)' })).toBeVisible();
+  await expect(page.getByText('Quiet ballad 0', { exact: true })).toBeVisible();
+  // 解析中の表示が出てから終わった時も読み直す。
+  setSounds([{ hash: hashOf(0), title: 'Quiet ballad 0', path: '/music/ballad-0.flac' }, { hash: hashOf(1), title: 'Quiet ballad 1', path: '/music/ballad-1.flac' }]);
+  sendStatus({ regist_status: true, regist_status_step2: true });
+  sendStatus();
+  await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (2)' })).toBeVisible();
+});
+
+test('BPM が 0 でなくなっていた曲を測り直す → その理由を出し、接続を確かめるようには言わない', async ({ page }, testInfo) => {
+  await openSettings(page, testInfo, {
+    remeasureResponse: () => ({ status: 404, body: { status: 'error', detail: 'This sound does not have a BPM of 0.' } }),
+  });
+  await page.getByRole('button', { name: 'Re-measure Quiet ballad 0' }).click();
+  const alert = bpmSection(page).getByRole('alert');
+  await expect(alert).toHaveText('This sound does not have a BPM of 0. The list was refreshed.');
 });
