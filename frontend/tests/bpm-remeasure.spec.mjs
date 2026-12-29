@@ -53,6 +53,10 @@ async function openSettings(page, testInfo, { soundCount = 2, remeasureResponse 
   });
   await page.goto(buildRouteUrl(frontendUrl, '/setting'), { waitUntil: 'domcontentloaded' });
   await page.locator('.status-detail-title').click();
+  // 開く動きの間は、中身の高さが開き始めの高さに固定され、後から出た一覧がはみ出して切れている。
+  // その間に押すと押した先がずれるおそれがあるので、開き終わるのを待つ（Firefox 320x667 で1度、結果の文が出ずに落ちた）。
+  await expect(page.locator('.status-detail-panel .v-expansion-panel-text')).toHaveCount(1);
+  await expect(page.locator('.status-detail-panel .v-expansion-panel-text.expand-transition-enter-active')).toHaveCount(0);
   return { remeasureRequests, setSounds: (next) => { sounds = next; } };
 }
 
