@@ -25,6 +25,8 @@ const ROUTES = {
   '/api/sound_regist': 'soundRegist',
   '/api/registration_failures': 'registrationFailures',
   '/api/unanalysed_sounds': 'unanalysedSounds',
+  '/api/undetected_bpm_sounds': 'undetectedBpmSounds',
+  '/api/bpm_remeasure': 'bpmRemeasure',
   '/api/action/sound_played': 'soundPlayed',
   '/api/artist_list': 'artistList',
   '/api/artist_sounds': 'artistSounds',

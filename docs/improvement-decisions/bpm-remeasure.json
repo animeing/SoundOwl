@@ -1,0 +1,104 @@
+{
+  "title": "BPM が 0 の曲を設定画面で一覧し、測り直せるようにする",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の指摘（どの曲が BPM 0 になったか分からないのは問題、BPM が NULL なら測るので、画面のボタンで該当曲の BPM を NULL にして BPM だけを測り直せばよい、起動時に黙って戻すと利用者は気づけない）をどう実装したかを残す。実行時には読み込まない。",
+  "baseline": "claude/bpm-tempo-detection（PR #599）/ 4d4ede4",
+  "concern": "BPM は画面のどこにも出ておらず、どの曲が 0（テンポを決められない）になったかは DB を直接見ないと分からない。#599 で計算を直したが、前の計算で 0 にされた曲は全体登録では測り直されないため、利用者が測り直す手段が要る。",
+  "existing": {
+    "behavior": "BPM は登録時（Step2）と、全体登録で bpm が NULL の曲に BPM だけを測るジョブを積む時に測る。0 の曲は測り直さない。曲のメニューの Information update は音量と BPM を両方測り直すが、1曲ずつで、どの曲が 0 かは画面で分からない。設定の Registration and analysis には、音量の解析が無い曲の一覧（Outside Analysis Count）がある。",
+    "reason_checked": "bpmMeasurement.js（needsBpmMeasurement・queueBpmMeasurement）、soundRegistrar.js、handlers.js の unanalysedSounds・soundRegist、metricsRepository.js の listSoundsWithoutAnalysis、RegistrationFailurePanel.vue・UnanalysedSoundList.vue、layout-synthetic-mocks.mjs、docs/openapi.yaml を確認した。",
+    "intent": "0 は「測ったがテンポを決められなかった」印で、同じ計算で測り直しても同じ値になるため、全体登録で測り直さない（sound-bpm.json）。測り直しが要るのは計算を変えた後だけで、利用者が判断して行う。"
+  },
+  "keep_current": "現状のままなら、0 の曲は DB を直接見るか1曲ずつ Information update をしない限り分からず、前の計算の 0 も直らない。代わりに画面と API は増えない。",
+  "scenarios": {
+    "used": {
+      "current": "どの曲が 0 か画面で分からない。",
+      "proposed": "Registration and analysis を開くと、BPM が 0 の曲を件数・曲名・ファイルパス付きで10曲ずつ出す（検索・ページ送りあり）。行ごとの Re-measure と、Re-measure all で、その曲の BPM を NULL（未計測）に戻して BPM だけを測るジョブを積む。積んだ件数を画面に出す。",
+      "tradeoff": "測り直した曲は一覧から外れ、測った後も 0 の曲は一覧に戻る。音量は測り直さない。"
+    },
+    "unused": {
+      "current": "なし。",
+      "proposed": "BPM が 0 の曲が無い時は、一覧の見出しも出さない（画面は今と同じ）。",
+      "tradeoff": "なし。"
+    },
+    "first": {
+      "current": "前の計算で 0 にされた曲が残る。",
+      "proposed": "利用者が一覧を見て、Re-measure all で測り直す。起動時に自動で戻すことはしない。",
+      "tradeoff": "利用者がボタンを押すまで前の 0 は残る。"
+    },
+    "reuse": {
+      "current": "なし。",
+      "proposed": "何度押しても、その時点で 0 の曲だけが対象になる。0 以外の値の曲は変えない（UPDATE の条件に bpm = 0 を入れる）。",
+      "tradeoff": "測り直し中に同じ曲を押し直すと、NULL になった曲は対象外なので重ならない。"
+    },
+    "failure": {
+      "current": "なし。",
+      "proposed": "ジョブを積めなかった曲も NULL に戻しているので、次の全体登録で測られる。その件数を画面に出す。DB の失敗は詳細を隠して 503、0 でない曲を指定したら 404、DB 設定の変更中は 409。",
+      "tradeoff": "Redis が止まっている時は、全体登録まで測られない。"
+    },
+    "concurrent": {
+      "current": "なし。",
+      "proposed": "DB 設定の切り替え中は受けない（soundRegist と同じ作業の印）。解析ワーカーは1つで、積んだ順に1曲ずつ測る。",
+      "tradeoff": "まとめて押すと、件数分の解析が背景で順に進む（1曲 0.2〜0.5 秒）。"
+    }
+  },
+  "costs": "API 2つ（GET /api/undetected_bpm_sounds、POST /api/bpm_remeasure）、リポジトリの3つの関数、bpmMeasurement.js の remeasureUndetectedBpm、設定画面の UndetectedBpmSoundList.vue、単体テストと Playwright のテスト、openapi.yaml への追記。DB の列は増やさない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者が言うとおり、BPM が NULL なら測る仕組みがすでにあるので、画面のボタンで BPM を NULL に戻して BPM だけのジョブを積めば足り、版の列は要らない。どの曲が 0 かを見せる一覧は、既存の Outside Analysis Count の一覧と同じ形にして、利用者が同じ操作で使えるようにする。",
+  "comparison_result": "Playwright のテストで、一覧・1曲の測り直し・まとめて測り直し・一部を積めない時・失敗時・空の時・読み込み失敗・ページ送りと検索を確かめる。backend の単体テストで、SQL（bpm = 0 の条件）、API の検証と失敗時の応答、未計測に戻してからジョブを積む順番を確かめる。",
+  "unresolved": [],
+  "next_check": "完了の照合は completion に記録する。利用者が更新後に Re-measure all で測り直し、0 の曲の件数が減ることを確かめてもらう。",
+  "evidence": [
+    {
+      "kind": "code",
+      "reference": "backend-node/src/services/bpmMeasurement.js（needsBpmMeasurement）",
+      "finding": "全体登録は bpm が NULL の曲だけを BPM だけのジョブに積む。NULL に戻せば同じ経路で測られる。"
+    },
+    {
+      "kind": "code",
+      "reference": "frontend/src/layout/settings/contents/UnanalysedSoundList.vue",
+      "finding": "Registration and analysis に、件数・検索・ページ送り付きの一覧の前例がある。同じ形で BPM 0 の一覧を作る。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/bpm-remeasure.test.js、bpm-measurement.test.js、frontend/tests/bpm-remeasure.spec.mjs",
+      "finding": "backend は網羅計測（bpmMeasurement.js を含む4ファイル）で命令・分岐とも 100%。画面の動きは Playwright（CI の画面チェック）で確かめる。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "どの曲が BPM 0 になったか分かるようにする",
+        "delivered": "設定の Registration and analysis に、BPM が 0 の曲を件数・曲名・ファイルパス付きで10曲ずつ出す一覧（検索・ページ送り）と、その API（GET /api/undetected_bpm_sounds）を足した。",
+        "evidence": "CI の Backend Contract（4b5e354、https://github.com/animeing/SoundOwl/actions/runs/52376446773/job/162005589255）の結合試験で、実際の DB の BPM 0 の曲が一覧と検索で返り、作り直した DB と列を後から足した DB の両方で成功した。単体テスト（bpm-remeasure.test.js）も成功。",
+        "status": "met"
+      },
+      {
+        "requested": "0 の曲は、画面のボタンで BPM を NULL に戻し、その曲だけ BPM を測り直す（起動時に黙って戻さない）",
+        "delivered": "行ごとの Re-measure と Re-measure all、その API（POST /api/bpm_remeasure）を足した。0 の曲だけを NULL に戻し、BPM だけのジョブを積む。起動時の処理は足していない。",
+        "evidence": "同じ CI の結合試験で、0 で保存した拍のある曲が測り直しで 120 になり音量は変わらず、0 でない曲は 404、まとめて測り直すとテンポの無い音は 0 に戻った。bpmMeasurement.js の網羅率 100%。",
+        "status": "met"
+      },
+      {
+        "requested": "画面の一覧と操作をテストで確かめる",
+        "delivered": "画面のテスト（bpm-remeasure.spec.mjs）を足した。レビューの対応で2件足し、7件になった。",
+        "evidence": "#599 に取り込んだ後の #599 の画面チェック CI（1ae9646、run 52477475709）で、bpm-remeasure.spec.mjs の7件が8つの環境（Windows の Chromium・Ubuntu の Firefox、4つの画面サイズ）すべてで成功した。フロントエンドのビルドも成功。",
+        "status": "met"
+      },
+      {
+        "requested": "コードレビュー（84ceea6）: 画面のテスト2件の失敗を直す。測り直しが終わったら一覧を読み直す。検索していない時の文言、理由に合わないエラー文、測れなかった曲の説明を直す",
+        "delivered": "警告は一覧の枠の中で探し、同じ URL を開き直す前に空のページを開くようにした。解析の終了時（refreshRegistrationDetails）と、放送の間に終わった短い解析（refreshOnStatusUpdate）で、BPM 0 の一覧を読み込み中の表示なしで読み直す。検索に当たらないという文は検索している時だけ出し、404・409 では接続を確かめるようには言わない。測れなかった曲は一覧から外れ、次の Sound Regist で測ると結果の文に書いた。",
+        "evidence": "bpm-remeasure.spec.mjs に2件足した（解析の終了で一覧が戻る、404 の文）。#599 に取り込んだ後の #599 の画面チェック CI（1ae9646、run 52477475709）で、bpm-remeasure.spec.mjs の7件が8つの環境（Windows の Chromium・Ubuntu の Firefox、4つの画面サイズ）すべてで成功した。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "利用者が気づかないうちに値が変わらないか、0 でない曲を巻き込まないか、測り直しで音量など他の値が変わらないか、DB 設定の変更中や失敗時に壊れた状態を残さないか、一覧の検索語が SQL の特殊文字で誤動作しないかを反証した。",
+      "finding": "戻す SQL は bpm = 0 の行だけを対象にし、0 でない曲は 404 で何も変えない。測り直しは BPM だけのジョブで、結合試験で音量が変わらないことを確かめた。DB 設定の変更中は 409、失敗は詳細を隠した 503。ジョブを積めなかった曲も NULL に戻るため、次の Sound Regist で測られる。 一覧の検索語は、LIKE の % や _ も文字として当てる（単体テストの「100%_x」）。 コードレビューで、画面のテスト2件が全画面サイズで失敗すること、測り直した曲の解析が終わっても一覧が読み直されないことを指摘された。",
+      "response": "ジョブを積めなかった曲が NULL のまま残る点は、次の登録で測られるため受け入れ、PR 本文と API の説明に書いた。 テストの探し方と開き直し方を直し、解析の終了と待機中の状態の受信で一覧を読み直すようにした。",
+      "verified_against_source": "handlers.js、bpmMeasurement.js、soundCatalogRepository.js、metricsRepository.js、UndetectedBpmSoundList.vue と、4b5e354 の CI ログ（単体・網羅率・2種類の DB の結合試験）を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

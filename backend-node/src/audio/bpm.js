@@ -1,7 +1,8 @@
 // 曲のテンポ（BPM）を音から推定する処理です。曲の登録で積まれる解析ジョブ（Step2、AudioWorker）が、
 // 音量の解析に続けて analyzeBpm を呼び、結果を sound_link.bpm に保存します（保存は bpmMeasurement.js）。
 // 流れ: ffmpeg で先頭最大2分を 11025 Hz モノラルにする → 短い区間ごとの周波数成分から打撃音の強さの列を作る
-// → その列の周期（自己相関の山）を拍の間隔として BPM にする。拍の無い音源は null を返す。
+// → 演奏の細かなずれで山が消えないよう列を少しぼかす → 8秒ずつの区間ごとに列の周期（自己相関の山）を求めて平均し、
+// テンポの揺れる曲でも拍の間隔を見つけて BPM にする。拍の無い音源は null を返す。
 import { execFile } from 'node:child_process';
 import FFT from 'fft.js';
 
@@ -41,11 +42,72 @@ const BIN_COUNT = FRAME_SIZE >> 1;
 // テンポの対数（オクターブ）上の正規分布で、曲に多い 120 BPM 付近を優先する。
 // librosa（音楽解析ライブラリ）のテンポ推定も、同じ形の重み（中心 120 BPM、幅 1 オクターブ）を使っている。
 // 幅は合成曲の試験で、キックが1・3拍目の 150 BPM の曲を半分の 75 と読まない 0.6 オクターブにした。
-// このため、およそ 85 BPM より遅い曲や 170 BPM より速い曲は、倍・半分のテンポとして読まれることがある。
+// このため、およそ 80 BPM より遅い曲や 160 BPM より速い曲は、倍・半分のテンポとして読まれることがある
+// （合成曲では、四つ打ちの 80 を 160 と読む。境目の速さは曲の拍の型で変わる）。キックとスネアが交互に鳴る曲は、
+// 最後に octaveOfAlternation で選び直す（ロックの 160 は 160、74 は 74 と読む）。
 const PRIOR_CENTER_BPM = 120;
 const PRIOR_OCTAVE_WIDTH = 0.6;
-// 周期性（自己相関を0ずらしの値で割ったもの）がこれより弱い音源（拍の無い環境音、雑音など）はテンポ無しとする。
-const MIN_PERIODICITY = 0.1;
+// 打撃音の強さの列をぼかす幅（ガウス関数の標準偏差、フレーム数）。2フレームは約 23 ms。
+// 人の演奏やライブ録音では拍が 10〜30 ms ずれ、ぼかさない列（山の幅が約1フレーム）では、それだけで自己相関の山が半分以下になる
+// （120 BPM のクリックで 10/20/30 ms ずらすと周期性が 0.59/0.33/0.21 に下がった）。librosa の打撃音の列の刻み（約 23 ms）に合わせた。
+const ONSET_SMOOTHING_SIGMA_FRAMES = 2;
+// ガウス関数を打ち切る幅（標準偏差の何倍まで使うか）。3倍の外の重みは 1% 未満。
+const ONSET_SMOOTHING_RADIUS_SIGMAS = 3;
+// 自己相関を区間ごとに求めて平均する時の区間の長さと、ずらす幅（秒）。
+// 2分全体で1回だけ求めると、ルバートやライブのテンポの揺れで拍の間隔がずれて山がぼやける。
+// librosa のテンポ推定（テンポグラム）も約 8.9 秒の区間ごとに自己相関を求めて平均している。
+// 8秒は最も遅い MIN_BPM の4拍分（4.8 秒）を収めつつ、区間の中のテンポの揺れを小さく抑える長さ。
+const TEMPOGRAM_WINDOW_SECONDS = 8;
+const TEMPOGRAM_HOP_SECONDS = 1;
+// 拍の周期性は、拍の間隔とその2〜4倍の間隔の自己相関を平均した値で見る。拍のある曲は拍の倍数の間隔でも山になり、
+// 雑音や鯨の声のように周期の無い音では、たまたま1か所が高くても倍数の間隔までは揃わない。
+// 1・3拍目だけに強い音がある曲（2拍の周期が強い）も、拍の間隔の倍数として拾える。
+const PERIODICITY_HARMONICS = 4;
+// 周期性がこれより弱い音源はテンポ無しとする。実際の録音で、周期の無い鯨の歌が 0.023〜0.026、
+// 加速し続けるスネアの連打が 0.017〜0.028、テンポが揺れる弦楽合奏が 0.062〜0.079、
+// テンポを揺らした吹奏の讃美歌が 0.071 だったため（範囲は音質の違う2つのファイル）、その間で両側に約 1.5 倍の余裕を取った。
+// 曲を取りこぼさない側に寄せているため、不規則な雑音や朗読の声には BPM が付くことがある。
+const MIN_PERIODICITY = 0.04;
+// 不規則な打撃でも偶然に届く周期性の目安（8秒の区間1つの時）。区間の平均は、区間が多いほど偶然の山が小さくなるため、
+// 周期性の閾値を この値 ÷ √区間数 と MIN_PERIODICITY の大きい方にする（約57区間＝64秒以上の音源は MIN_PERIODICITY のまま）。
+// 拍を置かずに打撃を一様乱数で並べた列（毎秒 1・2.5・5 回、各80回）で、8秒以下の周期性が最大 0.38、
+// 95% 点が 0.15〜0.24 だったため、区間1つで 0.3 にした。固定の 0.04 では、8秒以下でこの列の9割以上が通っていた。
+const CHANCE_PERIODICITY = 0.3;
+// 保存するテンポの裏付けを探す幅。その拍の間隔と倍速・半速の間隔から ±6% の間隔の周期性を見る。
+// テンポが ±15% 揺れる合成のピアノ曲で、倍数の間隔の山が 6% ずれていた（140 BPM の半速 70 の山が 64 フレームに出た）ため。
+const SUPPORT_TOLERANCE = 0.06;
+// 保存するテンポの候補に求める裏付けの強さ（音源の中で最も強い周期性に対する割合）。
+// 120 BPM 寄りの重みは倍・半分を区別するためのもので、裏付けの弱い間隔（1.5 拍の間隔など）を重みだけで選ばせないため。
+// 拍の注釈付きの実録音415曲の一致数は、0: 279、0.5: 282、0.6: 284、0.7: 288、0.75: 291、0.8: 287、0.9: 289 曲（0.9 では main で合っていた15曲が外れた）。
+// 0.7 以上では、テンポの揺れる讃美歌の録音（拍の注釈なし）の値が 105 から揺れの一端の 112 BPM に動いたため、揺れる曲を優先して 0.6 にした。
+const MIN_SUPPORT_RATIO = 0.6;
+// テンポを選ぶ時、ぼかす前の列の2分全体の自己相関（main の推定と同じもの）に掛ける重み。区間ごとの相関と比べ、大きい方を使う。
+// ぼかして区間ごとに求めた相関は、伴奏の 1.5 拍の間隔の山も高くなり、main で合っていた曲をテンポの 2/3 に読んでいた。
+// 1 にすると、テンポが ±15% 揺れる合成のピアノ曲で、揺れでずれた2分全体の山を選び許容を外れたため、同じくらいなら区間ごとの相関を優先する。
+// 拍の注釈付きの実録音415曲の一致数は、0.8: 284、0.9: 284、1: 283 曲。
+const WHOLE_CORRELATION_WEIGHT = 0.9;
+// ぼかす前の列の周期性がこれ以上なら、拍のずれが小さい演奏として、倍・半分のどちらで読むかをぼかす前の列で選び直す。
+// ぼかした列では、拍の間の弱い音の山も高くなり、四つ打ちの 82 を 164、ロックの 156 を 78 と読んでいた。
+// 拍のはっきりした録音（ジャズ・管弦楽など）は 0.32〜0.49、残りのテンポのある録音は 0.12 以下だったため、その間にした。
+// 合成曲 236 曲の正解数は 0.2〜0.5 のどれでも同じで、0.1 では揺れるピアノ曲の2曲が外れた。
+const STEADY_PERIODICITY = 0.3;
+// 倍・半分の間隔の近くで山を探す幅（フレーム数）。整数の間隔を2倍・半分にした時のずれを見込む。
+const OCTAVE_SEARCH_FRAMES = 2;
+// キックとスネアが交互に鳴る間隔から倍・半分を選び直すための、低音と中音の境目（Hz）。
+// 低音はキック・ベース、中音はスネアの胴・歌・伴奏を拾う。高音（2500 Hz〜）はハイハットが拍の間も刻むため使わない。
+const LOW_BAND_MAX_HZ = 150;
+const MID_BAND_MAX_HZ = 2500;
+// 低音と中音の列の相互相関を測る間隔の幅（秒）。拍の間隔を2倍・半分にした時のずれと、キックとスネアのわずかなずれを見込む。
+const ALTERNATION_SEARCH_SECONDS = 0.03;
+// 選び直すのは、交互に鳴る強さに速さの重みを掛けた点数が、今の拍の 1.3 倍を超える時だけ。
+// ギターだけの録音では、ベース音と和音が交互に鳴るだけで倍・半分に動き、合っていた曲が外れるため、差がはっきりした時に限る。
+// 拍の注釈付きの実録音415曲 / GTZAN 999曲の一致数（選び直し無しは 284 / 726）は、
+// 1.2: 284 / 756、1.3: 286 / 748、1.5: 287 / 739 曲。main で合っていて外れる曲は 1.2: 5、1.3: 3、1.5: 2 曲。
+const ALTERNATION_MARGIN = 1.3;
+// 遅い方へ選び直す時は、速さの重みを弱める（重みの平方根を掛ける）。120 BPM 寄りの重みが、遅いバラードを倍で読ませるため。
+// GTZAN の 80 BPM 未満 117 曲の一致数は、平方根で 53、そのまま（1乗）で 48 曲（選び直し無しは 51）。
+// 415曲では平方根で 286、そのままで 288 曲。報告の多い遅い曲を優先して平方根にした。
+const SLOWER_ALTERNATION_PRIOR_EXPONENT = 0.5;
 // ほぼ無音の音源はテンポ無しとする（-60 dBFS 相当）。
 const MIN_RMS = 0.001;
 // 拍の間隔を小数まで求め直す時に測る拍の数。長い周期で測るほど、1フレームの誤差の影響が小さくなる。
@@ -126,9 +188,10 @@ function pcmFromBuffer(buffer) {
 
 /**
  * モノラルのサンプル列からテンポを推定します。
- * 短時間スペクトルの増加量（スペクトルフラックス）を打撃音の強さとして求め、その自己相関が
- * 最も強くなる周期を拍の間隔とします。候補には 120 BPM 付近を優先する重みを掛け、
- * 最後に4拍分（短い音源では2拍分）の周期で精度を上げます。
+ * 短時間スペクトルの増加量（スペクトルフラックス）を打撃音の強さとして求め、8秒ずつの区間の自己相関の平均で
+ * 拍の周期があるかを判定し、裏付けのある間隔の中から 120 BPM 付近を優先する重みで拍の間隔を選びます。
+ * 2:3・3:2 の候補と、拍のそろった演奏の倍・半分を選び直した後、4拍分（短い音源では2拍分）の周期で精度を上げ、
+ * 最後にキックとスネアが交互に鳴る間隔で倍・半分を選び直します。
  * @param {Float32Array|number[]} samples -1〜1 のモノラルサンプル列。
  * @param {number} sampleRate サンプリング周波数。
  * @returns {Promise<number|null>} 推定した BPM（小数第1位まで）。短すぎる・無音・どの帯域も音量が揺れない持続音・拍の周期が弱い音源は null。
@@ -138,16 +201,24 @@ async function estimateBpm(samples, sampleRate) {
     return null;
   }
   const framesPerSecond = sampleRate / HOP_SIZE;
-  const { envelope, bandFluctuation } = await onsetEnvelope(samples, sampleRate);
-  const zeroLagCorrelation = autocorrelation(envelope, 0);
-  if (zeroLagCorrelation === 0 || bandFluctuation < MIN_BAND_FLUCTUATION_DB) {
+  const { strengths, lowStrengths, midStrengths, envelope, bandFluctuation } = await onsetEnvelope(samples, sampleRate);
+  if (bandFluctuation < MIN_BAND_FLUCTUATION_DB) {
     return null;
   }
-  const { lag, periodicity } = strongestBeatLag(envelope, zeroLagCorrelation, framesPerSecond);
-  if (periodicity < MIN_PERIODICITY) {
+  const shortestLag = Math.floor(bpmToLag(MAX_BPM, framesPerSecond));
+  const longestLag = Math.ceil(bpmToLag(MIN_BPM, framesPerSecond));
+  const tempogram = await averagedAutocorrelation(envelope, framesPerSecond, shortestLag, longestLag * PERIODICITY_HARMONICS);
+  if (strongestPeriodicity(tempogram, shortestLag, longestLag) < requiredPeriodicity(tempogram)) {
     return null;
   }
-  const bpm = lagToBpm(refineLag(envelope, lag), framesPerSecond);
+  const wholeCorrelations = wholeAutocorrelation(strengths, shortestLag, longestLag);
+  const selectionCorrelations = wholeCorrelations.map((whole, lag) => Math.max(WHOLE_CORRELATION_WEIGHT * whole, tempogram.correlations[lag]));
+  const beatLag = supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond, selectionCorrelations);
+  const supportedLag = threeToTwoAlternative(tempogram, wholeCorrelations, beatLag, shortestLag, longestLag, framesPerSecond);
+  const unsmoothedTempogram = await averagedAutocorrelation(strengths, framesPerSecond, shortestLag, longestLag * PERIODICITY_HARMONICS);
+  const lag = octaveOfSteadyBeat(unsmoothedTempogram, supportedLag, shortestLag, longestLag, framesPerSecond);
+  const finalLag = octaveOfAlternation(lowStrengths, midStrengths, refineLag(envelope, lag), framesPerSecond);
+  const bpm = lagToBpm(finalLag, framesPerSecond);
   return Math.round(bpm * BPM_DECIMAL_SCALE) / BPM_DECIMAL_SCALE;
 }
 
@@ -182,24 +253,311 @@ function tempoPriorWeight(bpm) {
 }
 
 /**
- * MIN_BPM〜MAX_BPM の範囲で、周期性に重みを掛けた値が最も大きい拍の間隔を探します。
- * @param {Float32Array} envelope 打撃音の強さの列。
- * @param {number} zeroLagCorrelation ずらさない時の自己相関（周期性を割合にするための基準）。
+ * MIN_BPM〜MAX_BPM の範囲で、周期性に裏付けられた拍の間隔のうち、選ぶための相関（selectionCorrelations）に重みを掛けた値が最も大きいものを選びます。
+ * 裏付けとは、その間隔か、倍速・半速に当たる間隔（間隔の半分・2倍）の周期性が requiredSupport 以上であることです。
+ * 判定を通した周期と関係の無い、1か所だけ相関の高い間隔や、裏付けの弱い間隔をテンポとして保存しないためです。
+ * 最も強い周期性を持つ間隔自身は必ず裏付けを持つので、どれかが選ばれます。
+ * 短い音源で判定の閾値（requiredPeriodicity）を上げても、裏付けの下限は MIN_PERIODICITY のままにします。下限も上げると、
+ * テンポの揺れる26秒の讃美歌の録音で選ぶ値が 105 から 112 BPM に動いたためです（この録音には、どちらが正しいかを決められる拍の注釈がありません）。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {number} shortestLag 探す最も短い拍の間隔（MAX_BPM、フレーム数）。
+ * @param {number} longestLag 探す最も長い拍の間隔（MIN_BPM、フレーム数）。
  * @param {number} framesPerSecond 1秒あたりのフレーム数。
- * @returns {{lag:number,periodicity:number}} 選んだ拍の間隔（フレーム数）と、その周期性（重みを掛ける前）。
+ * @param {Float64Array} [selectionCorrelations] 選ぶための相関。省略時は区間ごとの自己相関の平均。
+ * @returns {number} 選んだ拍の間隔（フレーム数）。
  */
-function strongestBeatLag(envelope, zeroLagCorrelation, framesPerSecond) {
-  const shortestLag = Math.floor(bpmToLag(MAX_BPM, framesPerSecond));
-  const longestLag = Math.ceil(bpmToLag(MIN_BPM, framesPerSecond));
-  let best = { lag: shortestLag, periodicity: 0, score: -Infinity };
+function supportedBeatLag(tempogram, shortestLag, longestLag, framesPerSecond, selectionCorrelations = tempogram.correlations) {
+  const support = requiredSupport(tempogram, shortestLag, longestLag);
+  let best = { lag: shortestLag, score: -Infinity };
   for (let lag = shortestLag; lag <= longestLag; lag++) {
-    const periodicity = autocorrelation(envelope, lag) / zeroLagCorrelation;
-    const score = periodicity * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+    if (beatSupport(tempogram, lag, shortestLag, longestLag) < support) {
+      continue;
+    }
+    const score = selectionCorrelations[lag] * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
     if (score > best.score) {
-      best = { lag, periodicity, score };
+      best = { lag, score };
     }
   }
-  return { lag: best.lag, periodicity: best.periodicity };
+  return best.lag;
+}
+
+/**
+ * テンポの候補に求める裏付けの強さを求めます。最も強い周期性の MIN_SUPPORT_RATIO 倍と MIN_PERIODICITY の大きい方です。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {number} shortestLag 最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 最も長い拍の間隔（フレーム数）。
+ * @returns {number} 裏付けの下限。
+ */
+function requiredSupport(tempogram, shortestLag, longestLag) {
+  return Math.max(MIN_PERIODICITY, MIN_SUPPORT_RATIO * strongestPeriodicity(tempogram, shortestLag, longestLag));
+}
+
+/**
+ * 選んだ拍の間隔と 2:3・3:2 の関係にある間隔（±SUPPORT_TOLERANCE）のうち、ぼかす前の列の2分全体の自己相関に
+ * 120 BPM 寄りの重みを掛けた値が最も大きいものを選び直します（裏付けが requiredSupport 以上の間隔だけ）。
+ * ギターの伴奏のように 1.5 拍ごとに強い音がある曲では、ぼかして区間ごとに求めた相関で 1.5 拍の間隔が拍と同じくらい高くなり、
+ * テンポの 2/3 に読んでいた（拍の注釈付きの実録音で、main で合っていた 154・142・130 BPM の曲を 103・95・87 と読んだ）。
+ * 2分全体の相関（main の推定と同じ）では、拍の間隔の方が高い。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {Float64Array} wholeCorrelations wholeAutocorrelation の結果。
+ * @param {number} beatLag supportedBeatLag で選んだ拍の間隔（フレーム数）。
+ * @param {number} shortestLag 探す最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 探す最も長い拍の間隔（フレーム数）。
+ * @param {number} framesPerSecond 1秒あたりのフレーム数。
+ * @returns {number} 拍の間隔（フレーム数）。
+ */
+function threeToTwoAlternative(tempogram, wholeCorrelations, beatLag, shortestLag, longestLag, framesPerSecond) {
+  const support = requiredSupport(tempogram, shortestLag, longestLag);
+  const score = (lag) => wholeCorrelations[lag] * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+  let best = { lag: beatLag, score: score(beatLag) };
+  for (const ratio of [2 / 3, 3 / 2]) {
+    const firstLag = Math.max(shortestLag, Math.ceil(beatLag * ratio * (1 - SUPPORT_TOLERANCE)));
+    const lastLag = Math.min(longestLag, Math.floor(beatLag * ratio * (1 + SUPPORT_TOLERANCE)));
+    for (let lag = firstLag; lag <= lastLag; lag++) {
+      if (beatSupport(tempogram, lag, shortestLag, longestLag) >= support && score(lag) > best.score) {
+        best = { lag, score: score(lag) };
+      }
+    }
+  }
+  return best.lag;
+}
+
+/**
+ * ぼかす前の打撃音の強さの列から平均を引き、2分全体で1回だけ自己相関を求め、0ずらしの値で割ります（main の推定と同じ求め方）。
+ * @param {Float32Array} strengths ぼかす前の打撃音の強さの列。
+ * @param {number} shortestLag 求める最も短いずらし幅（フレーム数）。
+ * @param {number} longestLag 求める最も長いずらし幅（フレーム数）。
+ * @returns {Float64Array} ずらし幅ごとの値（shortestLag 未満は 0）。列が一定（0ずらしが 0）の時はすべて 0。
+ */
+function wholeAutocorrelation(strengths, shortestLag, longestLag) {
+  const values = Float32Array.from(strengths);
+  subtractMean(values);
+  const zeroLagCorrelation = autocorrelation(values, 0);
+  const correlations = new Float64Array(longestLag + 1);
+  if (zeroLagCorrelation > 0) {
+    for (let lag = shortestLag; lag <= longestLag && lag < values.length; lag++) {
+      correlations[lag] = autocorrelation(values, lag) / zeroLagCorrelation;
+    }
+  }
+  return correlations;
+}
+
+/**
+ * 拍の間隔の裏付けとして、その間隔と、倍速・半速に当たる間隔（半分・2倍）の近く（±SUPPORT_TOLERANCE）の周期性の最大を求めます。
+ * 近くまで見るのは、テンポが揺れる曲では倍数の間隔の山も揺れの分だけずれるためです。探す範囲の外の間隔は使いません。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {number} lag 拍の間隔（フレーム数）。
+ * @param {number} shortestLag 探す最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 探す最も長い拍の間隔（フレーム数）。
+ * @returns {number} 周期性の最大。
+ */
+function beatSupport(tempogram, lag, shortestLag, longestLag) {
+  let support = -Infinity;
+  for (const relatedLag of [lag, lag * 2, lag / 2]) {
+    const from = Math.max(shortestLag, Math.ceil(relatedLag * (1 - SUPPORT_TOLERANCE)));
+    const to = Math.min(longestLag, Math.floor(relatedLag * (1 + SUPPORT_TOLERANCE)));
+    for (let nearbyLag = from; nearbyLag <= to; nearbyLag++) {
+      support = Math.max(support, periodicityAt(tempogram, nearbyLag));
+    }
+  }
+  return support;
+}
+
+/**
+ * 拍のずれが小さい演奏（ぼかす前の列の周期性が STEADY_PERIODICITY 以上）で、選んだ拍の間隔とその2倍・半分のうち、
+ * ぼかす前の列の自己相関に 120 BPM 寄りの重みを掛けた値が最も大きいものを選び直します。拍がずれる演奏では選び直しません。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} unsmoothedTempogram ぼかす前の列の averagedAutocorrelation の結果。
+ * @param {number} supportedLag supportedBeatLag で選んだ拍の間隔（フレーム数）。
+ * @param {number} shortestLag 探す最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 探す最も長い拍の間隔（フレーム数）。
+ * @param {number} framesPerSecond 1秒あたりのフレーム数。
+ * @returns {number} 拍の間隔（フレーム数）。
+ */
+function octaveOfSteadyBeat(unsmoothedTempogram, supportedLag, shortestLag, longestLag, framesPerSecond) {
+  if (strongestPeriodicity(unsmoothedTempogram, shortestLag, longestLag) < STEADY_PERIODICITY) {
+    return supportedLag;
+  }
+  let bestLag = supportedLag;
+  let bestScore = -Infinity;
+  for (const octaveLag of [supportedLag, supportedLag * 2, supportedLag / 2]) {
+    const firstLag = Math.max(shortestLag, Math.floor(octaveLag) - OCTAVE_SEARCH_FRAMES);
+    const lastLag = Math.min(longestLag, Math.ceil(octaveLag) + OCTAVE_SEARCH_FRAMES);
+    for (let lag = firstLag; lag <= lastLag; lag++) {
+      const score = unsmoothedTempogram.correlations[lag] * tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+      if (score > bestScore) {
+        bestScore = score;
+        bestLag = lag;
+      }
+    }
+  }
+  return bestLag;
+}
+
+/**
+ * キックとスネアが交互に鳴る間隔から、倍・半分のどちらで読むかを選び直します。
+ * 全周波数を合計した列では、キック・スネア・ハイハットが同じ山になり、交互に鳴る2つの音を区別できません。
+ * そこで、低音（キック・ベース）の打撃音の、拍の間隔だけ後に中音（スネアの胴など）が鳴る強さと、その逆の強さを相互相関で測り、平均します。
+ * まず半分の間隔（速い方）を、次に倍の間隔（遅い方、重みを弱める）を、今の拍と比べ、点数が ALTERNATION_MARGIN 倍を超えた方へ移します。
+ * 歌と伴奏だけの曲のように低音と中音が交互に鳴らない曲では、どちらも超えず、今の拍のままです。
+ * @param {Float32Array} lowStrengths 低音の打撃音の強さの列
+ * @param {Float32Array} midStrengths 中音の打撃音の強さの列
+ * @param {number} lag 今の拍の間隔（フレーム数、小数可）
+ * @param {number} framesPerSecond 1秒あたりのフレーム数
+ * @returns {number} 選び直した拍の間隔（フレーム数）
+ */
+function octaveOfAlternation(lowStrengths, midStrengths, lag, framesPerSecond) {
+  const low = normalizedSeries(lowStrengths);
+  const mid = normalizedSeries(midStrengths);
+  const searchFrames = Math.max(1, Math.round(ALTERNATION_SEARCH_SECONDS * framesPerSecond));
+  const alternationAt = (octaveLag) =>
+    (bestCrossCorrelation(low, mid, octaveLag, searchFrames) + bestCrossCorrelation(mid, low, octaveLag, searchFrames)) / 2;
+  // 今の拍で交互に鳴る強さが負（ずれている）の時は 0 として比べる。負の値に倍率を掛けると、弱い候補でも越えてしまうため。
+  const currentAlternation = Math.max(0, alternationAt(lag));
+  const currentWeight = tempoPriorWeight(lagToBpm(lag, framesPerSecond));
+  const fasterLag = lag / 2;
+  const fasterBpm = lagToBpm(fasterLag, framesPerSecond);
+  if (fasterBpm <= MAX_BPM && alternationAt(fasterLag) * tempoPriorWeight(fasterBpm) > ALTERNATION_MARGIN * currentAlternation * currentWeight) {
+    return fasterLag;
+  }
+  const slowerLag = lag * 2;
+  const slowerBpm = lagToBpm(slowerLag, framesPerSecond);
+  if (
+    slowerBpm >= MIN_BPM &&
+    alternationAt(slowerLag) * tempoPriorWeight(slowerBpm) ** SLOWER_ALTERNATION_PRIOR_EXPONENT >
+      ALTERNATION_MARGIN * currentAlternation * currentWeight ** SLOWER_ALTERNATION_PRIOR_EXPONENT
+  ) {
+    return slowerLag;
+  }
+  return lag;
+}
+/**
+ * 列から平均を引き、長さ（2乗和の平方根）を1にします。2つの列の相互相関を -1〜1 で比べるために使います。
+ * @param {Float32Array} series 列
+ * @returns {Float64Array} 平均0・長さ1の列（全て同じ値なら全て0）
+ */
+function normalizedSeries(series) {
+  let mean = 0;
+  for (const value of series) {
+    mean += value;
+  }
+  mean /= series.length;
+  const normalized = new Float64Array(series.length);
+  let energy = 0;
+  for (let index = 0; index < series.length; index++) {
+    normalized[index] = series[index] - mean;
+    energy += normalized[index] * normalized[index];
+  }
+  const scale = energy > 0 ? 1 / Math.sqrt(energy) : 0;
+  for (let index = 0; index < normalized.length; index++) {
+    normalized[index] *= scale;
+  }
+  return normalized;
+}
+/**
+ * first の後、centerLag の前後 searchFrames フレームの間隔で second が続く強さ（相互相関の最大値）を求めます。
+ * @param {Float64Array} first 先に鳴る列（平均0・長さ1）
+ * @param {Float64Array} second 後に鳴る列（平均0・長さ1）
+ * @param {number} centerLag 間隔（フレーム数、小数可）
+ * @param {number} searchFrames 前後に探す幅（フレーム数）
+ * @returns {number} 相互相関の最大値
+ */
+function bestCrossCorrelation(first, second, centerLag, searchFrames) {
+  let best = -Infinity;
+  const lastLag = Math.min(first.length - 1, Math.ceil(centerLag) + searchFrames);
+  for (let lag = Math.max(1, Math.floor(centerLag) - searchFrames); lag <= lastLag; lag++) {
+    let sum = 0;
+    for (let index = 0; index + lag < first.length; index++) {
+      sum += first[index] * second[index + lag];
+    }
+    best = Math.max(best, sum);
+  }
+  return best;
+}
+/**
+ * 1つの拍の間隔の周期性を求めます。その間隔と2〜PERIODICITY_HARMONICS 倍の間隔の自己相関の平均で、区間より長い倍数の間隔は使いません。
+ * ただし、その間隔自身の自己相関の方が小さい時はそちらにします。2回だけの打撃（4倍の間隔に1組だけ山がある）のように、
+ * その間隔で繰り返していない列を、倍数の間隔の1組の山だけで周期があるとしないためです。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {number} lag 拍の間隔（フレーム数）。区間より短いこと。
+ * @returns {number} 周期性。
+ */
+function periodicityAt({ correlations, longestComputedLag }, lag) {
+  let correlationSum = 0;
+  let harmonicCount = 0;
+  for (let multiple = 1; multiple <= PERIODICITY_HARMONICS && lag * multiple <= longestComputedLag; multiple++) {
+    correlationSum += correlations[lag * multiple];
+    harmonicCount++;
+  }
+  return Math.min(correlations[lag], correlationSum / harmonicCount);
+}
+
+/**
+ * 拍があると判定する周期性の閾値を求めます。CHANCE_PERIODICITY ÷ √区間数 と MIN_PERIODICITY の大きい方です。
+ * 短い音源は平均する区間が少なく、不規則な打撃でも偶然に周期性が高くなるため、閾値を上げます。
+ * @param {{windowCount:number}} tempogram averagedAutocorrelation の結果。
+ * @returns {number} 閾値。
+ */
+function requiredPeriodicity({ windowCount }) {
+  return Math.max(MIN_PERIODICITY, CHANCE_PERIODICITY / Math.sqrt(Math.max(1, windowCount)));
+}
+
+/**
+ * 拍の周期性（periodicityAt）の、拍の間隔の候補の中での最大を求めます。
+ * @param {{correlations:Float64Array,longestComputedLag:number}} tempogram averagedAutocorrelation の結果。
+ * @param {number} shortestLag 最も短い拍の間隔（フレーム数）。
+ * @param {number} longestLag 最も長い拍の間隔（フレーム数）。
+ * @returns {number} 拍の周期性の最大。
+ */
+function strongestPeriodicity(tempogram, shortestLag, longestLag) {
+  let strongest = -Infinity;
+  for (let lag = shortestLag; lag <= longestLag; lag++) {
+    strongest = Math.max(strongest, periodicityAt(tempogram, lag));
+  }
+  return strongest;
+}
+
+/**
+ * 打撃音の強さの列を TEMPOGRAM_WINDOW_SECONDS ずつの区間に分け（TEMPOGRAM_HOP_SECONDS ずつずらす）、区間ごとに平均を引いて
+ * 自己相関を求め、ずらし幅ごとの全区間の合計を、0ずらしの合計で割ります。
+ * 打撃音の強い区間ほど重く数えるため、拍の明瞭な区間が短く、残りが拍の無い持続音の曲でも、持続音の区間の揺れで拍が薄まりません
+ * （区間ごとに割ってから平均すると、どの区間も同じ重さになり、100 BPM の曲が 200 BPM になった）。
+ * 音の無い区間は数えません。列が区間より短い時は、列全体を1つの区間にします。
+ * @param {Float32Array} envelope 打撃音の強さの列。
+ * @param {number} framesPerSecond 1秒あたりのフレーム数。
+ * @param {number} shortestLag 求める最も短いずらし幅（フレーム数）。
+ * @param {number} longestLag 求める最も長いずらし幅（フレーム数）。区間の長さ未満に切り詰めます。
+ * @returns {Promise<{correlations:Float64Array,longestComputedLag:number,windowCount:number}>} ずらし幅ごとの平均と、
+ * 実際に求めた最も長いずらし幅と、平均した（音のある）区間の数。
+ * 全区間に音が無い時は、平均はすべて 0（周期性が無い）。
+ */
+async function averagedAutocorrelation(envelope, framesPerSecond, shortestLag, longestLag) {
+  const windowLength = Math.min(envelope.length, Math.round(TEMPOGRAM_WINDOW_SECONDS * framesPerSecond));
+  const windowHop = Math.round(TEMPOGRAM_HOP_SECONDS * framesPerSecond);
+  const longestComputedLag = Math.min(longestLag, windowLength - 1);
+  const correlations = new Float64Array(longestComputedLag + 1);
+  const windowValues = new Float32Array(windowLength);
+  let zeroLagSum = 0;
+  let windowCount = 0;
+  for (let windowStart = 0; windowStart + windowLength <= envelope.length; windowStart += windowHop) {
+    windowValues.set(envelope.subarray(windowStart, windowStart + windowLength));
+    subtractMean(windowValues);
+    const zeroLagCorrelation = autocorrelation(windowValues, 0);
+    if (zeroLagCorrelation > 0) {
+      for (let lag = shortestLag; lag <= longestComputedLag; lag++) {
+        correlations[lag] += autocorrelation(windowValues, lag);
+      }
+      zeroLagSum += zeroLagCorrelation;
+      windowCount++;
+    }
+    // 1区間の計算は数 ms かかるため、区間ごとに処理を譲り、HTTP や WebSocket の応答を止めない。
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  if (zeroLagSum > 0) {
+    for (let lag = shortestLag; lag <= longestComputedLag; lag++) {
+      correlations[lag] /= zeroLagSum;
+    }
+  }
+  return { correlations, longestComputedLag, windowCount };
 }
 
 /**
@@ -233,26 +591,42 @@ function refineLag(envelope, lag) {
 
 /**
  * 打撃音の強さの列（オンセット包絡）と、帯域ごとの音量の揺れを求めます。
- * 打撃音の強さは、スペクトルフラックス（spectralFrames）から約1秒の移動平均を引いて負の値を0にし、全体の平均を引いたものです。
+ * 打撃音の強さは、スペクトルフラックス（spectralFrames）から約1秒の移動平均を引いて負の値を0にし、
+ * 演奏のずれで山が消えないよう少しぼかして（smoothEnvelope）、全体の平均を引いたものです。
  * @param {Float32Array|number[]} samples モノラルのサンプル列。
  * @param {number} sampleRate サンプリング周波数。
- * @returns {Promise<{envelope:Float32Array,bandFluctuation:number}>} HOP_SIZE ごとの打撃音の強さと、帯域ごとの音量の揺れの最大（dB）。
+ * @returns {Promise<{strengths:Float32Array,envelope:Float32Array,bandFluctuation:number}>} HOP_SIZE ごとの打撃音の強さ（ぼかす前の strengths と、
+ * ぼかして平均を引いた envelope）と、帯域ごとの音量の揺れの最大（dB）。
  */
 async function onsetEnvelope(samples, sampleRate) {
-  const { spectralFlux, bandLevels } = await spectralFrames(samples, sampleRate);
+  const { spectralFlux, lowFlux, midFlux, bandLevels } = await spectralFrames(samples, sampleRate);
   // 前後約0.5秒（合わせて約1秒）の平均を取る半径（フレーム数）。
   const averageRadius = Math.round(sampleRate / HOP_SIZE / 2);
   const bandFluctuation = largestBandFluctuation(bandLevels, averageRadius);
 
   // 曲の盛り上がりのようなゆっくりした変化を除き、平均より強い瞬間（打撃音）だけを残す。
-  const localAverages = movingAverages(spectralFlux, averageRadius);
-  const envelope = new Float32Array(spectralFlux.length);
-  for (let frameIndex = 0; frameIndex < spectralFlux.length; frameIndex++) {
-    envelope[frameIndex] = Math.max(0, spectralFlux[frameIndex] - localAverages[frameIndex]);
-  }
+  const strengths = onsetStrengths(spectralFlux, averageRadius);
+  // 低音と中音の列は、キックとスネアが交互に鳴る間隔を測るためだけに使う。
+  const lowStrengths = onsetStrengths(lowFlux, averageRadius);
+  const midStrengths = onsetStrengths(midFlux, averageRadius);
+  const envelope = smoothEnvelope(strengths, ONSET_SMOOTHING_SIGMA_FRAMES);
   // 全体の平均を引いておく。正の値だけの列のままでは、周期と無関係な雑音でも自己相関が大きくなる。
   subtractMean(envelope);
-  return { envelope, bandFluctuation };
+  return { strengths, lowStrengths, midStrengths, envelope, bandFluctuation };
+}
+/**
+ * 周波数成分の増えた分の列から、前後約1秒の平均を引き、平均より強い瞬間（打撃音）だけを残します。
+ * @param {Float32Array} flux 増えた分の列
+ * @param {number} averageRadius 平均を取る半径（フレーム数）
+ * @returns {Float32Array} 打撃音の強さの列
+ */
+function onsetStrengths(flux, averageRadius) {
+  const localAverages = movingAverages(flux, averageRadius);
+  const strengths = new Float32Array(flux.length);
+  for (let frameIndex = 0; frameIndex < flux.length; frameIndex++) {
+    strengths[frameIndex] = Math.max(0, flux[frameIndex] - localAverages[frameIndex]);
+  }
+  return strengths;
 }
 
 /**
@@ -276,6 +650,10 @@ async function spectralFrames(samples, sampleRate) {
   let currentLogMagnitudes = new Float64Array(BIN_COUNT);
   const bandEnergy = new Float64Array(bandCount);
   const spectralFlux = new Float32Array(frameCount);
+  const lowFlux = new Float32Array(frameCount);
+  const midFlux = new Float32Array(frameCount);
+  const lowBandEndBin = Math.ceil((LOW_BAND_MAX_HZ * FRAME_SIZE) / sampleRate);
+  const midBandEndBin = Math.ceil((MID_BAND_MAX_HZ * FRAME_SIZE) / sampleRate);
   const bandLevels = Array.from({ length: bandCount }, () => new Float32Array(frameCount));
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
@@ -286,25 +664,35 @@ async function spectralFrames(samples, sampleRate) {
     fft.realTransform(spectrum, frame);
     bandEnergy.fill(0);
     let weightedIncreaseSum = 0;
+    let lowIncreaseSum = 0;
+    let midIncreaseSum = 0;
     for (let bin = 1; bin < BIN_COUNT; bin++) {
       // fft.js の出力は実部と虚部を交互に並べた列（bin 番目の実部が 2*bin、虚部が 2*bin+1）。
       const magnitude = Math.hypot(spectrum[2 * bin], spectrum[2 * bin + 1]);
       currentLogMagnitudes[bin] = Math.log1p(LOG_COMPRESSION_GAIN * magnitude);
       const increase = currentLogMagnitudes[bin] - previousLogMagnitudes[bin];
       if (frameIndex > 0 && increase > 0) {
-        weightedIncreaseSum += increase * binWeights[bin];
+        const weightedIncrease = increase * binWeights[bin];
+        weightedIncreaseSum += weightedIncrease;
+        if (bin < lowBandEndBin) {
+          lowIncreaseSum += weightedIncrease;
+        } else if (bin < midBandEndBin) {
+          midIncreaseSum += weightedIncrease;
+        }
       }
       if (bandOfBin[bin] >= 0) {
         bandEnergy[bandOfBin[bin]] += magnitude * magnitude;
       }
     }
     spectralFlux[frameIndex] = weightedIncreaseSum;
+    lowFlux[frameIndex] = lowIncreaseSum;
+    midFlux[frameIndex] = midIncreaseSum;
     for (let band = 0; band < bandCount; band++) {
       bandLevels[band][frameIndex] = 10 * Math.log10(bandEnergy[band] + BAND_ENERGY_FLOOR);
     }
     [previousLogMagnitudes, currentLogMagnitudes] = [currentLogMagnitudes, previousLogMagnitudes];
   }
-  return { spectralFlux, bandLevels };
+  return { spectralFlux, lowFlux, midFlux, bandLevels };
 }
 
 /**
@@ -421,8 +809,33 @@ function shortTermFluctuation(bandLevelsDb, radius) {
 }
 
 /**
+ * 打撃音の強さの列をガウス関数でぼかします。列の端では、列の中にある分の重みで割ります。
+ * @param {Float32Array} strengths 打撃音の強さの列。
+ * @param {number} sigma ガウス関数の標準偏差（フレーム数）。
+ * @returns {Float32Array} ぼかした列。
+ */
+function smoothEnvelope(strengths, sigma) {
+  const radius = Math.ceil(sigma * ONSET_SMOOTHING_RADIUS_SIGMAS);
+  const weights = Array.from({ length: 2 * radius + 1 }, (_, index) => Math.exp(-0.5 * ((index - radius) / sigma) ** 2));
+  const smoothed = new Float32Array(strengths.length);
+  for (let center = 0; center < strengths.length; center++) {
+    let weightedSum = 0;
+    let weightSum = 0;
+    const first = Math.max(0, center - radius);
+    const last = Math.min(strengths.length - 1, center + radius);
+    for (let position = first; position <= last; position++) {
+      const weight = weights[position - center + radius];
+      weightedSum += strengths[position] * weight;
+      weightSum += weight;
+    }
+    smoothed[center] = weightedSum / weightSum;
+  }
+  return smoothed;
+}
+
+/**
  * 打撃音の強さの列から、全体の平均をその場で引きます。
- * @param {Float32Array} envelope 打撃音の強さの列（オンセット包絡）。
+ * @param {Float32Array} envelope 打撃音の強さの列（オンセット包絡）、またはその一区間。
  */
 function subtractMean(envelope) {
   let strengthSum = 0;
@@ -467,7 +880,15 @@ export {
   ANALYSIS_SAMPLE_RATE,
   MAX_ANALYSIS_SECONDS,
   analyzeBpm,
+  averagedAutocorrelation,
   estimateBpm,
+  octaveOfAlternation,
+  octaveOfSteadyBeat,
   pcmFromBuffer,
   refineLag,
+  requiredPeriodicity,
+  strongestPeriodicity,
+  supportedBeatLag,
+  threeToTwoAlternative,
+  wholeAutocorrelation,
 };

@@ -64,6 +64,12 @@ class SoundOwlRepository {
   /** @param {string} soundHash テンポを更新する sound_hash。 @param {number} bpm 測ったテンポ。テンポを決められなかった曲は 0。 @returns {Promise<void>} DB を更新し、値は返しません。 */
   updateBpm(soundHash, bpm) { return this.soundCatalog.updateBpm(soundHash, bpm); }
 
+  /** @param {string|null} [soundHash=null] 1曲に絞る sound_hash。 @returns {Promise<Array<{sound_hash:string,data_link:string}>>} BPM が 0 の曲。 */
+  findSoundsWithUndetectedBpm(soundHash = null) { return this.soundCatalog.findSoundsWithUndetectedBpm(soundHash); }
+
+  /** @param {string} soundHash BPM を未計測に戻す sound_hash。 @returns {Promise<void>} BPM が 0 の時だけ NULL にします。 */
+  clearUndetectedBpm(soundHash) { return this.soundCatalog.clearUndetectedBpm(soundHash); }
+
   /** @param {string} artistName アーティスト名。 @returns {Promise<Record<string, any>|null>} 一致した artist 行。存在しない場合は null。 */
   findArtistByName(artistName) { return this.artist.findArtistByName(artistName); }
 
@@ -129,6 +135,9 @@ class SoundOwlRepository {
 
   /** @param {{limit:number,offset:number,searchTerm?:string}} page ページ指定と検索語。 @returns {Promise<{total:number,sounds:Array<{hash:string,title:string,path:string}>,limit:number,offset:number}>} Analysis 件数に含まれない音源。 */
   listSoundsWithoutAnalysis(page) { return this.metrics.listSoundsWithoutAnalysis(page); }
+
+  /** @param {{limit:number,offset:number,searchTerm?:string}} page ページ指定と検索語。 @returns {Promise<{total:number,sounds:Array<{hash:string,title:string,path:string}>,limit:number,offset:number}>} BPM が 0 の音源。 */
+  listSoundsWithUndetectedBpm(page) { return this.metrics.listSoundsWithUndetectedBpm(page); }
 }
 
 export { SoundOwlRepository };

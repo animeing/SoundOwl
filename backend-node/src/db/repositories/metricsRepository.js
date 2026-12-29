@@ -50,11 +50,30 @@ class MetricsRepository {
    * @param {{limit:number,offset:number,searchTerm?:string}} page 一度に返す最大件数、開始位置、タイトル・パスの部分一致検索語。
    * @returns {Promise<{total:number,sounds:Array<{hash:string,title:string,path:string}>,limit:number,offset:number}>} 差分の件数と音源一覧。
    */
-  async listSoundsWithoutAnalysis({ limit, offset, searchTerm = '' }) {
-    const analysisCondition = '(loudness_target = 0 OR loudness_target IS NULL)';
+  async listSoundsWithoutAnalysis(page) {
+    return this.listSoundsWhere('(loudness_target = 0 OR loudness_target IS NULL)', page);
+  }
+
+  /**
+   * BPM を測ったがテンポを決められなかった（bpm が 0 の）音源を、新しく足した順に取得します。
+   * 設定画面で、どの曲が 0 になったかを見せ、測り直す対象を選んでもらうために使います。
+   * @param {{limit:number,offset:number,searchTerm?:string}} page 一度に返す最大件数、開始位置、タイトル・パスの部分一致検索語。
+   * @returns {Promise<{total:number,sounds:Array<{hash:string,title:string,path:string}>,limit:number,offset:number}>} 件数と音源一覧。
+   */
+  async listSoundsWithUndetectedBpm(page) {
+    return this.listSoundsWhere('bpm = 0', page);
+  }
+
+  /**
+   * 条件に合う音源を、新しく足した順（同じ時刻は sound_hash 順）に1ページ分取得します。
+   * @param {string} condition sound_link の WHERE 条件（利用者の入力を含めない固定の文字列）。
+   * @param {{limit:number,offset:number,searchTerm?:string}} page 一度に返す最大件数、開始位置、タイトル・パスの部分一致検索語。
+   * @returns {Promise<{total:number,sounds:Array<{hash:string,title:string,path:string}>,limit:number,offset:number}>} 件数と音源一覧。
+   */
+  async listSoundsWhere(condition, { limit, offset, searchTerm = '' }) {
     // LOCATE は % や _ をワイルドカードにせず、入力を文字列として検索する。
     const searchCondition = searchTerm ? ' AND (LOCATE(?, title) > 0 OR LOCATE(?, data_link) > 0)' : '';
-    const where = `${analysisCondition}${searchCondition}`;
+    const where = `${condition}${searchCondition}`;
     const searchParameters = searchTerm ? [searchTerm, searchTerm] : [];
     const total = countFromRows(await queryRows(this.db, `SELECT COUNT(*) AS count FROM sound_link WHERE ${where}`, searchParameters));
     const rows = limit > 0 ? await queryRows(this.db,

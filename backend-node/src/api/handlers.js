@@ -21,6 +21,9 @@ import {
  * @property {unknown} body JSON化する値、Buffer、文字列、またはnull。
  */
 
+/** sound_link.sound_hash の形（ファイルパスの SHA-1 を16進40桁で表したもの）。 */
+const SOUND_HASH_PATTERN = /^[0-9a-f]{40}$/;
+
 /**
  * API handler群を作成する。
  *
@@ -243,6 +246,58 @@ function createApiHandlers(deps) {
       } catch (error) {
         console.error('Could not load sounds without analysis:', error);
         return json({ status: 'error', detail: 'Could not load sounds without analysis.' }, 503);
+      }
+    },
+
+    /** BPM を測ったがテンポを決められなかった（0 の）曲を、設定画面の一覧用に1ページずつ返す。 */
+    async undetectedBpmSounds({ query }) {
+      const limit = query.limit === undefined ? 25 : Number(query.limit);
+      const offset = query.offset === undefined ? 0 : Number(query.offset);
+      const rawSearchTerm = query.search === undefined ? '' : query.search;
+      if (!Number.isSafeInteger(limit) || limit < 0 || limit > 50
+        || !Number.isSafeInteger(offset) || offset < 0
+        || typeof rawSearchTerm !== 'string' || rawSearchTerm.length > 200) {
+        return json({ status: 'error', detail: 'Invalid BPM list parameters.' }, 400);
+      }
+      try {
+        return json(await repository.listSoundsWithUndetectedBpm({ limit, offset, searchTerm: rawSearchTerm.trim() }));
+      } catch (error) {
+        console.error('Could not load sounds without a BPM:', error);
+        return json({ status: 'error', detail: 'Could not load sounds without a BPM.' }, 503);
+      }
+    },
+
+    /**
+     * BPM が 0 の曲を未計測に戻し、BPM だけを測り直すジョブを積む。hash で1曲、all=1 で 0 の曲すべて。
+     * @param {{method?:string,form?:Record<string, unknown>}} request API request DTO。
+     * @returns {Promise<ApiResponse>} 未計測に戻した曲数（count）と、ジョブを積めた曲数（queued）。
+     */
+    async bpmRemeasure({ method, form = {} } = {}) {
+      if (method !== 'POST') {
+        const response = json({ status: 'error', detail: 'Use POST to re-measure BPM.' }, 405);
+        response.headers.allow = 'POST';
+        return response;
+      }
+      const hash = typeof form.hash === 'string' ? form.hash : null;
+      const all = form.all === '1';
+      if ((hash === null) === !all || (hash !== null && !SOUND_HASH_PATTERN.test(hash))) {
+        return json({ status: 'error', detail: 'Send either a sound hash or all=1.' }, 400);
+      }
+      const leaveDatabase = deps.lockService?.enterDatabaseWork ? deps.lockService.enterDatabaseWork() : () => {};
+      if (!leaveDatabase) {
+        return json({ status: 'error', detail: 'The DB settings are being changed. Try again in a moment.' }, 409);
+      }
+      try {
+        const result = await registrar.remeasureUndetectedBpm(hash);
+        if (hash !== null && result.count === 0) {
+          return json({ status: 'error', detail: 'This sound does not have a BPM of 0.' }, 404);
+        }
+        return json(result);
+      } catch (error) {
+        console.error('Could not re-measure BPM:', error);
+        return json({ status: 'error', detail: 'Could not re-measure BPM.' }, 503);
+      } finally {
+        leaveDatabase();
       }
     },
 

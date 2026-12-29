@@ -153,6 +153,9 @@ async function responseForApi(pathname, request) {
       ];
       return { total: sounds.length, sounds: sounds.slice(offset, offset + limit), limit, offset };
     }
+    case 'undetected_bpm_sounds':
+      // 基準画像では BPM 0 の曲は無い（一覧は出ない）。一覧の見た目と動きは bpm-remeasure.spec.mjs で確かめる。
+      return { total: 0, sounds: [], limit: 10, offset: 0 };
     case 'sound_equalizer_preset.json':
       return equalizerPresets();
     case 'audio_pulse_data_list':
