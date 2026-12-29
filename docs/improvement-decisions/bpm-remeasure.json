@@ -81,15 +81,15 @@
       },
       {
         "requested": "画面の一覧と操作をテストで確かめる",
-        "delivered": "画面のテスト（bpm-remeasure.spec.mjs、5件）を足した。",
-        "evidence": "画面チェック CI は main 向けの PR でだけ動くため、このPRでは動かない。#599 へ取り込んだ後の #599 の CI で確かめる。フロントエンドのビルドはこのPRの CI で成功。",
-        "status": "partial"
+        "delivered": "画面のテスト（bpm-remeasure.spec.mjs）を足した。レビューの対応で2件足し、7件になった。",
+        "evidence": "#599 に取り込んだ後の #599 の画面チェック CI（1ae9646、run 52477475709）で、bpm-remeasure.spec.mjs の7件が8つの環境（Windows の Chromium・Ubuntu の Firefox、4つの画面サイズ）すべてで成功した。フロントエンドのビルドも成功。",
+        "status": "met"
       },
       {
         "requested": "コードレビュー（84ceea6）: 画面のテスト2件の失敗を直す。測り直しが終わったら一覧を読み直す。検索していない時の文言、理由に合わないエラー文、測れなかった曲の説明を直す",
         "delivered": "警告は一覧の枠の中で探し、同じ URL を開き直す前に空のページを開くようにした。解析の終了時（refreshRegistrationDetails）と、放送の間に終わった短い解析（refreshOnStatusUpdate）で、BPM 0 の一覧を読み込み中の表示なしで読み直す。検索に当たらないという文は検索している時だけ出し、404・409 では接続を確かめるようには言わない。測れなかった曲は一覧から外れ、次の Sound Regist で測ると結果の文に書いた。",
-        "evidence": "bpm-remeasure.spec.mjs に2件足した（解析の終了で一覧が戻る、404 の文）。画面のテストはこのPRでは動かず、手元ではブラウザを取得できないため、#599 に取り込んだ後の #599 の CI で確かめる。フロントエンドのビルドは手元で成功。",
-        "status": "partial"
+        "evidence": "bpm-remeasure.spec.mjs に2件足した（解析の終了で一覧が戻る、404 の文）。#599 に取り込んだ後の #599 の画面チェック CI（1ae9646、run 52477475709）で、bpm-remeasure.spec.mjs の7件が8つの環境（Windows の Chromium・Ubuntu の Firefox、4つの画面サイズ）すべてで成功した。",
+        "status": "met"
       }
     ],
     "review": {
@@ -98,9 +98,7 @@
       "response": "ジョブを積めなかった曲が NULL のまま残る点は、次の登録で測られるため受け入れ、PR 本文と API の説明に書いた。 テストの探し方と開き直し方を直し、解析の終了と待機中の状態の受信で一覧を読み直すようにした。",
       "verified_against_source": "handlers.js、bpmMeasurement.js、soundCatalogRepository.js、metricsRepository.js、UndetectedBpmSoundList.vue と、4b5e354 の CI ログ（単体・網羅率・2種類の DB の結合試験）を照合した。"
     },
-    "remaining": [
-      "画面のテスト（bpm-remeasure.spec.mjs）を、#599 へ取り込んだ後の #599 の CI で通す。"
-    ],
+    "remaining": [],
     "application": "applied"
   }
 }
