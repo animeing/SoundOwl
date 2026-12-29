@@ -21,7 +21,7 @@ function hashOf(index) {
  * BPM が 0 の曲を持つ backend の代役を用意して設定画面を開く。
  * 測り直した曲は一覧から外れ（未計測に戻る）、送られた要求を remeasureRequests に残す。
  */
-async function openSettings(page, testInfo, { soundCount = 2, remeasureResponse = null, listFails = false } = {}) {
+async function openSettings(page, testInfo, { soundCount = 2, remeasureResponse = null, listFails = false, holdList = null } = {}) {
   const frontendUrl = testInfo.project.use.baseURL;
   let sounds = Array.from({ length: soundCount }, (_, index) => ({ hash: hashOf(index), title: `Quiet ballad ${index}`, path: `/music/ballad-${index}.flac` }));
   const remeasureRequests = [];
@@ -37,6 +37,8 @@ async function openSettings(page, testInfo, { soundCount = 2, remeasureResponse 
     const offset = Number(url.searchParams.get('offset'));
     const search = url.searchParams.get('search') ?? '';
     const matches = sounds.filter((sound) => sound.title.includes(search) || sound.path.includes(search));
+    // The list is read when the request arrives. holdList can delay only the answer, like a slow response.
+    if (holdList) await holdList();
     await route.fulfill({ status: 200, headers: HEADERS, body: JSON.stringify({ total: matches.length, sounds: matches.slice(offset, offset + limit), limit, offset }) });
   });
   await page.route('**/api/bpm_remeasure', async (route) => {
@@ -155,6 +157,28 @@ test('測り直した曲の解析が終わる → 一覧を読み直し、テン
   sendStatus({ regist_status: true, regist_status_step2: true, regist_data_count: { ...LAYOUT_WEBSOCKET_STATUS.context.regist_data_count, undetected_bpm: 1 } });
   sendStatus({ regist_data_count: { ...LAYOUT_WEBSOCKET_STATUS.context.regist_data_count, undetected_bpm: 2 } });
   await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (2)' })).toBeVisible();
+});
+
+test('一覧の読み込み中に BPM 0 の曲の数が変わる → 読み込みの後にもう一度読み、変わった後の一覧を出す', async ({ page }, testInfo) => {
+  const sendStatus = await routeStatusSocket(page);
+  let holding = true;
+  const heldAnswers = [];
+  const { setSounds } = await openSettings(page, testInfo, {
+    holdList: async () => {
+      if (holding) await new Promise((resolve) => { heldAnswers.push(resolve); });
+    },
+  });
+  // 詳細を開いた時の読み込みが、2曲の一覧を読んだまま応答を待っている。
+  await expect.poll(() => heldAnswers.length).toBeGreaterThanOrEqual(1);
+  await expect(bpmSection(page)).toHaveCount(0);
+  holding = false;
+  // その間に解析が終わり、BPM 0 の曲が1曲になった状態が届く。
+  setSounds([{ hash: hashOf(0), title: 'Quiet ballad 0', path: '/music/ballad-0.flac' }]);
+  sendStatus({ regist_data_count: { ...LAYOUT_WEBSOCKET_STATUS.context.regist_data_count, undetected_bpm: 1 } });
+  // 遅れて古い2曲の応答が届いても、その後にもう一度読んで1曲の一覧を出す。
+  for (const release of heldAnswers) release();
+  await expect(page.getByRole('heading', { name: 'Sounds with BPM 0 (1)' })).toBeVisible();
+  await expect(page.getByText('Quiet ballad 1', { exact: true })).toHaveCount(0);
 });
 
 test('BPM が 0 でなくなっていた曲を測り直す → その理由を出し、接続を確かめるようには言わない', async ({ page }, testInfo) => {

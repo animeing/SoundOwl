@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { createApiHandlers, statusPayload } from '../src/api/handlers.js';
 import { countUndetectedBpmSounds, summarizeRegistrationFailures } from '../src/api/statusSummary.js';
+import { createStatusWebSocket } from '../src/realtime/statusWebSocket.js';
 
 // WebSocket は値が変わった時だけ送る。設定画面は、届いた値が変わった一覧だけを読み直す。
 // そのため、状態に一覧の変化を見分ける値を載せ、値を変える API では状態の配信へ知らせる。
@@ -31,6 +33,39 @@ test('countUndetectedBpmSounds asks only for the total of sounds with BPM 0', as
     },
   }), 283);
   assert.deepEqual(pages, [{ limit: 0, offset: 0 }]);
+  // 起動時に bpm 列を足せなかった古い DB では数えられない。その項目だけ null にする。
+  assert.equal(await countUndetectedBpmSounds({
+    listSoundsWithUndetectedBpm: async () => { throw Object.assign(new Error("Unknown column 'bpm'"), { code: 'ER_BAD_FIELD_ERROR' }); },
+  }), null);
+});
+
+test('a database without the bpm column still gives the status over HTTP and as the first WebSocket message', async () => {
+  const repository = {
+    countSounds: async () => 8,
+    countArtists: async () => 4,
+    countAlbums: async () => 3,
+    countAnalysisSounds: async () => 6,
+    listSoundsWithUndetectedBpm: async () => { throw Object.assign(new Error("Unknown column 'bpm'"), { code: 'ER_BAD_FIELD_ERROR' }); },
+  };
+  const lockService = { status: async () => ({ regist_status: false, regist_status_step1: false, regist_status_step2: false }) };
+  const failureStore = { list: async () => ({ counts: { step1: 0, step2: 0 }, failures: [] }) };
+  const handlers = createApiHandlers({ repository, lockService, failureStore });
+  const response = await handlers.siteStatus();
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.regist_data_count, { sound: 8, artist: 4, album: 3, analysis_sound: 6, undetected_bpm: null });
+  assert.deepEqual(response.body.registration_failures, { step1: 0, step2: 0, latest: null });
+
+  const websocket = createStatusWebSocket({
+    port: 8080,
+    clock: () => 1,
+    statusProvider: () => handlers.siteStatus().then((result) => result.body),
+    WebSocketServerImpl: FakeWebSocketServer,
+  });
+  const connection = new FakeConnection();
+  websocket.server.emit('connection', connection);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(connection.closed, null);
+  assert.equal(JSON.parse(connection.sent[0]).context.regist_data_count.undetected_bpm, null);
 });
 
 test('statusPayload adds the BPM 0 count and the failure summary with the counts', async () => {
@@ -115,3 +150,28 @@ test('a failing status notification does not change the API result, and handlers
   });
   assert.deepEqual((await handlers.setupDatabaseTable({ method: 'POST', form: {} })).body, { status: 'success' });
 });
+
+class FakeWebSocketServer extends EventEmitter {
+  constructor(options) {
+    super();
+    this.options = options;
+    this.clients = new Set();
+  }
+}
+
+class FakeConnection extends EventEmitter {
+  constructor() {
+    super();
+    this.readyState = 1;
+    this.sent = [];
+    this.closed = null;
+  }
+
+  send(payload) {
+    this.sent.push(payload);
+  }
+
+  close(code, reason) {
+    this.closed = [code, reason];
+  }
+}

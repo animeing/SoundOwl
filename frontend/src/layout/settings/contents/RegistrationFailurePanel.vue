@@ -149,9 +149,7 @@ export default {
     refreshAnalysisList(options = {}) { return this.$refs.analysisList?.refresh(options); },
     /** Check the sounds with BPM 0 again without a loading message, e.g. after re-measured sounds finish analysis. */
     refreshBpmList() {
-      const list = this.$refs.bpmList;
-      if (!list || list.loading) return;
-      return list.refresh({ silent: true });
+      return this.$refs.bpmList?.refreshQuietly();
     },
     /** Check saved failures again in the background, e.g. when the failure counts in the status change. */
     refreshFailuresQuietly() {

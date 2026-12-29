@@ -67,6 +67,8 @@ export default {
       loading: false,
       loadError: false,
       requestNumber: 0,
+      // A change reported while the list was loading: check again once the load ends, because that load may have read the list before the change.
+      pendingQuietRefresh: false,
       remeasuring: null,
       resultMessage: '',
       remeasureError: ''
@@ -125,8 +127,23 @@ export default {
         if (currentRequest === this.requestNumber) {
           this.loading = false;
           this.loaded = true;
+          if (this.pendingQuietRefresh) {
+            this.pendingQuietRefresh = false;
+            this.refresh({ silent: true });
+          }
         }
       }
+    },
+    /**
+     * Check the list again in the background after the number of sounds with BPM 0 changed. While the list is loading,
+     * wait for that load to end and then check once more, so a change that came in during the load is not lost.
+     */
+    refreshQuietly() {
+      if (this.loading) {
+        this.pendingQuietRefresh = true;
+        return;
+      }
+      return this.refresh({ silent: true });
     },
     /** Set one sound (or every sound when hash is null) back to unmeasured and queue a BPM-only measurement. */
     async remeasure(hash) {

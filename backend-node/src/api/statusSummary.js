@@ -22,11 +22,16 @@ async function summarizeRegistrationFailures(failureStore) {
 /**
  * BPM を測ったがテンポを決められなかった（0 の）曲の数を返します。
  * @param {{listSoundsWithUndetectedBpm:(page:{limit:number,offset:number})=>Promise<{total:number}>}} repository 曲の一覧を返す DAO。
- * @returns {Promise<number>} BPM が 0 の曲の数。
+ * @returns {Promise<number|null>} BPM が 0 の曲の数。数えられなかったときは null。
+ *   起動時に bpm 列を足せなかった古い DB でも、件数や登録中かどうかの配信は止めない（一覧の読み込みでは理由を出す）。
  */
 async function countUndetectedBpmSounds(repository) {
-  const { total } = await repository.listSoundsWithUndetectedBpm({ limit: 0, offset: 0 });
-  return total;
+  try {
+    const { total } = await repository.listSoundsWithUndetectedBpm({ limit: 0, offset: 0 });
+    return total;
+  } catch {
+    return null;
+  }
 }
 
 export { countUndetectedBpmSounds, summarizeRegistrationFailures };

@@ -835,7 +835,8 @@ components:
                   type: integer
                 undetected_bpm:
                   type: integer
-                  description: BPM を測ったがテンポを決められなかった（0 の）曲の数。設定画面は、この値が変わった時だけ BPM 0 の一覧を読み直す。
+                  nullable: true
+                  description: BPM を測ったがテンポを決められなかった（0 の）曲の数。設定画面は、この値が変わった時だけ BPM 0 の一覧を読み直す。数えられなかったとき（bpm 列の無い古い DB など）は null。
             registration_failures:
               type: object
               nullable: true
