@@ -505,52 +505,6 @@ test('sound_played unknown SoundHash returns 404 instead of an orphaned history 
   assert.deepEqual(JSON.parse(text), { status: 'error', detail: 'Sound not found.' });
 });
 
-test('sound_played with PreviousSoundHash records the sound played next, and next_sounds counts it', async () => {
-  const { addTimeList } = await getFixture();
-  const [previous, next] = addTimeList.filter((record) => typeof record.sound_hash === 'string' && record.sound_hash.length > 0);
-  assert.ok(next, 'fixture needs two sounds');
-  const nextSoundsPath = `/api/next_sounds?SoundHash=${encodeHash(previous.sound_hash)}`;
-  const countOf = (list) => list.find((record) => record.sound_hash === next.sound_hash)?.next_play_count ?? 0;
-
-  const before = await fetchJson(nextSoundsPath);
-  assertJsonContentType(before.response);
-  assert.ok(Array.isArray(before.json));
-
-  const played = await fetchText(
-    `/api/action/sound_played?SoundHash=${encodeHash(next.sound_hash)}&PreviousSoundHash=${encodeHash(previous.sound_hash)}`,
-  );
-  assert.equal(played.response.status, 200);
-  assert.equal(played.text, '');
-
-  // 登録されていない前の曲は前の曲なしで記録し、再生の記録は失敗させない。
-  const unknownPrevious = await fetchText(
-    `/api/action/sound_played?SoundHash=${encodeHash(next.sound_hash)}&PreviousSoundHash=${encodeHash(compressedHash('e'.repeat(40)))}`,
-  );
-  assert.equal(unknownPrevious.response.status, 200);
-  const unknownList = await fetchJson(`/api/next_sounds?SoundHash=${encodeHash(compressedHash('e'.repeat(40)))}`);
-  assert.deepEqual(unknownList.json, []);
-
-  const after = await fetchJson(nextSoundsPath);
-  const record = after.json.find((item) => item.sound_hash === next.sound_hash);
-  assert.ok(record, 'the sound played next should be listed');
-  const { next_play_count: nextPlayCount, ...soundRecord } = record;
-  assertSoundRecord(soundRecord);
-  assert.equal(typeof nextPlayCount, 'number');
-  if (IS_FIXTURE) {
-    assert.equal(nextPlayCount, countOf(before.json) + 1);
-  } else {
-    assert.ok(nextPlayCount >= countOf(before.json) + 1);
-  }
-  const counts = after.json.map((item) => item.next_play_count);
-  assert.deepEqual(counts, [...counts].sort((a, b) => b - a), 'next sounds are listed most often first');
-});
-
-test('next_sounds missing SoundHash returns an empty array', async () => {
-  const { response, json } = await fetchJson('/api/next_sounds');
-  assertJsonContentType(response);
-  assert.deepEqual(json, []);
-});
-
 test('album_sounds returns sounds for an album discovered from the current list', async () => {
   const { albumSound } = await getFixture();
   const { json } = await fetchJson(`/api/album_sounds?AlbumHash=${encodeHash(albumSound.album_hash)}`);
@@ -717,6 +671,53 @@ test('history_range_list continues after the last history it returned (#587)', a
     body: JSON.stringify({ start: 1, end: 1, before_date: pages[0].play_date }),
   });
   assert.equal(halfCursor.status, 400);
+});
+
+// 再生の記録を足すので、再生履歴の並びを確かめるテスト（history_range_list）より後に置く。
+test('sound_played with PreviousSoundHash records the sound played next, and next_sounds counts it', async () => {
+  const { addTimeList } = await getFixture();
+  const [previous, next] = addTimeList.filter((record) => typeof record.sound_hash === 'string' && record.sound_hash.length > 0);
+  assert.ok(next, 'fixture needs two sounds');
+  const nextSoundsPath = `/api/next_sounds?SoundHash=${encodeHash(previous.sound_hash)}`;
+  const countOf = (list) => list.find((record) => record.sound_hash === next.sound_hash)?.next_play_count ?? 0;
+
+  const before = await fetchJson(nextSoundsPath);
+  assertJsonContentType(before.response);
+  assert.ok(Array.isArray(before.json));
+
+  const played = await fetchText(
+    `/api/action/sound_played?SoundHash=${encodeHash(next.sound_hash)}&PreviousSoundHash=${encodeHash(previous.sound_hash)}`,
+  );
+  assert.equal(played.response.status, 200);
+  assert.equal(played.text, '');
+
+  // 登録されていない前の曲は前の曲なしで記録し、再生の記録は失敗させない。
+  const unknownPrevious = await fetchText(
+    `/api/action/sound_played?SoundHash=${encodeHash(next.sound_hash)}&PreviousSoundHash=${encodeHash(compressedHash('e'.repeat(40)))}`,
+  );
+  assert.equal(unknownPrevious.response.status, 200);
+  const unknownList = await fetchJson(`/api/next_sounds?SoundHash=${encodeHash(compressedHash('e'.repeat(40)))}`);
+  assert.deepEqual(unknownList.json, []);
+
+  const after = await fetchJson(nextSoundsPath);
+  const record = after.json.find((item) => item.sound_hash === next.sound_hash);
+  assert.ok(record, 'the sound played next should be listed');
+  const { next_play_count: nextPlayCount, ...soundRecord } = record;
+  assertSoundRecord(soundRecord);
+  assert.equal(typeof nextPlayCount, 'number');
+  if (IS_FIXTURE) {
+    assert.equal(nextPlayCount, countOf(before.json) + 1);
+  } else {
+    assert.ok(nextPlayCount >= countOf(before.json) + 1);
+  }
+  const counts = after.json.map((item) => item.next_play_count);
+  assert.deepEqual(counts, [...counts].sort((a, b) => b - a), 'next sounds are listed most often first');
+});
+
+test('next_sounds missing SoundHash returns an empty array', async () => {
+  const { response, json } = await fetchJson('/api/next_sounds');
+  assertJsonContentType(response);
+  assert.deepEqual(json, []);
 });
 
 test('playlist_action covers names, sounds, create, validation, and delete', async () => {
