@@ -8,7 +8,7 @@ import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureQueryIndexes } from './db/queryIndexes.js';
 import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
 import { ensureAlbumArtistColumn } from './db/albumColumns.js';
-import { ensurePlayHistoryPreviousSoundColumn } from './db/playHistoryColumns.js';
+import { ensurePreviousSoundColumnAndIndex } from './db/playHistoryColumns.js';
 import { createSchema, databaseHasData } from './db/schema.js';
 import { SoundOwlRepository } from './db/soundRepository.js';
 import { RegistrationFailureStore } from './db/registrationFailureStore.js';
@@ -80,7 +80,7 @@ async function buildRuntime(env = process.env) {
     await ensureSoundLinkAlbumIndex(db).catch((error) => console.error('sound_link album_hash index maintenance failed:', error));
     // 再生履歴に、直前に再生を終えた曲を残す previous_sound_hash 列とその索引を既存の DB にも足す。
     // 列が足せなくても再生の記録は前の曲なしで続けられるため、保守は止めない（次に再生した曲が記録されないだけ）。
-    await ensurePlayHistoryPreviousSoundColumn(db)
+    await ensurePreviousSoundColumnAndIndex(db)
       .catch((error) => console.error('sound_play_history previous_sound_hash column maintenance failed:', error));
     // 新着・アーティストの曲・再生履歴の一覧で使う索引を既存の DB にも足し、playlist の重複した索引を消す（#475）。
     // 変更ごとに失敗を記録して続けるため、ここで起動は止まらない。

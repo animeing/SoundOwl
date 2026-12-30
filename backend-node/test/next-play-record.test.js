@@ -6,7 +6,7 @@ import {
   PREVIOUS_SOUND_COLUMN,
   PREVIOUS_SOUND_COLUMN_DDL,
   PREVIOUS_SOUND_INDEX_CHANGE,
-  ensurePlayHistoryPreviousSoundColumn,
+  ensurePreviousSoundColumnAndIndex,
 } from '../src/db/playHistoryColumns.js';
 import { NEXT_SOUNDS_LIMIT, NextSoundRepository } from '../src/db/repositories/nextSoundRepository.js';
 import {
@@ -100,7 +100,7 @@ describe('insertPlayHistory', () => {
   });
 });
 
-describe('ensurePlayHistoryPreviousSoundColumn', () => {
+describe('ensurePreviousSoundColumnAndIndex', () => {
   const LOCK_PREFIX = `SET STATEMENT lock_wait_timeout=${DDL_LOCK_WAIT_SECONDS} FOR `;
 
   /** Answer the lookups of ensureColumn and ensureQueryIndexes for sound_play_history, then record the DDL. */
@@ -131,7 +131,7 @@ describe('ensurePlayHistoryPreviousSoundColumn', () => {
 
   test('adds the column and then its index to an existing play history, without waiting long for locks', async () => {
     const db = schemaDb();
-    assert.equal(await ensurePlayHistoryPreviousSoundColumn(db, { log: () => assert.fail('no failure expected') }), true);
+    assert.equal(await ensurePreviousSoundColumnAndIndex(db, { log: () => assert.fail('no failure expected') }), true);
     assert.deepEqual(db.ddl, [
       'ALTER TABLE sound_play_history ADD COLUMN `previous_sound_hash` varchar(255) DEFAULT NULL AFTER `play_date`',
       PREVIOUS_SOUND_INDEX_CHANGE.ddl,
@@ -142,20 +142,20 @@ describe('ensurePlayHistoryPreviousSoundColumn', () => {
 
   test('leaves a database that already has the column and index, or has no play history yet', async () => {
     const withBoth = schemaDb({ column: 1, index: 1 });
-    assert.equal(await ensurePlayHistoryPreviousSoundColumn(withBoth), false);
+    assert.equal(await ensurePreviousSoundColumnAndIndex(withBoth), false);
     const beforeSetup = schemaDb({ table: 0 });
-    assert.equal(await ensurePlayHistoryPreviousSoundColumn(beforeSetup), false);
+    assert.equal(await ensurePreviousSoundColumnAndIndex(beforeSetup), false);
     assert.deepEqual([...withBoth.ddl, ...beforeSetup.ddl], []);
   });
 
   test('a column that cannot be added stops before the index, and a failed index is only logged', async () => {
     const columnDenied = schemaDb({ failDdl: 'ADD COLUMN' });
-    await assert.rejects(ensurePlayHistoryPreviousSoundColumn(columnDenied), (error) => error.errno === 1142);
+    await assert.rejects(ensurePreviousSoundColumnAndIndex(columnDenied), (error) => error.errno === 1142);
     assert.equal(columnDenied.ddl.length, 1);
 
     const logged = [];
     const indexDenied = schemaDb({ column: 1, failDdl: 'ADD INDEX' });
-    assert.equal(await ensurePlayHistoryPreviousSoundColumn(indexDenied, { log: (...args) => logged.push(args) }), false);
+    assert.equal(await ensurePreviousSoundColumnAndIndex(indexDenied, { log: (...args) => logged.push(args) }), false);
     assert.equal(logged.length, 1);
     assert.equal(logged[0][0], 'Query index maintenance failed (add sound_play_history.previous_sound_hash):');
   });
@@ -163,7 +163,7 @@ describe('ensurePlayHistoryPreviousSoundColumn', () => {
   test('uses console.error for a failed index when no log is given', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      await ensurePlayHistoryPreviousSoundColumn(schemaDb({ column: 1, failDdl: 'ADD INDEX' }));
+      await ensurePreviousSoundColumnAndIndex(schemaDb({ column: 1, failDdl: 'ADD INDEX' }));
       assert.equal(spy.mock.calls.length, 1);
     } finally {
       spy.mockRestore();

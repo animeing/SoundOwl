@@ -24,7 +24,7 @@ const PREVIOUS_SOUND_INDEX_CHANGE = Object.freeze({
  * @param {{log?:function(string, unknown):void}} [options] 索引の失敗の記録先。
  * @returns {Promise<boolean>} 列を追加した時は true。
  */
-async function ensurePlayHistoryPreviousSoundColumn(db, { log = console.error } = {}) {
+async function ensurePreviousSoundColumnAndIndex(db, { log = console.error } = {}) {
   const added = await ensureColumn(db, { table: 'sound_play_history', column: PREVIOUS_SOUND_COLUMN, ddl: PREVIOUS_SOUND_COLUMN_DDL });
   await ensureQueryIndexes(db, { log, changes: [PREVIOUS_SOUND_INDEX_CHANGE] });
   return added;
@@ -34,5 +34,5 @@ export {
   PREVIOUS_SOUND_COLUMN,
   PREVIOUS_SOUND_COLUMN_DDL,
   PREVIOUS_SOUND_INDEX_CHANGE,
-  ensurePlayHistoryPreviousSoundColumn,
+  ensurePreviousSoundColumnAndIndex,
 };
