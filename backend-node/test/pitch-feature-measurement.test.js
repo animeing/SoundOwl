@@ -181,17 +181,17 @@ test('refreshPreviousArtistVocalPitch: アーティストが変わった時だ�
   }
 });
 
-test('refreshStaleArtistVocalPitches: 直したアーティストを返す。失敗はログに出して空を返す', async () => {
-  assert.deepEqual(await refreshStaleArtistVocalPitches({ refreshStaleArtistVocalPitches: async () => ['a'] }), ['a']);
+test('refreshStaleArtistVocalPitches: 直したアーティストの数を返す。失敗はログに出して 0 を返す', async () => {
+  assert.equal(await refreshStaleArtistVocalPitches({ refreshStaleArtistVocalPitches: async () => 2 }), 2);
 
   const logger = recordingLogger();
   const failing = { refreshStaleArtistVocalPitches: async () => { throw new Error('db down'); } };
-  assert.deepEqual(await refreshStaleArtistVocalPitches(failing, logger), []);
+  assert.equal(await refreshStaleArtistVocalPitches(failing, logger), 0);
   assert.equal(logger.errors[0][0], 'Could not refresh stale artist vocal pitch:');
   const original = console.error;
   console.error = () => {};
   try {
-    assert.deepEqual(await refreshStaleArtistVocalPitches(failing), []);
+    assert.equal(await refreshStaleArtistVocalPitches(failing), 0);
   } finally {
     console.error = original;
   }

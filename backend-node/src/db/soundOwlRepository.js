@@ -69,10 +69,10 @@ class SoundOwlRepository {
   /** @param {string} soundHash 調と歌の高さを更新する sound_hash。 @param {number} musicKey 調の番号。決められなかった曲は -1。 @param {number} vocalPitch 歌の高さ（MIDI の音番号）。決められなかった曲は 0。 @returns {Promise<void>} DB を更新し、値は返しません。 */
   updatePitchFeatures(soundHash, musicKey, vocalPitch) { return this.soundCatalog.updatePitchFeatures(soundHash, musicKey, vocalPitch); }
 
-  /** @param {string} artistId 歌の高さを集計し直す artist_id。 @returns {Promise<number|null>} 曲の歌の高さの中央値。曲が無ければ null。 */
+  /** @param {string} artistId 歌の高さを集計し直す artist_id。 @returns {Promise<void>} */
   refreshArtistVocalPitch(artistId) { return this.artist.refreshVocalPitch(artistId); }
 
-  /** @returns {Promise<string[]>} 曲の歌の高さの中央値と食い違っていたため更新した artist_id。 */
+  /** @returns {Promise<number>} 曲の歌の高さの中央値と食い違っていたため更新したアーティストの数。 */
   refreshStaleArtistVocalPitches() { return this.artist.refreshStaleVocalPitches(); }
 
   /** @param {string|null} [soundHash=null] 1曲に絞る sound_hash。 @returns {Promise<Array<{sound_hash:string,data_link:string}>>} BPM が 0 の曲。 */

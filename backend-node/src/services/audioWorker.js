@@ -46,7 +46,7 @@ import { measurePitchFeatures } from './pitchFeatureMeasurement.js';
  * @property {(soundHash:string,meanVolume:number)=>Promise<void>} updateLoudness 平均音量（loudness_target）を保存する。
  * @property {(soundHash:string,bpm:number)=>Promise<void>} [updateBpm] BPM を保存する。analyzeBpm を渡す時に必要。
  * @property {(soundHash:string,musicKey:number,vocalPitch:number)=>Promise<void>} [updatePitchFeatures] 調と歌の高さを保存する。analyzePitchFeatures を渡す時に必要。
- * @property {(artistId:string)=>Promise<number|null>} [refreshArtistVocalPitch] アーティストの歌の高さを集計し直す。analyzePitchFeatures を渡す時に必要。
+ * @property {(artistId:string)=>Promise<void>} [refreshArtistVocalPitch] アーティストの歌の高さを集計し直す。analyzePitchFeatures を渡す時に必要。
  */
 
 /**

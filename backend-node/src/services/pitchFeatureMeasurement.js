@@ -9,7 +9,7 @@ const UNDETECTED_VOCAL_PITCH = 0;
 /**
  * 1曲の調と歌の高さを測って保存し、その曲のアーティストの歌の高さを集計し直します。失敗しても例外は投げません。
  * @param {{analyzePitchFeatures:(filePath:string)=>Promise<{key:number|null,vocalPitch:number|null}>,
- * repository:{updatePitchFeatures:(soundHash:string,musicKey:number,vocalPitch:number)=>Promise<void>,refreshArtistVocalPitch:(artistId:string)=>Promise<number|null>},
+ * repository:{updatePitchFeatures:(soundHash:string,musicKey:number,vocalPitch:number)=>Promise<void>,refreshArtistVocalPitch:(artistId:string)=>Promise<void>},
  * filePath:string,soundHash:string,artistId?:string|null,logger?:{error:(...messages:unknown[])=>void}}} options
  * 解析関数、保存先、対象の曲（artistId はその曲の artist_id、アーティストの無い曲は null）、失敗を書き出すロガー。
  * @returns {Promise<{status:'saved',musicKey:number,vocalPitch:number}|{status:'failed'}>} 保存した値、または失敗。
@@ -74,7 +74,7 @@ async function queuePitchFeatureMeasurement(redis, sound, logger = console) {
 /**
  * 曲を登録し直してアーティストが変わった時に、前のアーティストの歌の高さを集計し直します。失敗しても例外は投げません。
  * 新しいアーティストの値は、登録し直した曲の解析（Step2）が終わった時に集計し直されます。
- * @param {{refreshArtistVocalPitch:(artistId:string)=>Promise<number|null>}} repository 保存先。
+ * @param {{refreshArtistVocalPitch:(artistId:string)=>Promise<void>}} repository 保存先。
  * @param {string|null|undefined} previousArtistId 登録し直す前の artist_id。
  * @param {string|null|undefined} currentArtistId 登録し直した後の artist_id。
  * @param {{error:(...messages:unknown[])=>void}} [logger=console] 失敗を書き出すロガー。
@@ -98,16 +98,16 @@ async function refreshPreviousArtistVocalPitch(repository, previousArtistId, cur
  * 古い値のまま残ったアーティストの歌の高さを、曲の歌の高さの中央値に直します。全体登録の最後に呼びます。失敗しても例外は投げません。
  * 曲を保存した後のアーティストの集計が失敗すると、曲は計測済みのため測り直されず、アーティストの値が古いまま残ります。
  * それを音源を解析し直さずに直します。
- * @param {{refreshStaleArtistVocalPitches:()=>Promise<string[]>}} repository 保存先。
+ * @param {{refreshStaleArtistVocalPitches:()=>Promise<number>}} repository 保存先。
  * @param {{error:(...messages:unknown[])=>void}} [logger=console] 失敗を書き出すロガー。
- * @returns {Promise<string[]>} 直した artist_id。失敗した時は空。
+ * @returns {Promise<number>} 直したアーティストの数。失敗した時は 0。
  */
 async function refreshStaleArtistVocalPitches(repository, logger = console) {
   try {
     return await repository.refreshStaleArtistVocalPitches();
   } catch (error) {
     logger.error('Could not refresh stale artist vocal pitch:', error);
-    return [];
+    return 0;
   }
 }
 

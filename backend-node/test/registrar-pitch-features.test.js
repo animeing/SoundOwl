@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ArtistRepository } from '../src/db/repositories/artistRepository.js';
 import { measurePitchFeatures, needsPitchFeatureMeasurement } from '../src/services/pitchFeatureMeasurement.js';
 import { SoundRegistrar } from '../src/services/soundRegistrar.js';
 import { sha1 } from '../src/utils/hash.js';
@@ -27,7 +26,7 @@ function fakeRepository() {
     async insertAlbum(album) { return album; },
     async countSounds() { return this.sounds.size; },
     async refreshArtistVocalPitch(artistId) { this.refreshedArtists.push(artistId); return null; },
-    async refreshStaleArtistVocalPitches() { this.staleRefreshes += 1; return []; },
+    async refreshStaleArtistVocalPitches() { this.staleRefreshes += 1; return 0; },
   };
 }
 
@@ -110,23 +109,18 @@ test('1曲だけのアーティスト: 曲を保存した後の集計が失敗�
   await fs.writeFile(file, '');
   const sounds = new Map([['h', { sound_hash: 'h', data_link: file, bpm: '120.0', artist_id: 'solo', music_key: null, vocal_pitch: null }]]);
   const artists = new Map([['solo', { artist_id: 'solo', vocal_pitch: null }]]);
-  // 実際のアーティストの集計（ArtistRepository）に、Map の中身を SQL の結果として返す。
-  const artistRepository = new ArtistRepository({
-    query: async (sql, params) => {
-      if (sql.startsWith('SELECT artist_id, vocal_pitch FROM sound_link')) {
-        return [[...sounds.values()].filter((sound) => sound.vocal_pitch > 0).sort((x, y) => x.vocal_pitch - y.vocal_pitch)];
-      }
-      if (sql.startsWith('SELECT artist_id, vocal_pitch FROM artist')) return [[...artists.values()]];
-      if (sql.startsWith('UPDATE artist')) artists.set(params[1], { artist_id: params[1], vocal_pitch: params[0] });
-      return [[]];
-    },
-  });
   const repository = {
     async findSoundByPath(path_) { return [...sounds.values()].find((sound) => sound.data_link === path_) || null; },
     async countSounds() { return sounds.size; },
     async updatePitchFeatures(hash, musicKey, vocalPitch) { Object.assign(sounds.get(hash), { music_key: musicKey, vocal_pitch: vocalPitch }); },
     async refreshArtistVocalPitch() { throw new Error('temporary db error'); },
-    refreshStaleArtistVocalPitches: () => artistRepository.refreshStaleVocalPitches(),
+    // 1曲だけのアーティストなので、中央値はその曲の値（SQL の中央値は結合テスト pitch-features.test.mjs で確かめる）。
+    async refreshStaleArtistVocalPitches() {
+      const median = sounds.get('h').vocal_pitch > 0 ? sounds.get('h').vocal_pitch : null;
+      if (artists.get('solo').vocal_pitch === median) return 0;
+      artists.get('solo').vocal_pitch = median;
+      return 1;
+    },
   };
   const logger = { error: () => {} };
   const result = await measurePitchFeatures({

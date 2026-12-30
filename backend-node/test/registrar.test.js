@@ -451,7 +451,7 @@ function fakeRepository() {
       return this.sounds.size;
     },
     async refreshStaleArtistVocalPitches() {
-      return [];
+      return 0;
     },
   };
 }

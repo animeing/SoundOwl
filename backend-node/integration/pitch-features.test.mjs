@@ -8,7 +8,10 @@ import test from 'node:test';
 import { createPool } from 'mysql2/promise';
 import { createClient } from 'redis';
 import { PITCH_FEATURE_FIXTURE_SONGS, pitchFeatureFixtureFile } from '../../test_scripts/fixtures/pitch_feature_fixture_audio.mjs';
+import { ArtistRepository } from '../src/db/repositories/artistRepository.js';
+import { SoundCatalogRepository } from '../src/db/repositories/soundCatalogRepository.js';
 
+const DB_OPTIONS = { host: process.env.SOUNDOWL_DB_HOST || '127.0.0.1', port: 3306, user: process.env.SOUNDOWL_DB_USER || 'root', password: process.env.SOUNDOWL_DB_PASSWORD || 'sound', database: process.env.SOUNDOWL_DB_NAME || 'sound' };
 const BASE_URL = process.env.SOUNDOWL_BASE_URL || 'http://127.0.0.1:3000';
 const MUSIC_DIRECTORY = '/music/contract-fixture';
 const SEEDED_SONG_COUNT = 8;
@@ -46,7 +49,7 @@ async function waitForAnalysisQueue(redis) {
 
 test('registration saves the key and vocal pitch of each song and the median vocal pitch of the artist, and a later full registration fixes a stale artist', async () => {
   assert.equal(process.env.SOUNDOWL_CONTRACT_MODE, 'fixture', 'run only against the disposable CI fixture');
-  const pool = createPool({ host: '127.0.0.1', port: 3306, user: 'root', password: 'sound', database: 'sound' });
+  const pool = createPool(DB_OPTIONS);
   const redis = createClient({ url: 'redis://127.0.0.1:6379' });
   await redis.connect();
   try {
@@ -140,6 +143,80 @@ test('registration saves the key and vocal pitch of each song and the median voc
     assert.equal(Number(artistAfterRescan.vocal_pitch), median, 'an up-to-date artist keeps its value');
   } finally {
     await redis.quit();
+    await pool.end();
+  }
+});
+
+/** artist と、その曲（sound_link）を直接入れる。曲は [sound_hash, vocal_pitch] の組。 */
+async function insertArtistWithSongs(pool, artistId, songs) {
+  await pool.query('INSERT INTO artist (artist_id, artist_name, vocal_pitch) VALUES (?, ?, NULL)', [artistId, artistId]);
+  for (const [hash, vocalPitch] of songs) {
+    await pool.query(
+      `INSERT INTO sound_link (sound_hash, add_time, title, artist_id, artist_name, play_count, data_link, vocal_pitch)
+       VALUES (?, '2026-05-10 10:00:00', ?, ?, ?, 0, ?, ?)`,
+      [hash, hash, artistId, artistId, `/music/median-fixture/${hash}.wav`, vocalPitch],
+    );
+  }
+}
+
+async function storedArtistVocalPitch(pool, artistId) {
+  const [[row]] = await pool.query('SELECT vocal_pitch FROM artist WHERE artist_id = ?', [artistId]);
+  return row.vocal_pitch === null ? null : Number(row.vocal_pitch);
+}
+
+test('the artist vocal pitch is the median of its songs, and fixing stale artists never overwrites a newer Step2 value', async () => {
+  assert.equal(process.env.SOUNDOWL_CONTRACT_MODE, 'fixture', 'run only against the disposable CI fixture');
+  const pool = createPool(DB_OPTIONS);
+  const artists = new ArtistRepository(pool);
+  const catalog = new SoundCatalogRepository(pool);
+  try {
+    // 中央値: 奇数件は真ん中、偶数件は真ん中の2つの平均を小数第1位に丸める。0（決められない）と NULL（未計測）は数えない。
+    await insertArtistWithSongs(pool, 'median-odd', [['mo1', '55.0'], ['mo2', '71.4'], ['mo3', '60.2'], ['mo4', '0.0'], ['mo5', null]]);
+    await insertArtistWithSongs(pool, 'median-even', [['me1', '61.3'], ['me2', '60.0']]);
+    await insertArtistWithSongs(pool, 'median-none', [['mn1', '0.0'], ['mn2', null]]);
+    for (const artistId of ['median-odd', 'median-even', 'median-none']) {
+      await artists.refreshVocalPitch(artistId);
+    }
+    assert.equal(await storedArtistVocalPitch(pool, 'median-odd'), 60.2);
+    assert.equal(await storedArtistVocalPitch(pool, 'median-even'), 60.7);
+    assert.equal(await storedArtistVocalPitch(pool, 'median-none'), null);
+    // 中央値どおりのアーティストは、全体登録の直す処理で数えない。
+    await pool.query("UPDATE artist SET vocal_pitch = 99.0 WHERE artist_id = 'median-odd'");
+    assert.equal(await artists.refreshStaleVocalPitches(), 1);
+    assert.equal(await storedArtistVocalPitch(pool, 'median-odd'), 60.2);
+
+    // 全体登録の直す処理が曲を読んでいる途中に、Step2 が1曲だけのアーティストの曲に 64 を保存してアーティストを集計する。
+    // 直す処理の UPDATE を開いたトランザクションの中で止めて、その間に Step2 の保存を始める。
+    await insertArtistWithSongs(pool, 'overlap-solo', [['os1', null]]);
+    const recovery = await pool.getConnection();
+    try {
+      await recovery.beginTransaction();
+      await new ArtistRepository(recovery).refreshStaleVocalPitches();
+      let saved = false;
+      const step2 = (async () => {
+        await catalog.updatePitchFeatures('os1', 3, 64);
+        saved = true;
+        await artists.refreshVocalPitch('overlap-solo');
+      })();
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      // 直す処理が読んだ曲は、その UPDATE が終わるまで書き換えを待たされる。
+      assert.equal(saved, false, 'Step2 waits until the stale-artist fix finishes reading the songs');
+      await recovery.commit();
+      await step2;
+    } finally {
+      recovery.release();
+    }
+    assert.equal(await storedArtistVocalPitch(pool, 'overlap-solo'), 64);
+
+    // 逆の順: Step2 が曲を保存した後、アーティストを集計する前に直す処理が走っても、保存した曲から 64 になる。
+    await insertArtistWithSongs(pool, 'overlap-solo-2', [['os2', null]]);
+    await catalog.updatePitchFeatures('os2', 3, 64);
+    await artists.refreshStaleVocalPitches();
+    await artists.refreshVocalPitch('overlap-solo-2');
+    assert.equal(await storedArtistVocalPitch(pool, 'overlap-solo-2'), 64);
+  } finally {
+    await pool.query("DELETE FROM sound_link WHERE data_link LIKE '/music/median-fixture/%'");
+    await pool.query("DELETE FROM artist WHERE artist_id IN ('median-odd', 'median-even', 'median-none', 'overlap-solo', 'overlap-solo-2')");
     await pool.end();
   }
 });
