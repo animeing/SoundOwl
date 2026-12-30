@@ -41,13 +41,13 @@
       "tradeoff": "同じ端末で別のタブを開いた場合も、タブごとに別に覚える。"
     }
   },
-  "costs": "sound_play_history に列1つと索引1つ、起動時の列の追加1つ、索引の追加1つ。backend は履歴を書く処理（前の曲あり・なし・列なし）と、次の曲の一覧の読み出しと API 1つ。frontend は前の曲を覚える小さな処理1つと、再生の記録に値を1つ足す。網羅率100%のゲートを backend と frontend に1つずつ足す。表示する画面は作らない（API で読む）。",
+  "costs": "sound_play_history に列1つと索引1つ、起動時の列の追加1つ、索引の追加1つ。backend は履歴を書く処理（前の曲あり・なし・列なし）と、次の曲の一覧の読み出しと API 1つ。frontend は前の曲を覚える小さな処理1つと、再生の記録に値を1つ足す。網羅率100%のゲートを backend と frontend に1つずつ足す。表示する画面は作らない（利用者の選択「APIだけでよい」。API で読む）。",
   "decision": "adopt",
   "performance_claim": false,
   "rationale": "依頼は「曲の後にどの曲を再生することが多いか」を数えられるようにすること。再生履歴の行に前の曲を足すと、既存の保持期間（1年）・曲を消した時の削除・パーティションの保守がそのまま効き、別の表や集計を保つ処理を増やさずに済む。「再生した」は今の再生回数・履歴と同じく最後まで再生したこととし、途中で飛ばした曲は数えない。",
   "comparison_result": "変更前は、ある曲の後に再生した曲を数える手段が無かった。変更後は、最後まで再生した曲の後に最後まで再生した曲が、履歴の行に前の曲として残り、/api/next_sounds で回数の多い順に取り出せる。単体テストと契約テスト（実 DB）で確かめる（completion を参照）。",
   "unresolved": [],
-  "next_check": "記録を見る画面が要るかは利用者に確認する。前の曲の付いた行は再生履歴と同じく1年で消える。",
+  "next_check": "記録を見る画面は作らない（利用者の選択「APIだけでよい」）。前の曲の付いた行は再生履歴と同じく1年で消える。",
   "evidence": [
     {
       "kind": "code",
@@ -68,6 +68,47 @@
       "kind": "code",
       "reference": "frontend/src/audio/AudioPlaybackController.js @ 0ef859c",
       "finding": "曲を差し替えるたびに audioDeployment が audioSet を出す。前へ・次へ・一覧からの選択・自動の次の曲のどれもここを通る。"
+    },
+    {
+      "kind": "test",
+      "reference": "PR #603 の CI（d712027）",
+      "finding": "Backend Contract の単体テスト・網羅率ゲート（next-play ほか）と契約テスト（前の曲あり・未登録の前の曲・next_sounds）、frontend の test:next-play-record（100%）と test:play-history、画面チェックの8ジョブがすべて成功。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "曲の再生が終わった後に、どの曲を再生することが多いかを記録する",
+        "delivered": "最後まで再生した曲の後に最初に入れた曲を、その曲も最後まで再生した時に、再生履歴の previous_sound_hash に前の曲として残す。飛ばした曲と同じ曲の繰り返しは数えない。",
+        "evidence": "next-play-record.unit.mjs（判定の7件、C0/C1 100%）、play-history-notification.test.cjs（PreviousSoundHash を送る）、play-history-transaction.test.js と next-play-record.test.js（前の曲付きで書く）、契約テスト『sound_played with PreviousSoundHash records the sound played next…』（実 DB）。",
+        "status": "met"
+      },
+      {
+        "requested": "記録を取り出せるようにする",
+        "delivered": "/api/next_sounds?SoundHash= で、その曲の後に再生した曲を回数の多い順に20曲まで、next_play_count 付きで返す。画面は利用者の選択で作らない。",
+        "evidence": "next-play-record.test.js（SQL・並び順・公開する列）、契約テストで回数が1増え、回数の多い順に並ぶことを確認（d712027 の CI）。",
+        "status": "met"
+      },
+      {
+        "requested": "既存の DB と、列を足せない DB でも再生の記録を失わない",
+        "delivered": "起動時に列と索引を足す（ロック待ち10秒）。列が無い DB では前の曲なしで書き直す。前の曲が未登録なら NULL で書く。",
+        "evidence": "next-play-record.test.js（列→索引の順、列の追加失敗で止まる、1054 で書き直す）、契約テスト（未登録の前の曲でも 200）。",
+        "status": "met"
+      },
+      {
+        "requested": "テストを既存 CI に組み込み、実装箇所の網羅率100%を目指す",
+        "delivered": "test:coverage:next-play（backend の新しい4ファイル）と test:next-play-record（frontend）を CI に足し、どちらも C0/C1 100%。配線だけ変えたファイルは元から全体のゲートが無く、単体テストと契約テストで確かめた（PR 本文に記載）。",
+        "evidence": "d712027 の CI（Backend Contract・build ジョブ）。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "飛ばした曲や途中で替えた曲が数えられないか、前へ・次へで同じ曲を2回入れた時につながりが切れないか、1曲の繰り返しで記録が埋まらないか、列の無い DB で再生回数まで失わないか、足したテストが他の契約テストを崩さないかを反証した。",
+      "finding": "AudioController の次へ・前へは再生中に同じ曲を2回入れる。1曲の繰り返しは自動の次の曲が同じ曲になる。足した契約テストの再生が、後の再生履歴の並びのテスト2件を崩した（ff90233 の CI）。",
+      "response": "同じ曲を入れ直してもつながりを残し、同じ曲の繰り返しは数えないようにしてテストした。契約テストは再生履歴の並びのテストより後に移した（d712027）。",
+      "verified_against_source": "AudioPlaybackController.audioDeployment と AudioController.vue の前へ・次へ、handlePlayedAction、incrementPlayCount のトランザクション、server.js の起動時の保守の順を照合し、CI の単体テスト・契約テスト・画面テストで確かめた。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
