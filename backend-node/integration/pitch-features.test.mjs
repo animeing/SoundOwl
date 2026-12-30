@@ -110,7 +110,8 @@ test('registration saves the key and vocal pitch of each song and the median voc
 
     // アーティストの歌の高さは、そのアーティストの曲（測れた2曲）の歌の高さの中央値（2曲なので平均）。
     const [[artist]] = await pool.query('SELECT vocal_pitch FROM artist WHERE artist_id = ?', [ARTIST_ID]);
-    const median = Math.round(((registeredPitches[0] + registeredPitches[1]) / 2) * 10) / 10;
+    // 小数第1位の値を10倍した整数で平均し、浮動小数の誤差なく小数第1位に丸める（DB は小数のまま丸める）。
+    const median = Math.round((Math.round(registeredPitches[0] * 10) + Math.round(registeredPitches[1] * 10)) / 2) / 10;
     assert.equal(Number(artist.vocal_pitch), median);
 
     // シードの曲（登録済み・未計測の1秒の単音）は、短すぎて決められないため -1・0 が入り、そのアーティストは NULL のまま。
