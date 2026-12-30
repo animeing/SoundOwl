@@ -1,6 +1,6 @@
-// 調と歌の高さの推定（backend-node/src/audio/tonality.js）を確かめる、合成した曲のステレオ音源を作ります。
-// 結合試験（backend-node/integration/tonality.test.mjs）の音源は、次で書き出します。
-//   node test_scripts/fixtures/tonality_fixture_audio.mjs <書き出し先のディレクトリ>
+// 調と歌の高さの推定（backend-node/src/audio/pitchFeatures.js）を確かめる、合成した曲のステレオ音源を作ります。
+// 結合試験（backend-node/integration/pitch-features.test.mjs）の音源は、次で書き出します。
+//   node test_scripts/fixtures/pitch_feature_fixture_audio.mjs <書き出し先のディレクトリ>
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,12 +101,12 @@ function synthesizeTonalSong({ tonic, minor, melodyTonicMidi, seconds, sampleRat
 
 // 結合試験の音源。new は未登録、registered は試験が先に登録済み（調と歌の高さは未計測）として入れる曲。
 // broken は WAV の形式番号を存在しない値（0x7777）にしたもので、ffmpeg は音声を取り出せない。
-const TONALITY_FIXTURE_SONGS = Object.freeze([
-  { file: 'tonality-new-c-major.wav', state: 'new', tonic: 0, minor: false, melodyTonicMidi: 60 },
-  { file: 'tonality-new-a-minor.wav', state: 'new', tonic: 9, minor: true, melodyTonicMidi: 69 },
-  { file: 'tonality-registered-g-major.wav', state: 'registered', tonic: 7, minor: false, melodyTonicMidi: 55 },
-  { file: 'tonality-registered-b-minor.wav', state: 'registered', tonic: 11, minor: true, melodyTonicMidi: 71 },
-  { file: 'tonality-registered-broken.wav', state: 'registered', broken: true },
+const PITCH_FEATURE_FIXTURE_SONGS = Object.freeze([
+  { file: 'pitch-features-new-c-major.wav', state: 'new', tonic: 0, minor: false, melodyTonicMidi: 60 },
+  { file: 'pitch-features-new-a-minor.wav', state: 'new', tonic: 9, minor: true, melodyTonicMidi: 69 },
+  { file: 'pitch-features-registered-g-major.wav', state: 'registered', tonic: 7, minor: false, melodyTonicMidi: 55 },
+  { file: 'pitch-features-registered-b-minor.wav', state: 'registered', tonic: 11, minor: true, melodyTonicMidi: 71 },
+  { file: 'pitch-features-registered-broken.wav', state: 'registered', broken: true },
 ]);
 const FIXTURE_SAMPLE_RATE = 22050;
 const FIXTURE_SECONDS = 12;
@@ -144,10 +144,10 @@ function encodeStereoWav(left, right, sampleRate) {
 
 /**
  * 結合試験の音源1件分のファイル内容と、正解の調・歌の高さを作ります。
- * @param {typeof TONALITY_FIXTURE_SONGS[number]} song TONALITY_FIXTURE_SONGS の1件。
+ * @param {typeof PITCH_FEATURE_FIXTURE_SONGS[number]} song PITCH_FEATURE_FIXTURE_SONGS の1件。
  * @returns {{wav:Buffer,key:number|null,vocalPitch:number|null}} WAV の内容と正解（壊れた音源は null）。
  */
-function tonalityFixtureFile(song) {
+function pitchFeatureFixtureFile(song) {
   const tonic = song.broken ? 0 : song.tonic;
   const synthesized = synthesizeTonalSong({
     tonic,
@@ -167,13 +167,13 @@ function tonalityFixtureFile(song) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const outputDirectory = process.argv[2];
   if (!outputDirectory) {
-    console.error('usage: node tonality_fixture_audio.mjs <output directory>');
+    console.error('usage: node pitch_feature_fixture_audio.mjs <output directory>');
     process.exit(1);
   }
   fs.mkdirSync(outputDirectory, { recursive: true });
-  for (const song of TONALITY_FIXTURE_SONGS) {
-    fs.writeFileSync(path.join(outputDirectory, song.file), tonalityFixtureFile(song).wav);
+  for (const song of PITCH_FEATURE_FIXTURE_SONGS) {
+    fs.writeFileSync(path.join(outputDirectory, song.file), pitchFeatureFixtureFile(song).wav);
   }
 }
 
-export { TONALITY_FIXTURE_SONGS, encodeStereoWav, renderNotes, synthesizeTonalSong, tonalityFixtureFile };
+export { PITCH_FEATURE_FIXTURE_SONGS, encodeStereoWav, renderNotes, synthesizeTonalSong, pitchFeatureFixtureFile };

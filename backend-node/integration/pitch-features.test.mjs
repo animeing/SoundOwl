@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import test from 'node:test';
 import { createPool } from 'mysql2/promise';
 import { createClient } from 'redis';
-import { TONALITY_FIXTURE_SONGS, tonalityFixtureFile } from '../../test_scripts/fixtures/tonality_fixture_audio.mjs';
+import { PITCH_FEATURE_FIXTURE_SONGS, pitchFeatureFixtureFile } from '../../test_scripts/fixtures/pitch_feature_fixture_audio.mjs';
 
 const BASE_URL = process.env.SOUNDOWL_BASE_URL || 'http://127.0.0.1:3000';
 const MUSIC_DIRECTORY = '/music/contract-fixture';
@@ -15,7 +15,7 @@ const SEEDED_SONG_COUNT = 8;
 // 登録済みとして入れておく曲の音量と BPM。音量と BPM を測り直していないことを確かめるため、解析では出ない値にする。
 const REGISTERED_LOUDNESS = '-7.50';
 const REGISTERED_BPM = '77.0';
-const ARTIST_ID = 'tonality-fixture-artist';
+const ARTIST_ID = 'pitch-features-fixture-artist';
 const ANALYSIS_TIMEOUT_MS = 240_000;
 const AUDIO_QUEUES = ['queue:audio-processing', 'queue:audio-processing:processing'];
 
@@ -60,19 +60,19 @@ test('registration saves the key and vocal pitch of each song and the median voc
     ]);
 
     // 登録済みの曲は、同じアーティストの曲として、調と歌の高さが未計測（NULL）のまま入れておく。
-    await pool.query('INSERT INTO artist (artist_id, artist_name) VALUES (?, ?)', [ARTIST_ID, 'Tonality Fixture Artist']);
-    for (const song of TONALITY_FIXTURE_SONGS.filter((fixture) => fixture.state === 'registered')) {
+    await pool.query('INSERT INTO artist (artist_id, artist_name) VALUES (?, ?)', [ARTIST_ID, 'Pitch Features Fixture Artist']);
+    for (const song of PITCH_FEATURE_FIXTURE_SONGS.filter((fixture) => fixture.state === 'registered')) {
       await pool.query(
         `INSERT INTO sound_link (sound_hash, add_time, title, artist_id, artist_name, play_count, data_link, loudness_target, bpm)
-         VALUES (?, '2026-05-10 10:00:00', ?, ?, 'Tonality Fixture Artist', 0, ?, ?, ?)`,
+         VALUES (?, '2026-05-10 10:00:00', ?, ?, 'Pitch Features Fixture Artist', 0, ?, ?, ?)`,
         [soundHash(fixturePath(song)), song.file, ARTIST_ID, fixturePath(song), REGISTERED_LOUDNESS, REGISTERED_BPM],
       );
     }
-    await pool.query("DELETE FROM registration_failures WHERE target LIKE '/music/contract-fixture/tonality-%'");
+    await pool.query("DELETE FROM registration_failures WHERE target LIKE '/music/contract-fixture/pitch-features-%'");
 
     const response = await fetch(`${BASE_URL}/api/sound_regist`);
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { count: SEEDED_SONG_COUNT + TONALITY_FIXTURE_SONGS.length, failedCount: 0, failures: [] });
+    assert.deepEqual(await response.json(), { count: SEEDED_SONG_COUNT + PITCH_FEATURE_FIXTURE_SONGS.length, failedCount: 0, failures: [] });
     await waitForAnalysisQueue(redis);
 
     const [rows] = await pool.query('SELECT sound_hash, loudness_target, bpm, music_key, vocal_pitch FROM sound_link');
@@ -80,9 +80,9 @@ test('registration saves the key and vocal pitch of each song and the median voc
     const [failureRows] = await pool.query('SELECT step, target FROM registration_failures');
     const failures = failureRows.map((row) => `${row.step}:${row.target}`);
     const registeredPitches = [];
-    for (const song of TONALITY_FIXTURE_SONGS) {
+    for (const song of PITCH_FEATURE_FIXTURE_SONGS) {
       const label = `${song.file} (${song.state})`;
-      const expected = tonalityFixtureFile(song);
+      const expected = pitchFeatureFixtureFile(song);
       const row = byHash.get(soundHash(fixturePath(song)));
       assert.ok(row, `${label} is registered`);
       assert.ok(!failures.includes(`2:${fixturePath(song)}`), `${label} records no analysis failure`);

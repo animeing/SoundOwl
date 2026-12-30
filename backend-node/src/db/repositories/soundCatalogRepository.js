@@ -251,7 +251,7 @@ class SoundCatalogRepository {
    * @param {number} vocalPitch 歌の高さ（MIDI の音番号）。決められなかった曲は 0。
    * @returns {Promise<void>} 更新完了時にresolve。
    */
-  async updateTonality(soundHash, musicKey, vocalPitch) {
+  async updatePitchFeatures(soundHash, musicKey, vocalPitch) {
     await queryRows(this.db, 'UPDATE sound_link SET music_key = ?, vocal_pitch = ? WHERE sound_hash = ?', [musicKey, vocalPitch, soundHash]);
   }
 

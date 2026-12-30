@@ -10,12 +10,16 @@ export default {
     coverage: {
       ...baseConfig.test.coverage,
       include: [
-        'src/audio/tonality.js',
+        'src/audio/pitchFeatures.js',
+        'src/audio/musicKey.js',
+        'src/audio/vocalPitch.js',
+        'src/audio/spectrum.js',
+        'src/audio/stereoPcm.js',
         'src/db/soundLinkColumns.js',
-        'src/services/tonalityMeasurement.js',
+        'src/services/pitchFeatureMeasurement.js',
         'src/services/audioWorker.js',
       ],
-      reportsDirectory: './coverage/tonality',
+      reportsDirectory: './coverage/pitch-features',
       thresholds: {
         branches: 100,
         functions: 100,

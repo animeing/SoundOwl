@@ -33,7 +33,7 @@ function metadataWithArtist(artist) {
 }
 
 test('SoundRegistrar 全体登録: 登録済み4曲（調が未計測・計測済み・-1・列なし）→ 未計測の1曲だけ調と歌の高さだけのジョブを積む', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-tonality-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-pitch-features-'));
   const files = ['unmeasured', 'measured', 'undetected', 'no-column'].map((name) => path.join(root, `${name}.wav`).replaceAll('\\', '/'));
   await Promise.all(files.map((file) => fs.writeFile(file, '')));
   const repo = fakeRepository();
@@ -51,7 +51,7 @@ test('SoundRegistrar 全体登録: 登録済み4曲（調が未計測・計測�
   });
   try {
     assert.deepEqual(await registrar.registerDirectory(root), { count: 4, failedCount: 0, failures: [] });
-    assert.deepEqual(jobs, [{ file_path: files[0], hash: 'u', tonality_only: true }]);
+    assert.deepEqual(jobs, [{ file_path: files[0], hash: 'u', pitch_features_only: true }]);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -73,7 +73,7 @@ test('SoundRegistrar 全体登録: BPM も調も未計測の登録済みの曲 �
     await registrar.registerDirectory(root);
     assert.deepEqual(jobs, [
       { file_path: file, hash: 'o', bpm_only: true },
-      { file_path: file, hash: 'o', tonality_only: true },
+      { file_path: file, hash: 'o', pitch_features_only: true },
     ]);
   } finally {
     await fs.rm(root, { recursive: true, force: true });

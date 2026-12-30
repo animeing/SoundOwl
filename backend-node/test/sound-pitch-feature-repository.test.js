@@ -18,9 +18,9 @@ function recordingDb(rows = []) {
 const SELECT_PITCHES = 'SELECT vocal_pitch FROM sound_link WHERE artist_id = ? AND vocal_pitch > 0 ORDER BY vocal_pitch';
 const UPDATE_ARTIST = 'UPDATE artist SET vocal_pitch = ? WHERE artist_id = ?';
 
-test('updateTonality: sound_hash・調・歌の高さ → その曲の music_key と vocal_pitch だけを更新する', async () => {
+test('updatePitchFeatures: sound_hash・調・歌の高さ → その曲の music_key と vocal_pitch だけを更新する', async () => {
   const db = recordingDb();
-  await new SoundCatalogRepository(db).updateTonality('h', 21, 64.3);
+  await new SoundCatalogRepository(db).updatePitchFeatures('h', 21, 64.3);
   assert.deepEqual(db.queries, [['UPDATE sound_link SET music_key = ?, vocal_pitch = ? WHERE sound_hash = ?', [21, 64.3, 'h']]]);
 });
 
@@ -40,10 +40,10 @@ test('ArtistRepository.refreshVocalPitch: 偶数件 → 真ん中の2つの平�
   assert.deepEqual(none.queries[1], [UPDATE_ARTIST, [null, 'a']]);
 });
 
-test('SoundOwlRepository: updateTonality と refreshArtistVocalPitch を曲カタログ・アーティストへ同じ引数で渡す', async () => {
+test('SoundOwlRepository: updatePitchFeatures と refreshArtistVocalPitch を曲カタログ・アーティストへ同じ引数で渡す', async () => {
   const db = recordingDb([{ vocal_pitch: '62.0' }]);
   const repository = new SoundOwlRepository(db);
-  await repository.updateTonality('h', -1, 0);
+  await repository.updatePitchFeatures('h', -1, 0);
   assert.equal(await repository.refreshArtistVocalPitch('a'), 62);
   assert.deepEqual(db.queries, [
     ['UPDATE sound_link SET music_key = ?, vocal_pitch = ? WHERE sound_hash = ?', [-1, 0, 'h']],

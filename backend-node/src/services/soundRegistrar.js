@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { sha1 } from '../utils/hash.js';
 import { FailureHistoryUnavailableError } from '../db/registrationFailureStore.js';
 import { needsBpmMeasurement, queueBpmMeasurement, remeasureUndetectedBpm } from './bpmMeasurement.js';
-import { needsTonalityMeasurement, queueTonalityMeasurement, refreshPreviousArtistVocalPitch } from './tonalityMeasurement.js';
+import { needsPitchFeatureMeasurement, queuePitchFeatureMeasurement, refreshPreviousArtistVocalPitch } from './pitchFeatureMeasurement.js';
 
 const SOUND_EXTENSIONS = /\.(mp3|m4a|wav|ogg|flac|ape)$/i;
 
@@ -109,8 +109,8 @@ class SoundRegistrar {
           await queueBpmMeasurement(this.redis, existing);
         }
         // 調と歌の高さも同じ。列を足す前に登録した曲は、調と歌の高さだけを測る解析を積む。
-        if (needsTonalityMeasurement(existing)) {
-          await queueTonalityMeasurement(this.redis, existing);
+        if (needsPitchFeatureMeasurement(existing)) {
+          await queuePitchFeatureMeasurement(this.redis, existing);
         }
       }
     }

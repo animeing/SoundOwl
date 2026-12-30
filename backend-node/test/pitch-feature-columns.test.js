@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { TONALITY_COLUMNS, ensureTonalityColumns } from '../src/db/soundLinkColumns.js';
+import { PITCH_FEATURE_COLUMNS, ensurePitchFeatureColumns } from '../src/db/soundLinkColumns.js';
 
 /** 表ごとの有無・列ごとの有無と ALTER の結果を決めて、流した ALTER を記録する DB の代役。 */
 function fakeDb({ missingTables = [], existingColumns = [], failingDdl = null } = {}) {
@@ -22,27 +22,27 @@ function fakeDb({ missingTables = [], existingColumns = [], failingDdl = null } 
   };
 }
 
-test('ensureTonalityColumns: 列の無い既存 DB → sound_link に music_key・vocal_pitch、artist に vocal_pitch を既定 NULL で足す', async () => {
+test('ensurePitchFeatureColumns: 列の無い既存 DB → sound_link に music_key・vocal_pitch、artist に vocal_pitch を既定 NULL で足す', async () => {
   const db = fakeDb();
-  assert.deepEqual(await ensureTonalityColumns(db), ['sound_link.music_key', 'sound_link.vocal_pitch', 'artist.vocal_pitch']);
+  assert.deepEqual(await ensurePitchFeatureColumns(db), ['sound_link.music_key', 'sound_link.vocal_pitch', 'artist.vocal_pitch']);
   assert.deepEqual(db.altered, [
     'ALTER TABLE sound_link ADD COLUMN `music_key` tinyint(4) DEFAULT NULL AFTER `bpm`',
     'ALTER TABLE sound_link ADD COLUMN `vocal_pitch` decimal(4,1) DEFAULT NULL AFTER `music_key`',
     'ALTER TABLE artist ADD COLUMN `vocal_pitch` decimal(4,1) DEFAULT NULL AFTER `artist_name`',
   ]);
-  assert.equal(TONALITY_COLUMNS.length, 3);
+  assert.equal(PITCH_FEATURE_COLUMNS.length, 3);
 });
 
-test('ensureTonalityColumns: 一部の列がある DB → 無い列だけ足す。初期設定前（表なし）→ 何も足さない', async () => {
+test('ensurePitchFeatureColumns: 一部の列がある DB → 無い列だけ足す。初期設定前（表なし）→ 何も足さない', async () => {
   const partial = fakeDb({ existingColumns: ['sound_link.music_key', 'sound_link.vocal_pitch'] });
-  assert.deepEqual(await ensureTonalityColumns(partial), ['artist.vocal_pitch']);
+  assert.deepEqual(await ensurePitchFeatureColumns(partial), ['artist.vocal_pitch']);
   const empty = fakeDb({ missingTables: ['sound_link', 'artist'] });
-  assert.deepEqual(await ensureTonalityColumns(empty), []);
+  assert.deepEqual(await ensurePitchFeatureColumns(empty), []);
   assert.deepEqual(empty.altered, []);
 });
 
-test('ensureTonalityColumns: 1つ目の列を足せない → 残りも足さずに例外にする', async () => {
-  const db = fakeDb({ failingDdl: TONALITY_COLUMNS[0].ddl });
-  await assert.rejects(ensureTonalityColumns(db), /lock wait timeout/);
+test('ensurePitchFeatureColumns: 1つ目の列を足せない → 残りも足さずに例外にする', async () => {
+  const db = fakeDb({ failingDdl: PITCH_FEATURE_COLUMNS[0].ddl });
+  await assert.rejects(ensurePitchFeatureColumns(db), /lock wait timeout/);
   assert.deepEqual(db.altered, []);
 });

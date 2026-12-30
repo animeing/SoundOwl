@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import {
   UNDETECTED_MUSIC_KEY,
   UNDETECTED_VOCAL_PITCH,
-  measureTonality,
-  needsTonalityMeasurement,
-  queueTonalityMeasurement,
+  measurePitchFeatures,
+  needsPitchFeatureMeasurement,
+  queuePitchFeatureMeasurement,
   refreshPreviousArtistVocalPitch,
-  tonalityOnlyJob,
-} from '../src/services/tonalityMeasurement.js';
+  pitchFeaturesOnlyJob,
+} from '../src/services/pitchFeatureMeasurement.js';
 
 /** console.error の代わりに呼び出しを記録する。 */
 function recordingLogger() {
@@ -16,20 +16,20 @@ function recordingLogger() {
 }
 
 /** 調と歌の高さの保存と、アーティストの集計し直しを記録する repository の代役。 */
-function recordingRepository({ updateTonality, refreshArtistVocalPitch } = {}) {
+function recordingRepository({ updatePitchFeatures, refreshArtistVocalPitch } = {}) {
   const repository = {
     saved: [],
     refreshed: [],
-    updateTonality: updateTonality ?? (async (hash, musicKey, vocalPitch) => { repository.saved.push([hash, musicKey, vocalPitch]); }),
+    updatePitchFeatures: updatePitchFeatures ?? (async (hash, musicKey, vocalPitch) => { repository.saved.push([hash, musicKey, vocalPitch]); }),
     refreshArtistVocalPitch: refreshArtistVocalPitch ?? (async (artistId) => { repository.refreshed.push(artistId); return 60; }),
   };
   return repository;
 }
 
-test('measureTonality: 解析がイ短調（21）・歌の高さ 64.3 → 曲に保存し、その曲のアーティストを集計し直す', async () => {
+test('measurePitchFeatures: 解析がイ短調（21）・歌の高さ 64.3 → 曲に保存し、その曲のアーティストを集計し直す', async () => {
   const repository = recordingRepository();
-  const result = await measureTonality({
-    analyzeTonality: async (filePath) => (filePath === '/music/a.flac' ? { key: 21, vocalPitch: 64.3 } : assert.fail(filePath)),
+  const result = await measurePitchFeatures({
+    analyzePitchFeatures: async (filePath) => (filePath === '/music/a.flac' ? { key: 21, vocalPitch: 64.3 } : assert.fail(filePath)),
     repository,
     filePath: '/music/a.flac',
     soundHash: 'h',
@@ -40,10 +40,10 @@ test('measureTonality: 解析がイ短調（21）・歌の高さ 64.3 → 曲に
   assert.deepEqual(repository.refreshed, ['artist-1']);
 });
 
-test('measureTonality: 解析が null（決められない）→ 未計測と区別する -1・0 を保存し、次の登録で測り直さない', async () => {
+test('measurePitchFeatures: 解析が null（決められない）→ 未計測と区別する -1・0 を保存し、次の登録で測り直さない', async () => {
   const repository = recordingRepository();
-  const result = await measureTonality({
-    analyzeTonality: async () => ({ key: null, vocalPitch: null }),
+  const result = await measurePitchFeatures({
+    analyzePitchFeatures: async () => ({ key: null, vocalPitch: null }),
     repository,
     filePath: '/music/silence.flac',
     soundHash: 'h',
@@ -55,11 +55,11 @@ test('measureTonality: 解析が null（決められない）→ 未計測と区
   assert.deepEqual(repository.saved, [['h', -1, 0]]);
 });
 
-test('measureTonality: アーティストの無い曲（artist_id が null・省略）→ 曲だけを保存し、集計し直さない', async () => {
+test('measurePitchFeatures: アーティストの無い曲（artist_id が null・省略）→ 曲だけを保存し、集計し直さない', async () => {
   const repository = recordingRepository();
   for (const artistId of [null, undefined]) {
-    const result = await measureTonality({
-      analyzeTonality: async () => ({ key: 0, vocalPitch: 60 }),
+    const result = await measurePitchFeatures({
+      analyzePitchFeatures: async () => ({ key: 0, vocalPitch: 60 }),
       repository,
       filePath: '/music/a.flac',
       soundHash: 'h',
@@ -71,11 +71,11 @@ test('measureTonality: アーティストの無い曲（artist_id が null・省
   assert.deepEqual(repository.refreshed, []);
 });
 
-test('measureTonality: 解析の失敗・保存の失敗 → 例外を投げず failed を返してログに出し、アーティストは集計し直さない', async () => {
+test('measurePitchFeatures: 解析の失敗・保存の失敗 → 例外を投げず failed を返してログに出し、アーティストは集計し直さない', async () => {
   const logger = recordingLogger();
-  const repository = recordingRepository({ updateTonality: async () => { throw new Error('Unknown column music_key'); } });
-  const analysisFailed = await measureTonality({
-    analyzeTonality: async () => { throw new Error('ffmpeg failed'); },
+  const repository = recordingRepository({ updatePitchFeatures: async () => { throw new Error('Unknown column music_key'); } });
+  const analysisFailed = await measurePitchFeatures({
+    analyzePitchFeatures: async () => { throw new Error('ffmpeg failed'); },
     repository,
     filePath: '/music/broken.mp3',
     soundHash: 'h',
@@ -83,8 +83,8 @@ test('measureTonality: 解析の失敗・保存の失敗 → 例外を投げず 
     logger,
   });
   assert.deepEqual(analysisFailed, { status: 'failed' });
-  const saveFailed = await measureTonality({
-    analyzeTonality: async () => ({ key: 0, vocalPitch: 60 }),
+  const saveFailed = await measurePitchFeatures({
+    analyzePitchFeatures: async () => ({ key: 0, vocalPitch: 60 }),
     repository,
     filePath: '/music/a.mp3',
     soundHash: 'h',
@@ -94,16 +94,16 @@ test('measureTonality: 解析の失敗・保存の失敗 → 例外を投げず 
   assert.deepEqual(saveFailed, { status: 'failed' });
   assert.deepEqual(repository.refreshed, []);
   assert.deepEqual(logger.errors.map((args) => args.slice(0, 2)), [
-    ['Tonality analysis failed:', '/music/broken.mp3'],
-    ['Tonality analysis failed:', '/music/a.mp3'],
+    ['Pitch feature analysis failed:', '/music/broken.mp3'],
+    ['Pitch feature analysis failed:', '/music/a.mp3'],
   ]);
 });
 
-test('measureTonality: 曲を保存した後にアーティストの集計が失敗 → 曲の値は saved のまま、失敗をログに出す', async () => {
+test('measurePitchFeatures: 曲を保存した後にアーティストの集計が失敗 → 曲の値は saved のまま、失敗をログに出す', async () => {
   const logger = recordingLogger();
   const repository = recordingRepository({ refreshArtistVocalPitch: async () => { throw new Error('Unknown column vocal_pitch'); } });
-  const result = await measureTonality({
-    analyzeTonality: async () => ({ key: 7, vocalPitch: 55 }),
+  const result = await measurePitchFeatures({
+    analyzePitchFeatures: async () => ({ key: 7, vocalPitch: 55 }),
     repository,
     filePath: '/music/a.mp3',
     soundHash: 'h',
@@ -114,13 +114,13 @@ test('measureTonality: 曲を保存した後にアーティストの集計が失
   assert.deepEqual(logger.errors.map((args) => args.slice(0, 2)), [['Artist vocal pitch update failed:', 'artist-1']]);
 });
 
-test('measureTonality: logger を省略すると console.error に出す', async () => {
+test('measurePitchFeatures: logger を省略すると console.error に出す', async () => {
   const original = console.error;
   const errors = [];
   console.error = (...args) => errors.push(args);
   try {
-    await measureTonality({
-      analyzeTonality: async () => { throw new Error('ffmpeg failed'); },
+    await measurePitchFeatures({
+      analyzePitchFeatures: async () => { throw new Error('ffmpeg failed'); },
       repository: recordingRepository(),
       filePath: '/music/broken.mp3',
       soundHash: 'h',
@@ -128,31 +128,31 @@ test('measureTonality: logger を省略すると console.error に出す', async
   } finally {
     console.error = original;
   }
-  assert.equal(errors[0][0], 'Tonality analysis failed:');
+  assert.equal(errors[0][0], 'Pitch feature analysis failed:');
 });
 
-test('needsTonalityMeasurement: music_key が NULL の曲だけ測る（列の無い DB の行・計測済み・-1・行なしは測らない）', () => {
-  assert.equal(needsTonalityMeasurement({ music_key: null }), true);
-  assert.equal(needsTonalityMeasurement({}), false);
-  assert.equal(needsTonalityMeasurement({ music_key: 21 }), false);
-  assert.equal(needsTonalityMeasurement({ music_key: -1 }), false);
-  assert.equal(needsTonalityMeasurement(null), false);
-  assert.equal(needsTonalityMeasurement(undefined), false);
+test('needsPitchFeatureMeasurement: music_key が NULL の曲だけ測る（列の無い DB の行・計測済み・-1・行なしは測らない）', () => {
+  assert.equal(needsPitchFeatureMeasurement({ music_key: null }), true);
+  assert.equal(needsPitchFeatureMeasurement({}), false);
+  assert.equal(needsPitchFeatureMeasurement({ music_key: 21 }), false);
+  assert.equal(needsPitchFeatureMeasurement({ music_key: -1 }), false);
+  assert.equal(needsPitchFeatureMeasurement(null), false);
+  assert.equal(needsPitchFeatureMeasurement(undefined), false);
 });
 
-test('queueTonalityMeasurement: 調と歌の高さだけを測るジョブを積む。積めない時は false を返してログに出す', async () => {
+test('queuePitchFeatureMeasurement: 調と歌の高さだけを測るジョブを積む。積めない時は false を返してログに出す', async () => {
   const sound = { sound_hash: 'h', data_link: '/music/a.flac' };
-  assert.deepEqual(tonalityOnlyJob(sound), { file_path: '/music/a.flac', hash: 'h', tonality_only: true });
+  assert.deepEqual(pitchFeaturesOnlyJob(sound), { file_path: '/music/a.flac', hash: 'h', pitch_features_only: true });
   const queued = [];
-  assert.equal(await queueTonalityMeasurement({ enqueueAudioProcessing: async (job) => { queued.push(job); return 1; } }, sound), true);
-  assert.deepEqual(queued, [{ file_path: '/music/a.flac', hash: 'h', tonality_only: true }]);
+  assert.equal(await queuePitchFeatureMeasurement({ enqueueAudioProcessing: async (job) => { queued.push(job); return 1; } }, sound), true);
+  assert.deepEqual(queued, [{ file_path: '/music/a.flac', hash: 'h', pitch_features_only: true }]);
   const logger = recordingLogger();
-  assert.equal(await queueTonalityMeasurement({ enqueueAudioProcessing: async () => { throw new Error('redis down'); } }, sound, logger), false);
-  assert.deepEqual(logger.errors[0].slice(0, 2), ['Could not queue tonality analysis:', '/music/a.flac']);
+  assert.equal(await queuePitchFeatureMeasurement({ enqueueAudioProcessing: async () => { throw new Error('redis down'); } }, sound, logger), false);
+  assert.deepEqual(logger.errors[0].slice(0, 2), ['Could not queue pitch feature analysis:', '/music/a.flac']);
   const original = console.error;
   console.error = () => {};
   try {
-    assert.equal(await queueTonalityMeasurement({ enqueueAudioProcessing: async () => { throw new Error('redis down'); } }, sound), false);
+    assert.equal(await queuePitchFeatureMeasurement({ enqueueAudioProcessing: async () => { throw new Error('redis down'); } }, sound), false);
   } finally {
     console.error = original;
   }

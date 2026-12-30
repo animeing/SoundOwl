@@ -51,8 +51,8 @@ jobs:
       - name: Check BPM unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:bpm --prefix backend-node
 
-      - name: Check tonality unit test coverage (C0 and C1 100%)
-        run: npm run test:coverage:tonality --prefix backend-node
+      - name: Check key and vocal pitch unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:pitch-features --prefix backend-node
 
       - name: Check origin check unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:origin --prefix backend-node
@@ -304,7 +304,7 @@ jobs:
         run: rm -f test_scripts/fixtures/music/contract-fixture/bpm-*.wav
 
       - name: Write key and vocal pitch fixture songs
-        run: node test_scripts/fixtures/tonality_fixture_audio.mjs test_scripts/fixtures/music/contract-fixture
+        run: node test_scripts/fixtures/pitch_feature_fixture_audio.mjs test_scripts/fixtures/music/contract-fixture
 
       - name: Restore fixture data for key and vocal pitch registration tests on the migrated database
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
@@ -313,11 +313,11 @@ jobs:
         env:
           SOUNDOWL_CONTRACT_MODE: fixture
           SOUNDOWL_BASE_URL: http://127.0.0.1:3000
-        run: node --test backend-node/integration/tonality.test.mjs
+        run: node --test backend-node/integration/pitch-features.test.mjs
 
       - name: Remove key and vocal pitch fixture songs
         if: always()
-        run: rm -f test_scripts/fixtures/music/contract-fixture/tonality-*.wav
+        run: rm -f test_scripts/fixtures/music/contract-fixture/pitch-features-*.wav
 
       - name: Restore fixture data for playlist browser-to-database tests
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql

@@ -8,21 +8,21 @@ const UNDETECTED_VOCAL_PITCH = 0;
 
 /**
  * 1曲の調と歌の高さを測って保存し、その曲のアーティストの歌の高さを集計し直します。失敗しても例外は投げません。
- * @param {{analyzeTonality:(filePath:string)=>Promise<{key:number|null,vocalPitch:number|null}>,
- * repository:{updateTonality:(soundHash:string,musicKey:number,vocalPitch:number)=>Promise<void>,refreshArtistVocalPitch:(artistId:string)=>Promise<number|null>},
+ * @param {{analyzePitchFeatures:(filePath:string)=>Promise<{key:number|null,vocalPitch:number|null}>,
+ * repository:{updatePitchFeatures:(soundHash:string,musicKey:number,vocalPitch:number)=>Promise<void>,refreshArtistVocalPitch:(artistId:string)=>Promise<number|null>},
  * filePath:string,soundHash:string,artistId?:string|null,logger?:{error:(...messages:unknown[])=>void}}} options
  * 解析関数、保存先、対象の曲（artistId はその曲の artist_id、アーティストの無い曲は null）、失敗を書き出すロガー。
  * @returns {Promise<{status:'saved',musicKey:number,vocalPitch:number}|{status:'failed'}>} 保存した値、または失敗。
  * 曲の値を保存した後のアーティストの集計の失敗は、ログに出すだけで saved を返します（次にそのアーティストの曲を測る時に集計し直す）。
  */
-async function measureTonality({ analyzeTonality, repository, filePath, soundHash, artistId = null, logger = console }) {
+async function measurePitchFeatures({ analyzePitchFeatures, repository, filePath, soundHash, artistId = null, logger = console }) {
   let saved;
   try {
-    const { key, vocalPitch } = await analyzeTonality(filePath);
+    const { key, vocalPitch } = await analyzePitchFeatures(filePath);
     saved = { musicKey: key ?? UNDETECTED_MUSIC_KEY, vocalPitch: vocalPitch ?? UNDETECTED_VOCAL_PITCH };
-    await repository.updateTonality(soundHash, saved.musicKey, saved.vocalPitch);
+    await repository.updatePitchFeatures(soundHash, saved.musicKey, saved.vocalPitch);
   } catch (error) {
-    logger.error('Tonality analysis failed:', filePath, error);
+    logger.error('Pitch feature analysis failed:', filePath, error);
     return { status: 'failed' };
   }
   if (artistId) {
@@ -41,32 +41,32 @@ async function measureTonality({ analyzeTonality, repository, filePath, soundHas
  * @param {{music_key?:number|null}|null|undefined} sound sound_link の行。
  * @returns {boolean} music_key が NULL（未計測）の時だけ true。
  */
-function needsTonalityMeasurement(sound) {
+function needsPitchFeatureMeasurement(sound) {
   return sound?.music_key === null;
 }
 
 /**
  * 登録済みの曲の調と歌の高さだけを測る解析ジョブを作ります。音量と BPM は測り直しません。
  * @param {{sound_hash:string,data_link:string}} sound sound_link の行。
- * @returns {{file_path:string,hash:string,tonality_only:true}} 解析キューへ積むジョブ。
+ * @returns {{file_path:string,hash:string,pitch_features_only:true}} 解析キューへ積むジョブ。
  */
-function tonalityOnlyJob(sound) {
-  return { file_path: sound.data_link, hash: sound.sound_hash, tonality_only: true };
+function pitchFeaturesOnlyJob(sound) {
+  return { file_path: sound.data_link, hash: sound.sound_hash, pitch_features_only: true };
 }
 
 /**
  * 登録済みの曲の調と歌の高さの計測を解析キューへ積みます。積めなくても例外は投げず、次の曲登録で積み直します。
- * @param {{enqueueAudioProcessing:(job:{file_path:string,hash:string,tonality_only:true})=>Promise<number>}} redis 解析キュー。
+ * @param {{enqueueAudioProcessing:(job:{file_path:string,hash:string,pitch_features_only:true})=>Promise<number>}} redis 解析キュー。
  * @param {{sound_hash:string,data_link:string}} sound sound_link の行。
  * @param {{error:(...messages:unknown[])=>void}} [logger=console] 失敗を書き出すロガー。
  * @returns {Promise<boolean>} 積めた時は true。
  */
-async function queueTonalityMeasurement(redis, sound, logger = console) {
+async function queuePitchFeatureMeasurement(redis, sound, logger = console) {
   try {
-    await redis.enqueueAudioProcessing(tonalityOnlyJob(sound));
+    await redis.enqueueAudioProcessing(pitchFeaturesOnlyJob(sound));
     return true;
   } catch (error) {
-    logger.error('Could not queue tonality analysis:', sound.data_link, error);
+    logger.error('Could not queue pitch feature analysis:', sound.data_link, error);
     return false;
   }
 }
@@ -96,9 +96,9 @@ async function refreshPreviousArtistVocalPitch(repository, previousArtistId, cur
 export {
   UNDETECTED_MUSIC_KEY,
   UNDETECTED_VOCAL_PITCH,
-  measureTonality,
-  needsTonalityMeasurement,
-  queueTonalityMeasurement,
+  measurePitchFeatures,
+  needsPitchFeatureMeasurement,
+  queuePitchFeatureMeasurement,
   refreshPreviousArtistVocalPitch,
-  tonalityOnlyJob,
+  pitchFeaturesOnlyJob,
 };
