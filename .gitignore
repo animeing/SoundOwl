@@ -16,6 +16,7 @@
 /coverage/
 /backend-node/coverage/
 /backend-node/coverage-origin/
+/backend-node/coverage-status-push/
 /backend-node/coverage-exclusion/
 /backend-node/coverage-body-limit/
 /backend-node/coverage-search-paging/

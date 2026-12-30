@@ -155,6 +155,8 @@ async function buildRuntime(env = process.env) {
     defaultSoundDirectory: config.defaultSoundDirectory,
     database,
     countPendingAnalysis: () => redis.countAudioProcessing(),
+    // 設定の保存・セットアップ・BPM の測り直しで配信する値が変わる。WebSocket は値が変わった時だけ送る。
+    onStatusChanged: () => statusChanges.notifyNow(),
     onDatabaseChanged: async () => {
       // 登録失敗履歴の表は DB ごとに用意するため、切替先で作り直せるようにする。
       failureStore.reset();
@@ -167,7 +169,6 @@ async function buildRuntime(env = process.env) {
   const websocket = config.websocket.enabled ? createStatusWebSocket({
     port: config.websocket.port,
     host: config.websocket.host,
-    intervalMs: config.websocket.intervalMs,
     // HTTP API と同じ送信元の許可一覧で、外部サイトのページからの接続を断る（#543）。
     cors: allowedOrigins,
     statusProvider: () => handlers.siteStatus().then((response) => response.body),
@@ -203,9 +204,6 @@ async function buildRuntime(env = process.env) {
       const host = options.host || env.HOST || '0.0.0.0';
       return new Promise((resolve) => {
         httpServer.listen(port, host, () => {
-          if (websocket) {
-            websocket.start();
-          }
           if (workerLoop) {
             workerLoop.start();
           }

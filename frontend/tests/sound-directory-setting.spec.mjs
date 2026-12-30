@@ -18,6 +18,29 @@ const baseSettings = {
   websocket_retry_interval: 2500,
 };
 
+/**
+ * Build a status message whose values differ from the default one. The backend sends a status only when a value
+ * changes, and Settings reads a list again only when the values for that list changed.
+ * @param {{failures?:{step1:number,step2:number,latest:string|null},counts?:object,context?:object}} [changes]
+ */
+function changedStatus({ failures, counts, context } = {}) {
+  const base = LAYOUT_WEBSOCKET_STATUS.context;
+  return JSON.stringify({
+    ...LAYOUT_WEBSOCKET_STATUS,
+    context: {
+      ...base,
+      ...context,
+      regist_data_count: { ...base.regist_data_count, ...counts },
+      registration_failures: failures ?? base.registration_failures,
+    },
+  });
+}
+
+/** Failure summary as the backend sends it: counts and the newest update time. */
+function failureSummary(step1, step2, latest) {
+  return { step1, step2, latest };
+}
+
 async function openSettings(page, testInfo, directorySettings, failureResponse = null, analysisResponse = null) {
   const frontendUrl = testInfo.project.use.baseURL;
   await installSyntheticNetworkMocks(page, DEFAULT_SYNTHETIC_BACKEND_URL);
@@ -41,7 +64,7 @@ async function openSettings(page, testInfo, directorySettings, failureResponse =
   }
   if (analysisResponse) {
     await page.route('**/api/unanalysed_sounds*', async (route) => {
-      const result = analysisResponse(new URL(route.request().url()));
+      const result = await analysisResponse(new URL(route.request().url()));
       await route.fulfill({
         status: result.status || 200,
         headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
@@ -493,7 +516,7 @@ test('an idle status broadcast reveals a Step2 failure missed between broadcasts
   await page.locator('.status-detail-title').click();
   await expect(page.getByText(/no failed files recorded/)).toBeVisible();
   failures = [{ step: 2, target: '/music/late-step2.wav', reason: 'Could not analyze audio loudness.' }];
-  statusSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  statusSocket.send(changedStatus({ failures: failureSummary(0, 1, '2026-12-29T10:00:00.000Z') }));
   await expect(page.getByText('/music/late-step2.wav')).toBeVisible();
   await expect(page.getByText('1 failed file recorded')).toBeVisible();
 });
@@ -512,7 +535,7 @@ test('a successful idle refresh clears a transient failure-history error', async
   await expect(page.getByText('Status unavailable')).toBeVisible();
   await expect(page.getByRole('alert').getByText('Could not load failure records.')).toBeVisible();
   historyAvailable = true;
-  statusSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  statusSocket.send(changedStatus({ failures: failureSummary(0, 1, '2026-12-29T10:00:00.000Z') }));
   await expect(page.getByText('/music/recovered-step2.wav')).toBeVisible();
   await expect(page.getByText('Needs attention')).toBeVisible();
   await expect(page.getByText('Status unavailable')).toHaveCount(0);
@@ -540,21 +563,119 @@ test('an idle status update waits for an in-flight failure lookup before refresh
   });
   await expect(page.getByText(/no failed files recorded/)).toBeVisible();
   holdNextLookup = true;
-  statusSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  statusSocket.send(changedStatus({ failures: failureSummary(0, 0, '2026-12-29T09:00:00.000Z') }));
   await lookupStarted;
   failures = [{ step: 2, target: '/music/delayed-step2.wav', reason: 'Could not analyze audio loudness.' }];
-  statusSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  statusSocket.send(changedStatus({ failures: failureSummary(0, 1, '2026-12-29T10:00:00.000Z') }));
   releaseLookup();
   await expect(page.getByText('1 failed file recorded')).toBeVisible();
   await page.locator('.status-detail-title').click();
   await expect(page.getByText('/music/delayed-step2.wav')).toBeVisible();
   const secondLookupStarted = new Promise((resolve) => { signalLookupStarted = resolve; });
   holdNextLookup = true;
-  statusSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  statusSocket.send(changedStatus({ failures: failureSummary(0, 1, '2026-12-29T11:00:00.000Z') }));
   await secondLookupStarted;
   await expect(page.getByText('/music/delayed-step2.wav')).toBeVisible();
   await expect(page.getByText('Loading failure details…')).toHaveCount(0);
   releaseLookup();
+});
+
+test('a status with changed failure and analysis counts keeps the failure and analysis rows on screen while they are checked again', async ({ page }, testInfo) => {
+  let statusSocket;
+  let holdLookups = false;
+  const heldLookups = [];
+  let failureTarget = '/music/before-step2.wav';
+  let analysisTitle = 'Waiting track before';
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:8080\//, (webSocket) => {
+    statusSocket = webSocket;
+    webSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  });
+  /** Hold a lookup that starts while holdLookups is set, and answer with the values at release time. */
+  const held = async (answer) => {
+    if (holdLookups) await new Promise((resolve) => { heldLookups.push(resolve); });
+    return answer();
+  };
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' },
+    () => held(() => ({ counts: { step1: 0, step2: 1 }, total: 1, failures: [{ step: 2, target: failureTarget, reason: 'Could not analyze audio loudness.' }] })),
+    () => held(() => ({ total: 1, sounds: [{ hash: 'waiting', title: analysisTitle, path: '/music/waiting.wav' }] })));
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('/music/before-step2.wav')).toBeVisible();
+  await expect(page.getByText('Waiting track before')).toBeVisible();
+  holdLookups = true;
+  // A short Step2 job (for example one re-measured sound) starts and ends, recording a failure and analyzing a sound.
+  statusSocket.send(changedStatus({ context: { regist_status: true, regist_status_step2: true } }));
+  statusSocket.send(changedStatus({ failures: failureSummary(0, 1, '2026-12-29T10:00:00.000Z'), counts: { analysis_sound: 7, sound: 9 } }));
+  await expect.poll(() => heldLookups.length).toBeGreaterThanOrEqual(2);
+  await expect(page.getByText('Loading failure details…')).toHaveCount(0);
+  await expect(page.getByText('Loading sounds…')).toHaveCount(0);
+  await expect(page.getByText('/music/before-step2.wav')).toBeVisible();
+  await expect(page.getByText('Waiting track before')).toBeVisible();
+  failureTarget = '/music/after-step2.wav';
+  analysisTitle = 'Waiting track after';
+  holdLookups = false;
+  for (const release of heldLookups) release();
+  await expect(page.getByText('/music/after-step2.wav')).toBeVisible();
+  await expect(page.getByText('Waiting track after')).toBeVisible();
+});
+
+test('a changed Analysis Count keeps the analysis rows on screen while the list is checked again', async ({ page }, testInfo) => {
+  let statusSocket;
+  let holdLookups = false;
+  const heldLookups = [];
+  let analysisTitle = 'Gap track before';
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:8080\//, (webSocket) => {
+    statusSocket = webSocket;
+    webSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  });
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' }, () => ({
+    counts: { step1: 0, step2: 0 }, total: 0, failures: [],
+  }), async () => {
+    if (holdLookups) await new Promise((resolve) => { heldLookups.push(resolve); });
+    return { total: 1, sounds: [{ hash: 'gap', title: analysisTitle, path: '/music/gap.wav' }] };
+  });
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('Gap track before')).toBeVisible();
+  holdLookups = true;
+  statusSocket.send(changedStatus({ counts: { analysis_sound: LAYOUT_WEBSOCKET_STATUS.context.regist_data_count.analysis_sound - 1 } }));
+  await expect.poll(() => heldLookups.length).toBeGreaterThanOrEqual(1);
+  await expect(page.getByText('3 sounds outside Analysis Count', { exact: false })).toBeVisible();
+  await expect(page.getByText('Loading sounds…')).toHaveCount(0);
+  await expect(page.getByText('Gap track before')).toBeVisible();
+  analysisTitle = 'Gap track after';
+  holdLookups = false;
+  for (const release of heldLookups) release();
+  await expect(page.getByText('Gap track after')).toBeVisible();
+});
+
+test('a status whose list values did not change reads no list again, and a changed value reads only its own list', async ({ page }, testInfo) => {
+  let statusSocket;
+  const reads = [];
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:8080\//, (webSocket) => {
+    statusSocket = webSocket;
+    webSocket.send(JSON.stringify(LAYOUT_WEBSOCKET_STATUS));
+  });
+  page.on('request', (request) => {
+    const match = /\/api\/(registration_failures|unanalysed_sounds|undetected_bpm_sounds)/.exec(request.url());
+    if (match) reads.push(match[1]);
+  });
+  await openSettings(page, testInfo, { effective_sound_directory: '/music/saved', sound_directory_source: 'settings' }, () => ({
+    counts: { step1: 0, step2: 0 }, total: 0, failures: [],
+  }));
+  await page.locator('.status-detail-title').click();
+  await expect(page.getByText('Unanalysed track one')).toBeVisible();
+  await expect(page.getByText('No unresolved failures recorded.')).toBeVisible();
+  // Let the reads started by opening the page and the panel finish before counting.
+  await page.waitForTimeout(1000);
+  reads.length = 0;
+  // Only the album count and the registration state changed: no list depends on them.
+  statusSocket.send(changedStatus({ counts: { album: 5 }, context: { regist_status: true, regist_status_step1: true } }));
+  statusSocket.send(changedStatus({ counts: { album: 5 } }));
+  await expect(page.getByText('Count differs', { exact: true })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(reads).toEqual([]);
+  // The number of sounds with BPM 0 changed: only that list is read again.
+  statusSocket.send(changedStatus({ counts: { album: 5, undetected_bpm: 1 } }));
+  await expect.poll(() => reads).toEqual(['undetected_bpm_sounds']);
 });
 
 test('long failure lists can be browsed in bounded pages on Settings', async ({ page }, testInfo) => {

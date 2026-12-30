@@ -18,6 +18,9 @@ SoundOwlProperty.SoundRegist.RegistDataCount = {};
 SoundOwlProperty.SoundRegist.RegistDataCount.sound = 0;
 SoundOwlProperty.SoundRegist.RegistDataCount.artist = 0;
 SoundOwlProperty.SoundRegist.RegistDataCount.album = 0;
+// 状態はサーバーの値が変わった時だけ届く。設定画面は、次の値が変わった一覧だけを読み直す。
+SoundOwlProperty.SoundRegist.RegistDataCount.undetectedBpm = 0;
+SoundOwlProperty.SoundRegist.registrationFailures = null;
 
 const maxRetryLimit = 10;
 const defaultRetryInterval = 1000;
@@ -62,6 +65,8 @@ export const connectWebSocket = () =>{
     SoundOwlProperty.SoundRegist.RegistDataCount.album = websocketData.context.regist_data_count.album;
     SoundOwlProperty.SoundRegist.RegistDataCount.artist = websocketData.context.regist_data_count.artist;
     SoundOwlProperty.SoundRegist.RegistDataCount.analysisSound = websocketData.context.regist_data_count.analysis_sound;
+    SoundOwlProperty.SoundRegist.RegistDataCount.undetectedBpm = websocketData.context.regist_data_count.undetected_bpm;
+    SoundOwlProperty.SoundRegist.registrationFailures = websocketData.context.registration_failures ?? null;
     SoundOwlProperty.SoundRegist.registStatus = websocketData.context.regist_status;
     SoundOwlProperty.SoundRegist.registStatusStep1 = websocketData.context.regist_status_step1;
     SoundOwlProperty.SoundRegist.registStatusStep2 = websocketData.context.regist_status_step2;

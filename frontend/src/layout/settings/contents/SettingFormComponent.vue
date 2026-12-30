@@ -89,6 +89,22 @@ import { getBackendServer } from '../../../utilization/path';
 import RegistrationFailurePanel from './RegistrationFailurePanel.vue';
 import ExclusionPathList from '../parts/ExclusionPathList.vue';
 import { hasOnlyValidExclusionPatterns, toExclusionEntries, toExclusionPatterns } from '../../../utilization/exclusionPaths.js';
+
+/**
+ * Take the values from the last received status that tell which detail lists changed.
+ * @returns {{failures:string,sound:unknown,analysisSound:unknown,undetectedBpm:unknown}} failures is the failure
+ * summary (counts and newest update time) as text, so a new object with the same values compares equal.
+ */
+function currentListStatus() {
+  const count = SoundOwlProperty.SoundRegist.RegistDataCount;
+  return {
+    failures: JSON.stringify(SoundOwlProperty.SoundRegist.registrationFailures ?? null),
+    sound: count.sound,
+    analysisSound: count.analysisSound,
+    undetectedBpm: count.undetectedBpm
+  };
+}
+
 export default {
   components: { RegistrationFailurePanel, ExclusionPathList },
   emits: ['backend-update'],
@@ -124,7 +140,9 @@ export default {
       registSoundCount:SoundOwlProperty.SoundRegist.RegistDataCount.sound,
       analysisSoundCount:SoundOwlProperty.SoundRegist.RegistDataCount.analysisSound,
       albumCount:SoundOwlProperty.SoundRegist.RegistDataCount.album,
-      artistCount: SoundOwlProperty.SoundRegist.RegistDataCount.artist
+      artistCount: SoundOwlProperty.SoundRegist.RegistDataCount.artist,
+      // The list values from the last status received, or null before the first one.
+      listStatus: SoundOwlProperty.WebSocket.status ? currentListStatus() : null
     };
   },
   computed: {
@@ -176,6 +194,21 @@ export default {
       this.websocketRetryCount = settings.websocket_retry_count;
       this.websocketRetryIntervalMs = settings.websocket_retry_interval;
     },
+    /**
+     * The backend sends the status only when a value in it changes. Reload, in the background, only the lists whose
+     * values changed, so the lists keep their rows on screen and are not read again when nothing changed.
+     * The first status after the page opens is only remembered: each list reads itself when it is shown.
+     */
+    refreshChangedLists() {
+      const previous = this.listStatus;
+      const current = currentListStatus();
+      this.listStatus = current;
+      const panel = this.$refs.failurePanel;
+      if (!previous || !panel) return;
+      if (current.failures !== previous.failures) panel.refreshFailuresQuietly();
+      if (current.sound !== previous.sound || current.analysisSound !== previous.analysisSound) panel.refreshAnalysisList({ silent: true });
+      if (current.undetectedBpm !== previous.undetectedBpm) panel.refreshBpmList();
+    },
     getBackendServer() {
       return this.backendServer;
     },
@@ -203,16 +236,10 @@ export default {
       return hasOnlyValidExclusionPatterns(this.exclusionPathEntries);
     },
     updateCurrentStatus(){
-      const wasRegistering = this.registStatusStep1 || this.registStatusStep2;
       this.registStatus=SoundOwlProperty.SoundRegist.registStatus;
       this.registStatusStep1=SoundOwlProperty.SoundRegist.registStatusStep1;
       this.registStatusStep2=SoundOwlProperty.SoundRegist.registStatusStep2;
-      if (wasRegistering && !this.registStatusStep1 && !this.registStatusStep2) {
-        this.refreshRegistrationDetails();
-      } else if (!this.registStatus) {
-        // A short Step2 job can start and finish between WebSocket broadcasts.
-        this.$refs.failurePanel?.refreshOnStatusUpdate();
-      }
+      this.refreshChangedLists();
 
       this.registSoundCount=SoundOwlProperty.SoundRegist.RegistDataCount.sound;
       this.analysisSoundCount=SoundOwlProperty.SoundRegist.RegistDataCount.analysisSound;

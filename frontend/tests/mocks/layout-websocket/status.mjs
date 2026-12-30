@@ -10,6 +10,12 @@ const LAYOUT_WEBSOCKET_STATUS = Object.freeze({
       artist: 4,
       album: 3,
       analysis_sound: 6,
+      undetected_bpm: 0,
+    }),
+    registration_failures: Object.freeze({
+      step1: 0,
+      step2: 0,
+      latest: null,
     }),
     websocket: Object.freeze({
       retry_count: 2,
