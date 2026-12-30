@@ -64,6 +64,12 @@ class SoundOwlRepository {
   /** @param {string} soundHash テンポを更新する sound_hash。 @param {number} bpm 測ったテンポ。テンポを決められなかった曲は 0。 @returns {Promise<void>} DB を更新し、値は返しません。 */
   updateBpm(soundHash, bpm) { return this.soundCatalog.updateBpm(soundHash, bpm); }
 
+  /** @param {string} soundHash 調と歌の高さを更新する sound_hash。 @param {number} musicKey 調の番号。決められなかった曲は -1。 @param {number} vocalPitch 歌の高さ（MIDI の音番号）。決められなかった曲は 0。 @returns {Promise<void>} DB を更新し、値は返しません。 */
+  updateTonality(soundHash, musicKey, vocalPitch) { return this.soundCatalog.updateTonality(soundHash, musicKey, vocalPitch); }
+
+  /** @param {string} artistId 歌の高さを集計し直す artist_id。 @returns {Promise<number|null>} 曲の歌の高さの中央値。曲が無ければ null。 */
+  refreshArtistVocalPitch(artistId) { return this.artist.refreshVocalPitch(artistId); }
+
   /** @param {string|null} [soundHash=null] 1曲に絞る sound_hash。 @returns {Promise<Array<{sound_hash:string,data_link:string}>>} BPM が 0 の曲。 */
   findSoundsWithUndetectedBpm(soundHash = null) { return this.soundCatalog.findSoundsWithUndetectedBpm(soundHash); }
 

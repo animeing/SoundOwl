@@ -47,6 +47,7 @@ DROP TABLE IF EXISTS `artist`;
 CREATE TABLE `artist` (
   `artist_id` text NOT NULL,
   `artist_name` text NOT NULL,
+  `vocal_pitch` decimal(4,1) DEFAULT NULL,
   UNIQUE KEY `artist_id` (`artist_id`) USING HASH
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -109,6 +110,8 @@ CREATE TABLE `sound_link` (
   `data_link` varchar(4351) NOT NULL,
   `loudness_target` decimal(5,2) NOT NULL DEFAULT 0,
   `bpm` decimal(5,1) DEFAULT NULL,
+  `music_key` tinyint(4) DEFAULT NULL,
+  `vocal_pitch` decimal(4,1) DEFAULT NULL,
   UNIQUE KEY `sound_hash` (`sound_hash`),
   KEY `play_count` (`play_count`),
   KEY `add_time` (`add_time`),

@@ -1,5 +1,23 @@
 import { compressNullableHash, queryRows } from './common.js';
 
+/** 歌の高さは小数第1位まで保存する（列は decimal(4,1)）。 */
+const VOCAL_PITCH_DECIMAL_SCALE = 10;
+
+/**
+ * 小さい順に並んだ値の中央値（個数が偶数なら真ん中の2つの平均）を、小数第1位に丸めて求める。
+ *
+ * @param {number[]} sortedValues 小さい順の値。
+ * @returns {number|null} 中央値。値が無ければ null。
+ */
+function medianOfSorted(sortedValues) {
+  if (sortedValues.length === 0) {
+    return null;
+  }
+  const middle = sortedValues.length >> 1;
+  const median = sortedValues.length % 2 === 1 ? sortedValues[middle] : (sortedValues[middle - 1] + sortedValues[middle]) / 2;
+  return Math.round(median * VOCAL_PITCH_DECIMAL_SCALE) / VOCAL_PITCH_DECIMAL_SCALE;
+}
+
 /**
  * artistテーブルと、artist基準の一覧表示を扱うDAO。
  */
@@ -51,6 +69,24 @@ class ArtistRepository {
       });
     }
     return results;
+  }
+
+  /**
+   * アーティストの歌の高さ（artist.vocal_pitch）を、そのアーティストの曲の歌の高さの中央値で更新する。
+   * 歌の高さを決められなかった曲（0）と未計測の曲（NULL）は数えない。数える曲が無ければ NULL にする。
+   *
+   * @param {string} artistId artist_id。
+   * @returns {Promise<number|null>} 保存した値。
+   */
+  async refreshVocalPitch(artistId) {
+    const rows = await queryRows(
+      this.db,
+      'SELECT vocal_pitch FROM sound_link WHERE artist_id = ? AND vocal_pitch > 0 ORDER BY vocal_pitch',
+      [artistId],
+    );
+    const vocalPitch = medianOfSorted(rows.map((row) => Number(row.vocal_pitch)));
+    await queryRows(this.db, 'UPDATE artist SET vocal_pitch = ? WHERE artist_id = ?', [vocalPitch, artistId]);
+    return vocalPitch;
   }
 
   /**
