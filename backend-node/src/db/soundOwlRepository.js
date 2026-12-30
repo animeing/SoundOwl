@@ -48,7 +48,7 @@ class SoundOwlRepository {
   /** @param {string} word 検索語。曲名、アーティスト名、アルバム名を部分一致検索します。 @param {{limit:number, offset:number}} page 1ページの件数と飛ばす件数。 @returns {Promise<SoundRow[]>} 検索語に一致した楽曲のうち、そのページの分。 */
   searchSounds(word, page) { return this.soundCatalog.searchSounds(word, page); }
 
-  /** @param {string} soundHash 再生済みにする sound_hash。 @param {Date} playedAt 再生日時。 @returns {Promise<void>} 再生回数と履歴を更新し、値は返しません。 */
+  /** @param {string} soundHash 再生済みにする sound_hash。 @param {Date} playedAt 再生日時。 @param {string|null} [previousSoundHash] 直前に再生を終えた曲の sound_hash。 @returns {Promise<void>} 再生回数と履歴を更新し、値は返しません。 */
   incrementPlayCount(soundHash, playedAt, previousSoundHash = null) { return this.soundCatalog.incrementPlayCount(soundHash, playedAt, previousSoundHash); }
 
   /** @param {SoundRow} sound 登録または更新する楽曲レコード。 @returns {Promise<{action:'inserted'|'updated',sound:SoundRow}>} 追加か更新かと保存後の楽曲情報。 */
