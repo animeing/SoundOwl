@@ -13,7 +13,7 @@ const UNDETECTED_VOCAL_PITCH = 0;
  * filePath:string,soundHash:string,artistId?:string|null,logger?:{error:(...messages:unknown[])=>void}}} options
  * 解析関数、保存先、対象の曲（artistId はその曲の artist_id、アーティストの無い曲は null）、失敗を書き出すロガー。
  * @returns {Promise<{status:'saved',musicKey:number,vocalPitch:number}|{status:'failed'}>} 保存した値、または失敗。
- * 曲の値を保存した後のアーティストの集計の失敗は、ログに出すだけで saved を返します（次にそのアーティストの曲を測る時に集計し直す）。
+ * 曲の値を保存した後のアーティストの集計の失敗は、ログに出すだけで saved を返します（次の全体登録の refreshStaleArtistVocalPitches で集計し直す）。
  */
 async function measurePitchFeatures({ analyzePitchFeatures, repository, filePath, soundHash, artistId = null, logger = console }) {
   let saved;
@@ -93,6 +93,24 @@ async function refreshPreviousArtistVocalPitch(repository, previousArtistId, cur
   }
 }
 
+
+/**
+ * 古い値のまま残ったアーティストの歌の高さを、曲の歌の高さの中央値に直します。全体登録の最後に呼びます。失敗しても例外は投げません。
+ * 曲を保存した後のアーティストの集計が失敗すると、曲は計測済みのため測り直されず、アーティストの値が古いまま残ります。
+ * それを音源を解析し直さずに直します。
+ * @param {{refreshStaleArtistVocalPitches:()=>Promise<string[]>}} repository 保存先。
+ * @param {{error:(...messages:unknown[])=>void}} [logger=console] 失敗を書き出すロガー。
+ * @returns {Promise<string[]>} 直した artist_id。失敗した時は空。
+ */
+async function refreshStaleArtistVocalPitches(repository, logger = console) {
+  try {
+    return await repository.refreshStaleArtistVocalPitches();
+  } catch (error) {
+    logger.error('Could not refresh stale artist vocal pitch:', error);
+    return [];
+  }
+}
+
 export {
   UNDETECTED_MUSIC_KEY,
   UNDETECTED_VOCAL_PITCH,
@@ -101,4 +119,5 @@ export {
   queuePitchFeatureMeasurement,
   refreshPreviousArtistVocalPitch,
   pitchFeaturesOnlyJob,
+  refreshStaleArtistVocalPitches,
 };

@@ -4,7 +4,12 @@ import crypto from 'node:crypto';
 import { sha1 } from '../utils/hash.js';
 import { FailureHistoryUnavailableError } from '../db/registrationFailureStore.js';
 import { needsBpmMeasurement, queueBpmMeasurement, remeasureUndetectedBpm } from './bpmMeasurement.js';
-import { needsPitchFeatureMeasurement, queuePitchFeatureMeasurement, refreshPreviousArtistVocalPitch } from './pitchFeatureMeasurement.js';
+import {
+  needsPitchFeatureMeasurement,
+  queuePitchFeatureMeasurement,
+  refreshPreviousArtistVocalPitch,
+  refreshStaleArtistVocalPitches,
+} from './pitchFeatureMeasurement.js';
 
 const SOUND_EXTENSIONS = /\.(mp3|m4a|wav|ogg|flac|ape)$/i;
 
@@ -114,6 +119,8 @@ class SoundRegistrar {
         }
       }
     }
+    // 曲を保存した後のアーティストの集計が前に失敗していても、ここで音源を解析し直さずに直す。
+    await refreshStaleArtistVocalPitches(this.repository);
     return {
       count: await this.repository.countSounds(),
       failedCount: failures.length,

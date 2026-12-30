@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { ArtistRepository } from '../src/db/repositories/artistRepository.js';
+import { measurePitchFeatures, needsPitchFeatureMeasurement } from '../src/services/pitchFeatureMeasurement.js';
 import { SoundRegistrar } from '../src/services/soundRegistrar.js';
 import { sha1 } from '../src/utils/hash.js';
 
@@ -11,6 +13,7 @@ function fakeRepository() {
     sounds: new Map(),
     artists: new Map(),
     refreshedArtists: [],
+    staleRefreshes: 0,
     async findSoundByHash(hash) { return this.sounds.get(hash) || null; },
     async findSoundByPath(file) { return [...this.sounds.values()].find((sound) => sound.data_link === file) || null; },
     async upsertSound(sound) {
@@ -24,6 +27,7 @@ function fakeRepository() {
     async insertAlbum(album) { return album; },
     async countSounds() { return this.sounds.size; },
     async refreshArtistVocalPitch(artistId) { this.refreshedArtists.push(artistId); return null; },
+    async refreshStaleArtistVocalPitches() { this.staleRefreshes += 1; return []; },
   };
 }
 
@@ -52,6 +56,8 @@ test('SoundRegistrar 全体登録: 登録済み4曲（調が未計測・計測�
   try {
     assert.deepEqual(await registrar.registerDirectory(root), { count: 4, failedCount: 0, failures: [] });
     assert.deepEqual(jobs, [{ file_path: files[0], hash: 'u', pitch_features_only: true }]);
+    // 計測済みの曲しか無くても、古い値のまま残ったアーティストの歌の高さを直す集計を1回だけ流す。
+    assert.equal(repo.staleRefreshes, 1);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -96,4 +102,52 @@ test('SoundRegistrar 再登録: タグのアーティストが変わった曲 �
   await registrar.registerFile(file, sha1(file));
   assert.deepEqual(repo.refreshedArtists, [sha1('Alpha')]);
   assert.equal(repo.sounds.get(sha1(file)).artist_id, sha1('Beta'));
+});
+
+test('1曲だけのアーティスト: 曲を保存した後の集計が失敗しても、次の全体登録で音源を解析し直さずに artist.vocal_pitch が 64 になる', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'soundowl-register-stale-artist-'));
+  const file = path.join(root, 'only.wav').replaceAll('\\', '/');
+  await fs.writeFile(file, '');
+  const sounds = new Map([['h', { sound_hash: 'h', data_link: file, bpm: '120.0', artist_id: 'solo', music_key: null, vocal_pitch: null }]]);
+  const artists = new Map([['solo', { artist_id: 'solo', vocal_pitch: null }]]);
+  // 実際のアーティストの集計（ArtistRepository）に、Map の中身を SQL の結果として返す。
+  const artistRepository = new ArtistRepository({
+    query: async (sql, params) => {
+      if (sql.startsWith('SELECT artist_id, vocal_pitch FROM sound_link')) {
+        return [[...sounds.values()].filter((sound) => sound.vocal_pitch > 0).sort((x, y) => x.vocal_pitch - y.vocal_pitch)];
+      }
+      if (sql.startsWith('SELECT artist_id, vocal_pitch FROM artist')) return [[...artists.values()]];
+      if (sql.startsWith('UPDATE artist')) artists.set(params[1], { artist_id: params[1], vocal_pitch: params[0] });
+      return [[]];
+    },
+  });
+  const repository = {
+    async findSoundByPath(path_) { return [...sounds.values()].find((sound) => sound.data_link === path_) || null; },
+    async countSounds() { return sounds.size; },
+    async updatePitchFeatures(hash, musicKey, vocalPitch) { Object.assign(sounds.get(hash), { music_key: musicKey, vocal_pitch: vocalPitch }); },
+    async refreshArtistVocalPitch() { throw new Error('temporary db error'); },
+    refreshStaleArtistVocalPitches: () => artistRepository.refreshStaleVocalPitches(),
+  };
+  const logger = { error: () => {} };
+  const result = await measurePitchFeatures({
+    analyzePitchFeatures: async () => ({ key: 3, vocalPitch: 64 }),
+    repository, filePath: file, soundHash: 'h', artistId: 'solo', logger,
+  });
+  assert.equal(result.status, 'saved');
+  assert.equal(needsPitchFeatureMeasurement(sounds.get('h')), false);
+  assert.equal(artists.get('solo').vocal_pitch, null);
+
+  const jobs = [];
+  const registrar = new SoundRegistrar({
+    repository,
+    redis: { enqueueAudioProcessing: async (job) => jobs.push(job) },
+    metadataReader: async () => assert.fail('registered sounds are not read again'),
+  });
+  try {
+    await registrar.registerDirectory(root);
+    assert.deepEqual(jobs, []);
+    assert.equal(artists.get('solo').vocal_pitch, 64);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

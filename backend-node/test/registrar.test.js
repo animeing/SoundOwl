@@ -450,6 +450,9 @@ function fakeRepository() {
     async countSounds() {
       return this.sounds.size;
     },
+    async refreshStaleArtistVocalPitches() {
+      return [];
+    },
   };
 }
 

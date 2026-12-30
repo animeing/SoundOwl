@@ -90,6 +90,37 @@ class ArtistRepository {
   }
 
   /**
+   * 曲の歌の高さの中央値と artist.vocal_pitch が食い違うアーティストだけを、中央値で更新する。
+   * 曲を保存した後の集計が失敗したアーティストなど、古い値のまま残ったアーティストを、音源を解析し直さずに直すために使う。
+   * 数え方は refreshVocalPitch と同じ（0 と NULL の曲は数えず、数える曲が無ければ NULL）。
+   *
+   * @returns {Promise<string[]>} 更新した artist_id。
+   */
+  async refreshStaleVocalPitches() {
+    const songs = await queryRows(
+      this.db,
+      'SELECT artist_id, vocal_pitch FROM sound_link WHERE artist_id IS NOT NULL AND vocal_pitch > 0 ORDER BY artist_id, vocal_pitch',
+    );
+    const pitchesByArtist = new Map();
+    for (const song of songs) {
+      const pitches = pitchesByArtist.get(song.artist_id) ?? [];
+      pitches.push(Number(song.vocal_pitch));
+      pitchesByArtist.set(song.artist_id, pitches);
+    }
+    const artists = await queryRows(this.db, 'SELECT artist_id, vocal_pitch FROM artist');
+    const updated = [];
+    for (const artist of artists) {
+      const vocalPitch = medianOfSorted(pitchesByArtist.get(artist.artist_id) ?? []);
+      const stored = artist.vocal_pitch === null ? null : Number(artist.vocal_pitch);
+      if (stored !== vocalPitch) {
+        await queryRows(this.db, 'UPDATE artist SET vocal_pitch = ? WHERE artist_id = ?', [vocalPitch, artist.artist_id]);
+        updated.push(artist.artist_id);
+      }
+    }
+    return updated;
+  }
+
+  /**
    * artistを登録する。
    *
    * @param {{artist_id:string, artist_name:string}} artist 登録するartist DTO。

@@ -16,6 +16,7 @@ const SEEDED_SONG_COUNT = 8;
 const REGISTERED_LOUDNESS = '-7.50';
 const REGISTERED_BPM = '77.0';
 const ARTIST_ID = 'pitch-features-fixture-artist';
+const SOLO_ARTIST_ID = 'pitch-features-solo-artist';
 const ANALYSIS_TIMEOUT_MS = 240_000;
 const AUDIO_QUEUES = ['queue:audio-processing', 'queue:audio-processing:processing'];
 
@@ -43,7 +44,7 @@ async function waitForAnalysisQueue(redis) {
   }
 }
 
-test('registration saves the key and vocal pitch of each song and the median vocal pitch of the artist', async () => {
+test('registration saves the key and vocal pitch of each song and the median vocal pitch of the artist, and a later full registration fixes a stale artist', async () => {
   assert.equal(process.env.SOUNDOWL_CONTRACT_MODE, 'fixture', 'run only against the disposable CI fixture');
   const pool = createPool({ host: '127.0.0.1', port: 3306, user: 'root', password: 'sound', database: 'sound' });
   const redis = createClient({ url: 'redis://127.0.0.1:6379' });
@@ -120,6 +121,23 @@ test('registration saves the key and vocal pitch of each song and the median voc
     }
     const [seededArtists] = await pool.query('SELECT vocal_pitch FROM artist WHERE artist_id <> ?', [ARTIST_ID]);
     assert.ok(seededArtists.every((row) => row.vocal_pitch === null));
+
+    // 1曲だけのアーティストで、曲を保存した後の集計だけが失敗した状態（曲は計測済み、アーティストは NULL）を作る。
+    // 次の全体登録で、その曲を解析し直さずにアーティストの値が曲の歌の高さになる。
+    const soloSong = PITCH_FEATURE_FIXTURE_SONGS.find((song) => song.state === 'new' && !song.broken);
+    const soloHash = soundHash(fixturePath(soloSong));
+    await pool.query('INSERT INTO artist (artist_id, artist_name, vocal_pitch) VALUES (?, ?, NULL)', [SOLO_ARTIST_ID, 'Pitch Features Solo Artist']);
+    await pool.query('UPDATE sound_link SET artist_id = ?, artist_name = ? WHERE sound_hash = ?', [SOLO_ARTIST_ID, 'Pitch Features Solo Artist', soloHash]);
+    const [[soloBefore]] = await pool.query('SELECT loudness_target, bpm, music_key, vocal_pitch FROM sound_link WHERE sound_hash = ?', [soloHash]);
+    const rescan = await fetch(`${BASE_URL}/api/sound_regist`);
+    assert.equal(rescan.status, 200);
+    await waitForAnalysisQueue(redis);
+    const [[soloArtist]] = await pool.query('SELECT vocal_pitch FROM artist WHERE artist_id = ?', [SOLO_ARTIST_ID]);
+    assert.equal(soloArtist.vocal_pitch, soloBefore.vocal_pitch, 'the stale artist gets the vocal pitch of its only song');
+    const [[soloAfter]] = await pool.query('SELECT loudness_target, bpm, music_key, vocal_pitch FROM sound_link WHERE sound_hash = ?', [soloHash]);
+    assert.deepEqual(soloAfter, soloBefore, 'the song is not analysed again');
+    const [[artistAfterRescan]] = await pool.query('SELECT vocal_pitch FROM artist WHERE artist_id = ?', [ARTIST_ID]);
+    assert.equal(Number(artistAfterRescan.vocal_pitch), median, 'an up-to-date artist keeps its value');
   } finally {
     await redis.quit();
     await pool.end();

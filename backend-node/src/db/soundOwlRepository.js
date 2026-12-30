@@ -70,6 +70,9 @@ class SoundOwlRepository {
   /** @param {string} artistId 歌の高さを集計し直す artist_id。 @returns {Promise<number|null>} 曲の歌の高さの中央値。曲が無ければ null。 */
   refreshArtistVocalPitch(artistId) { return this.artist.refreshVocalPitch(artistId); }
 
+  /** @returns {Promise<string[]>} 曲の歌の高さの中央値と食い違っていたため更新した artist_id。 */
+  refreshStaleArtistVocalPitches() { return this.artist.refreshStaleVocalPitches(); }
+
   /** @param {string|null} [soundHash=null] 1曲に絞る sound_hash。 @returns {Promise<Array<{sound_hash:string,data_link:string}>>} BPM が 0 の曲。 */
   findSoundsWithUndetectedBpm(soundHash = null) { return this.soundCatalog.findSoundsWithUndetectedBpm(soundHash); }
 

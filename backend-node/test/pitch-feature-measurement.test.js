@@ -7,6 +7,7 @@ import {
   queuePitchFeatureMeasurement,
   refreshPreviousArtistVocalPitch,
   pitchFeaturesOnlyJob,
+  refreshStaleArtistVocalPitches,
 } from '../src/services/pitchFeatureMeasurement.js';
 
 /** console.error の代わりに呼び出しを記録する。 */
@@ -175,6 +176,22 @@ test('refreshPreviousArtistVocalPitch: アーティストが変わった時だ�
   console.error = () => {};
   try {
     assert.equal(await refreshPreviousArtistVocalPitch(failing, 'old', 'new'), false);
+  } finally {
+    console.error = original;
+  }
+});
+
+test('refreshStaleArtistVocalPitches: 直したアーティストを返す。失敗はログに出して空を返す', async () => {
+  assert.deepEqual(await refreshStaleArtistVocalPitches({ refreshStaleArtistVocalPitches: async () => ['a'] }), ['a']);
+
+  const logger = recordingLogger();
+  const failing = { refreshStaleArtistVocalPitches: async () => { throw new Error('db down'); } };
+  assert.deepEqual(await refreshStaleArtistVocalPitches(failing, logger), []);
+  assert.equal(logger.errors[0][0], 'Could not refresh stale artist vocal pitch:');
+  const original = console.error;
+  console.error = () => {};
+  try {
+    assert.deepEqual(await refreshStaleArtistVocalPitches(failing), []);
   } finally {
     console.error = original;
   }
