@@ -72,6 +72,14 @@ test('estimateTonality: 6 秒未満・無音・ほぼ無音（-60 dBFS 未満）
   assert.deepEqual(await estimateTonality(quiet, quiet, RATE), { key: null, vocalPitch: null });
 });
 
+test('estimateTonality: 片方のチャンネルだけに録音した曲 → 調は決め、歌の高さは決めない（null）', SLOW, async () => {
+  const song = synthesizeTonalSong({ tonic: 7, minor: false, melodyTonicMidi: 67, seconds: 12, sampleRate: RATE });
+  const oneSide = song.left.map((sample, index) => sample + song.right[index]);
+  const result = await estimateTonality(oneSide, new Float32Array(oneSide.length), RATE);
+  assert.equal(result.vocalPitch, null);
+  assert.equal(typeof result.key, 'number');
+});
+
 test('medianVocalPitch: 音のあるフレームが1つも無い → null', async () => {
   const silence = new Float32Array(RATE * 10);
   assert.equal(await medianVocalPitch(silence, silence, RATE), null);

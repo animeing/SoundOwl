@@ -71,6 +71,10 @@ const PITCH_MAX_HZ = 5000;
 // 左右で同じに鳴る成分を取り出す強さ。左右の違いの割合を (1 - 違い)^4 にして掛ける。
 // 左右に振った楽器（ギター・鍵盤）を強く抑え、真ん中の歌を残す。127 曲で1半音以内の曲は、4 で 51%、2 で 43%、左右を足しただけで 31%。
 const CENTER_SHARPNESS = 4;
+// 真ん中の成分の大きさの合計が、左右の平均の大きさの合計のこの割合より小さいフレームは使わない。
+// 片方のチャンネルだけに録音した曲では、どのフレームも真ん中の成分がほぼ 0 になり、残ったわずかな値から歌と関係の無い高さを選んでいた
+// （合成曲で 64 の旋律が 79.4 になった）。公開データ（MUSDB18 の7秒抜粋）144 曲では、どの曲もフレームの 95% 以上がこの割合 0.073 以上だった。
+const MIN_CENTER_RATIO = 0.01;
 // 周波数成分の対数振幅から、前後 7 成分ずつ（合わせて 15 成分、約 160 Hz）の平均を引いて、倍音の山だけを残す。
 // 太い低音や雑音の広がりが倍音の和を押し上げ、低い候補が選ばれるのを防ぐ（127 曲で1半音以内の曲は、引くと 51%、引かないと 45%）。
 const PITCH_WHITENING_WIDTH_BINS = 15;
@@ -267,7 +271,7 @@ function correlationWithProfile(chroma, profile, tonic) {
  * @param {Float32Array} left 左のサンプル列。
  * @param {Float32Array} right 右のサンプル列。
  * @param {number} sampleRate サンプリング周波数。
- * @returns {Promise<number|null>} 歌の高さ（MIDI の音番号、小数第1位まで）。音のあるフレームが無ければ null。
+ * @returns {Promise<number|null>} 歌の高さ（MIDI の音番号、小数第1位まで）。音があり、真ん中にも音のあるフレームが無ければ null。
  */
 async function medianVocalPitch(left, right, sampleRate) {
   const frameCount = Math.floor((left.length - PITCH_FRAME_SIZE) / PITCH_HOP_SIZE) + 1;
@@ -299,8 +303,17 @@ async function medianVocalPitch(left, right, sampleRate) {
     fft.realTransform(leftSpectrum, leftFrame);
     fft.realTransform(rightSpectrum, rightFrame);
     levels.fill(0);
+    let centerSum = 0;
+    let channelSum = 0;
     for (let bin = minBin; bin <= maxBin; bin++) {
-      levels[bin] = Math.log1p(LOG_COMPRESSION_GAIN * centerMagnitude(leftSpectrum, rightSpectrum, bin));
+      const center = centerMagnitude(leftSpectrum, rightSpectrum, bin);
+      centerSum += center;
+      channelSum += (Math.hypot(leftSpectrum[2 * bin], leftSpectrum[2 * bin + 1]) + Math.hypot(rightSpectrum[2 * bin], rightSpectrum[2 * bin + 1])) / 2;
+      levels[bin] = Math.log1p(LOG_COMPRESSION_GAIN * center);
+    }
+    // 真ん中にほとんど音が無いフレーム（片方のチャンネルだけに録音した曲など）は、歌の高さの手掛かりにならないので使わない。
+    if (centerSum < MIN_CENTER_RATIO * channelSum) {
+      continue;
     }
     removeSpectralEnvelope(levels, peaks, PITCH_WHITENING_WIDTH_BINS);
     const { pitch, salience } = strongestPitch(peaks, candidates);

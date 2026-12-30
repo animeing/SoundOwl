@@ -28,7 +28,7 @@ function ensureSoundLinkBpmColumn(db) {
 /**
  * 既存の DB に、曲の調・歌の高さ（sound_link.music_key・vocal_pitch）と、アーティストの歌の高さ（artist.vocal_pitch）の列を足します。
  * 列が無い時だけ、上の順に追加します。追加した列は NULL（未計測）で始まり、次の曲登録で測ります。
- * 1つ目を足せなければ、残りも足さずに失敗を返します（後の列は前の列の後ろに置くため）。
+ * 途中の列を足せなければ、その後の列は足さずに例外を返します（後の列は前の列の後ろに置くため）。
  * @param {Parameters<typeof ensureSoundLinkBpmColumn>[0]} db mysql2 互換の query 関数を持つ DB client。
  * @returns {Promise<string[]>} 追加した列（表.列）の一覧。
  */
