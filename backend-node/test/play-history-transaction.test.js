@@ -54,6 +54,20 @@ test('play count and history commit on the same connection in order', async () =
   ]);
 });
 
+test('the sound played to the end just before is written into the same history row', async () => {
+  const { pool, operations } = transactionPool();
+  const playedAt = new Date(2026, 11, 30, 9, 0, 0);
+  await new SoundCatalogRepository(pool).incrementPlayCount('sound-b', playedAt, 'sound-a');
+
+  assert.deepEqual(operations, [
+    ['begin'],
+    ['update', ['sound-b']],
+    ['insert', ['sound-b', '2026-12-30 09:00:00', 'sound-a']],
+    ['commit'],
+    ['release'],
+  ]);
+});
+
 test('missing sound rolls back without inserting an orphaned history row', async () => {
   const { pool, operations } = transactionPool({ affectedRows: 0 });
   await assert.rejects(

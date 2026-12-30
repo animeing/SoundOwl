@@ -3,6 +3,7 @@ import { SoundPlayedAction } from "../page";
 import { AudioPlayStateEnum } from "./enum/AudioPlayStateEnum";
 import { AudioStateEnum } from "./enum/AudioStateEnum";
 import { Playlist } from "./Playlist";
+import { NextPlayRecord } from "./nextPlayRecord";
 
 /**
  * オーディオの再生状態を管理し、再生・一時停止・トラック終了・エラー処理などのアクションを提供するクラス。
@@ -48,6 +49,12 @@ export class AudioPlayStateAction extends EventTarget{
     });
     
     this.loadGiveUpTime = 10000;
+    /**
+     * 再生を終えた曲の後に続けて再生した曲を覚え、再生の記録へ前の曲を添える。
+     * 曲の差し替えは AudioPlayer が audioSet で知らせる。
+     * @type {NextPlayRecord}
+     */
+    this.nextPlayRecord = new NextPlayRecord();
   }
 
   static get UPDATE_MILI_SEC() {
@@ -256,10 +263,16 @@ export class AudioPlayStateAction extends EventTarget{
 
   /**
    * 再生完了時のアクションを処理し、再生履歴を保存して次のクリップを再生します。
+   * 前の曲の再生が終わった後に続けて再生した曲なら、前の曲も PreviousSoundHash で送ります。
    */
   handlePlayedAction(){
+    const soundHash = this.playList.currentAudioClip.soundHash;
+    const previousSoundHash = this.nextPlayRecord.played(soundHash);
     const playHistoryRequest = new SoundPlayedAction;
-    playHistoryRequest.formDataMap.append('SoundHash', this.playList.currentAudioClip.soundHash);
+    playHistoryRequest.formDataMap.append('SoundHash', soundHash);
+    if(previousSoundHash !== null) {
+      playHistoryRequest.formDataMap.append('PreviousSoundHash', previousSoundHash);
+    }
     playHistoryRequest.httpRequestor.addEventListener('error', () => {
       const failureNotice = new MessageWindow;
       failureNotice.value = 'Could not confirm play history was saved. Retrying may count twice.';

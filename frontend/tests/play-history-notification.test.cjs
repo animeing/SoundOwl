@@ -9,7 +9,7 @@ const source = readFileSync(
   'utf8'
 );
 
-async function playbackFixture() {
+async function playbackFixture({ previousSoundHash = null } = {}) {
   const requests = [];
   const notices = [];
   const playedClips = [];
@@ -48,7 +48,8 @@ async function playbackFixture() {
     '../page': { SoundPlayedAction },
     './enum/AudioPlayStateEnum': { AudioPlayStateEnum: { STOP: 'stopped' } },
     './enum/AudioStateEnum': { AudioStateEnum: {} },
-    './Playlist': { Playlist: class {} }
+    './Playlist': { Playlist: class {} },
+    './nextPlayRecord': { NextPlayRecord: class {} }
   };
   await module.link((specifier) => {
     const exports = exportsByImport[specifier];
@@ -65,8 +66,15 @@ async function playbackFixture() {
     next() { return null; }
   };
   playback.play = (clip) => playedClips.push(clip);
+  const playedSounds = [];
+  playback.nextPlayRecord = {
+    played(soundHash) {
+      playedSounds.push(soundHash);
+      return previousSoundHash;
+    }
+  };
   playback.handlePlayedAction();
-  return { playback, requests, notices, playedClips };
+  return { playback, requests, notices, playedClips, playedSounds };
 }
 
 test('successful play recording advances playback without a failure notice', async () => {
@@ -75,10 +83,20 @@ test('successful play recording advances playback without a failure notice', asy
   request.httpRequestor.dispatchEvent(new Event('success'));
 
   assert.deepEqual(request.formDataMap.values, [['SoundHash', 'fixture-sound']]);
+  assert.deepEqual(fixture.playedSounds, ['fixture-sound']);
   assert.equal(request.executeCount, 1);
   assert.equal(fixture.notices.length, 0);
   assert.equal(fixture.playback.currentPlayState, 'stopped');
   assert.deepEqual(fixture.playedClips, []);
+});
+
+test('a sound played right after another sound ended also sends the previous sound', async () => {
+  const fixture = await playbackFixture({ previousSoundHash: 'previous-sound' });
+  const [request] = fixture.requests;
+
+  assert.deepEqual(fixture.playedSounds, ['fixture-sound']);
+  assert.deepEqual(request.formDataMap.values, [['SoundHash', 'fixture-sound'], ['PreviousSoundHash', 'previous-sound']]);
+  assert.equal(request.executeCount, 1);
 });
 
 for (const status of [0, 404, 500]) {

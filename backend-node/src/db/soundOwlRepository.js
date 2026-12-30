@@ -3,6 +3,7 @@ import { ArtistRepository } from './repositories/artistRepository.js';
 import { AlbumRepository } from './repositories/albumRepository.js';
 import { PlaylistRepository } from './repositories/playlistRepository.js';
 import { HistoryRepository } from './repositories/historyRepository.js';
+import { NextSoundRepository } from './repositories/nextSoundRepository.js';
 import { MetricsRepository } from './repositories/metricsRepository.js';
 
 /**
@@ -25,6 +26,7 @@ class SoundOwlRepository {
     this.album = new AlbumRepository(db);
     this.playlist = new PlaylistRepository(db);
     this.history = new HistoryRepository(db);
+    this.nextSound = new NextSoundRepository(db);
     this.metrics = new MetricsRepository(db);
   }
 
@@ -47,7 +49,7 @@ class SoundOwlRepository {
   searchSounds(word, page) { return this.soundCatalog.searchSounds(word, page); }
 
   /** @param {string} soundHash 再生済みにする sound_hash。 @param {Date} playedAt 再生日時。 @returns {Promise<void>} 再生回数と履歴を更新し、値は返しません。 */
-  incrementPlayCount(soundHash, playedAt) { return this.soundCatalog.incrementPlayCount(soundHash, playedAt); }
+  incrementPlayCount(soundHash, playedAt, previousSoundHash = null) { return this.soundCatalog.incrementPlayCount(soundHash, playedAt, previousSoundHash); }
 
   /** @param {SoundRow} sound 登録または更新する楽曲レコード。 @returns {Promise<{action:'inserted'|'updated',sound:SoundRow}>} 追加か更新かと保存後の楽曲情報。 */
   upsertSound(sound) { return this.soundCatalog.upsertSound(sound); }
@@ -120,6 +122,9 @@ class SoundOwlRepository {
 
   /** @param {number} start 取得開始位置。 @param {number} end 取得件数。 @returns {Promise<Array<Record<string, any>>>} 再生履歴一覧。 */
   listHistory(start, end, cursor = null) { return this.history.listHistory(start, end, cursor); }
+
+  /** @param {string} soundHash 前の曲の hash。 @returns {Promise<Array<Record<string, any>>>} その曲の後に続けて再生した曲の一覧（回数の多い順）。 */
+  listNextSounds(soundHash) { return this.nextSound.listNextSounds(soundHash); }
 
   /** @returns {Promise<number>} 登録済み楽曲数。 */
   countSounds() { return this.metrics.countSounds(); }

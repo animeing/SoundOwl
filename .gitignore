@@ -24,6 +24,7 @@
 /backend-node/coverage-retention/
 /backend-node/coverage-history-paging/
 /backend-node/coverage-schema/
+/backend-node/coverage-next-play/
 /test-results/
 /backend-node/test-results/
 **/test-results/

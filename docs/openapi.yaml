@@ -433,6 +433,14 @@ paths:
       summary: Increment play count and insert play history for a sound.
       parameters:
         - $ref: "#/components/parameters/SoundHash"
+        - name: PreviousSoundHash
+          in: query
+          required: false
+          description: >-
+            Compressed hash of the sound played to the end just before this one. It is kept in the
+            history row so next_sounds can count it. An unknown or unreadable value is recorded as no previous sound.
+          schema:
+            type: string
       responses:
         "200":
           description: Empty object when SoundHash is missing; otherwise the compatibility endpoint emits no JSON body.
@@ -440,6 +448,21 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/next_sounds:
+    get:
+      tags: [Sounds]
+      summary: List the sounds played to the end right after the given sound, most often first (up to 20).
+      parameters:
+        - $ref: "#/components/parameters/SoundHash"
+      responses:
+        "200":
+          description: Sounds played next. Empty when SoundHash is missing or nothing was played after it.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NextSound"
   /api/artist_list:
     post:
       tags: [Artists]
@@ -982,6 +1005,19 @@ components:
           properties:
             album:
               $ref: "#/components/schemas/SoundAlbum"
+    NextSound:
+      # allOf の両方で決めた項目のほかは返さない（#480）。
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/SoundVisible"
+        - type: object
+          required: [album, next_play_count]
+          properties:
+            album:
+              $ref: "#/components/schemas/SoundAlbum"
+            next_play_count:
+              type: integer
+              description: How many times this sound was played to the end right after the given sound (within the one-year play history).
     SoundDetail:
       # allOf の両方で決めた項目のほかは返さない（#480）。詳細も album を返す（mapSoundRecord）。
       unevaluatedProperties: false
