@@ -728,6 +728,15 @@ test('sound_played with the same sound as PreviousSoundHash records the play but
 
   const after = await fetchJson(soundDataPath);
   assert.ok(numberValue(after.json.play_count, 'play_count after sound_played') >= beforeCount + 1);
+  // 再生回数と同じトランザクションで、履歴にもこの曲の行が足されている（最新の1件）。
+  const latest = await fetchJson('/api/history_range_list', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ start: 0, end: 1 }),
+  });
+  if (IS_FIXTURE) {
+    assert.equal(latest.json[0].sound_hash, sound.sound_hash);
+  }
   const nextSounds = await fetchJson(`/api/next_sounds?SoundHash=${encodeHash(sound.sound_hash)}`);
   assert.equal(nextSounds.json.some((record) => record.sound_hash === sound.sound_hash), false);
 });
