@@ -28,6 +28,7 @@ const ROUTES = {
   '/api/undetected_bpm_sounds': 'undetectedBpmSounds',
   '/api/bpm_remeasure': 'bpmRemeasure',
   '/api/action/sound_played': 'soundPlayed',
+  '/api/next_sounds': 'nextSounds',
   '/api/artist_list': 'artistList',
   '/api/artist_sounds': 'artistSounds',
   '/api/album_list': 'albumList',

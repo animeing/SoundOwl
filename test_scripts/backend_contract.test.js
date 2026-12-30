@@ -673,6 +673,80 @@ test('history_range_list continues after the last history it returned (#587)', a
   assert.equal(halfCursor.status, 400);
 });
 
+// 再生の記録を足すので、再生履歴の並びを確かめるテスト（history_range_list）より後に置く。
+test('sound_played with PreviousSoundHash records the sound played next, and next_sounds counts it', async () => {
+  const { addTimeList } = await getFixture();
+  const [previous, next] = addTimeList.filter((record) => typeof record.sound_hash === 'string' && record.sound_hash.length > 0);
+  assert.ok(next, 'fixture needs two sounds');
+  const nextSoundsPath = `/api/next_sounds?SoundHash=${encodeHash(previous.sound_hash)}`;
+  const countOf = (list) => list.find((record) => record.sound_hash === next.sound_hash)?.next_play_count ?? 0;
+
+  const before = await fetchJson(nextSoundsPath);
+  assertJsonContentType(before.response);
+  assert.ok(Array.isArray(before.json));
+
+  const played = await fetchText(
+    `/api/action/sound_played?SoundHash=${encodeHash(next.sound_hash)}&PreviousSoundHash=${encodeHash(previous.sound_hash)}`,
+  );
+  assert.equal(played.response.status, 200);
+  assert.equal(played.text, '');
+
+  // 登録されていない前の曲は前の曲なしで記録し、再生の記録は失敗させない。
+  const unknownPrevious = await fetchText(
+    `/api/action/sound_played?SoundHash=${encodeHash(next.sound_hash)}&PreviousSoundHash=${encodeHash(compressedHash('e'.repeat(40)))}`,
+  );
+  assert.equal(unknownPrevious.response.status, 200);
+  const unknownList = await fetchJson(`/api/next_sounds?SoundHash=${encodeHash(compressedHash('e'.repeat(40)))}`);
+  assert.deepEqual(unknownList.json, []);
+
+  const after = await fetchJson(nextSoundsPath);
+  const record = after.json.find((item) => item.sound_hash === next.sound_hash);
+  assert.ok(record, 'the sound played next should be listed');
+  const { next_play_count: nextPlayCount, ...soundRecord } = record;
+  assertSoundRecord(soundRecord);
+  assert.equal(typeof nextPlayCount, 'number');
+  if (IS_FIXTURE) {
+    assert.equal(nextPlayCount, countOf(before.json) + 1);
+  } else {
+    assert.ok(nextPlayCount >= countOf(before.json) + 1);
+  }
+  const counts = after.json.map((item) => item.next_play_count);
+  assert.deepEqual(counts, [...counts].sort((a, b) => b - a), 'next sounds are listed most often first');
+});
+
+test('sound_played with the same sound as PreviousSoundHash records the play but not the sound as its own next sound', async () => {
+  const { addTimeList } = await getFixture();
+  const sound = addTimeList.find((record) => typeof record.sound_hash === 'string' && record.sound_hash.length > 0);
+  const soundDataPath = `/api/sound_data?SoundHash=${encodeHash(sound.sound_hash)}`;
+  const before = await fetchJson(soundDataPath);
+  const beforeCount = numberValue(before.json.play_count, 'play_count before sound_played');
+
+  const played = await fetchText(
+    `/api/action/sound_played?SoundHash=${encodeHash(sound.sound_hash)}&PreviousSoundHash=${encodeHash(sound.sound_hash)}`,
+  );
+  assert.equal(played.response.status, 200);
+
+  const after = await fetchJson(soundDataPath);
+  assert.ok(numberValue(after.json.play_count, 'play_count after sound_played') >= beforeCount + 1);
+  // 再生回数と同じトランザクションで、履歴にもこの曲の行が足されている（最新の1件）。
+  const latest = await fetchJson('/api/history_range_list', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ start: 0, end: 1 }),
+  });
+  if (IS_FIXTURE) {
+    assert.equal(latest.json[0].sound_hash, sound.sound_hash);
+  }
+  const nextSounds = await fetchJson(`/api/next_sounds?SoundHash=${encodeHash(sound.sound_hash)}`);
+  assert.equal(nextSounds.json.some((record) => record.sound_hash === sound.sound_hash), false);
+});
+
+test('next_sounds missing SoundHash returns an empty array', async () => {
+  const { response, json } = await fetchJson('/api/next_sounds');
+  assertJsonContentType(response);
+  assert.deepEqual(json, []);
+});
+
 test('playlist_action covers names, sounds, create, validation, and delete', async () => {
   if (!IS_FIXTURE) {
     return;

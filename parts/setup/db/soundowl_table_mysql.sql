@@ -130,9 +130,12 @@ CREATE TABLE `sound_play_history` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `sound_hash` varchar(255) NOT NULL,
   `play_date` datetime NOT NULL,
+  -- 直前に再生を終えた曲。その曲の後に続けてこの曲を再生した時だけ入る（NULL は前の曲なし）。
+  `previous_sound_hash` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`id`, `play_date`),
   KEY `sound_hash` (`sound_hash`),
-  KEY `play_date` (`play_date`)
+  KEY `play_date` (`play_date`),
+  KEY `previous_sound_hash` (`previous_sound_hash`, `sound_hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 PARTITION BY RANGE (TO_DAYS(`play_date`)) (
   PARTITION p_initial VALUES LESS THAN (TO_DAYS('2023-01-01')) ENGINE = InnoDB
