@@ -10,6 +10,7 @@ import {
 } from '../src/db/playHistoryColumns.js';
 import { NEXT_SOUNDS_LIMIT, NextSoundRepository } from '../src/db/repositories/nextSoundRepository.js';
 import {
+  FIND_PREVIOUS_SOUND,
   INSERT_HISTORY,
   INSERT_HISTORY_WITH_PREVIOUS,
   insertPlayHistory,
@@ -19,13 +20,19 @@ import { compressHash } from '../src/utils/hash.js';
 const soundA = 'a'.repeat(40);
 const soundB = '0b'.padEnd(40, 'b');
 
-/** Record the SQL and values given to a connection, failing the statements listed in errors. */
-function recordingConnection(errors = []) {
+/**
+ * Record the SQL and values given to a connection. The lookup of the previous sound finds it when registered is true;
+ * the statements listed in errors fail in order.
+ */
+function recordingConnection({ registered = true, errors = [] } = {}) {
   const queries = [];
   return {
     queries,
     async query(sql, params) {
       queries.push([sql, params]);
+      if (sql === FIND_PREVIOUS_SOUND) {
+        return [registered ? [{ sound_hash: params[0] }] : [], []];
+      }
       const error = errors.shift();
       if (error) throw error;
       return [{ affectedRows: 1 }, []];
@@ -40,17 +47,31 @@ describe('insertPlayHistory', () => {
     assert.deepEqual(connection.queries, [[INSERT_HISTORY, [soundB, '2026-12-30 10:00:00']]]);
   });
 
-  test('keeps the sound played to the end just before, through a lookup that drops unknown sounds', async () => {
+  test('keeps the registered sound played to the end just before, read without a locking subquery', async () => {
     const connection = recordingConnection();
     await insertPlayHistory(connection, { soundHash: soundB, playDate: '2026-12-30 10:00:00', previousSoundHash: soundA });
-    assert.deepEqual(connection.queries, [[INSERT_HISTORY_WITH_PREVIOUS, [soundB, '2026-12-30 10:00:00', soundA]]]);
-    assert.match(INSERT_HISTORY_WITH_PREVIOUS, /\(SELECT sound_hash FROM sound_link WHERE sound_hash = \?\)/);
+    assert.deepEqual(connection.queries, [
+      [FIND_PREVIOUS_SOUND, [soundA]],
+      [INSERT_HISTORY_WITH_PREVIOUS, [soundB, '2026-12-30 10:00:00', soundA]],
+    ]);
+    assert.doesNotMatch(INSERT_HISTORY_WITH_PREVIOUS, /SELECT/);
+    assert.doesNotMatch(FIND_PREVIOUS_SOUND, /FOR UPDATE|LOCK IN SHARE MODE/);
+  });
+
+  test('a previous sound that is not registered is written as no previous sound', async () => {
+    const connection = recordingConnection({ registered: false });
+    await insertPlayHistory(connection, { soundHash: soundB, playDate: '2026-12-30 10:00:00', previousSoundHash: soundA });
+    assert.deepEqual(connection.queries, [
+      [FIND_PREVIOUS_SOUND, [soundA]],
+      [INSERT_HISTORY, [soundB, '2026-12-30 10:00:00']],
+    ]);
   });
 
   test('still records the play without the previous sound when the column could not be added', async () => {
-    const connection = recordingConnection([Object.assign(new Error('Unknown column'), { errno: 1054 })]);
+    const connection = recordingConnection({ errors: [Object.assign(new Error('Unknown column'), { errno: 1054 })] });
     await insertPlayHistory(connection, { soundHash: soundB, playDate: '2026-12-30 10:00:00', previousSoundHash: soundA });
     assert.deepEqual(connection.queries, [
+      [FIND_PREVIOUS_SOUND, [soundA]],
       [INSERT_HISTORY_WITH_PREVIOUS, [soundB, '2026-12-30 10:00:00', soundA]],
       [INSERT_HISTORY, [soundB, '2026-12-30 10:00:00']],
     ]);
@@ -58,16 +79,20 @@ describe('insertPlayHistory', () => {
 
   test('passes other write failures on so the play count is rolled back', async () => {
     const failure = Object.assign(new Error('lock wait timeout'), { errno: 1205 });
-    const connection = recordingConnection([failure]);
+    const connection = recordingConnection({ errors: [failure] });
     await assert.rejects(
       insertPlayHistory(connection, { soundHash: soundB, playDate: '2026-12-30 10:00:00', previousSoundHash: soundA }),
       (error) => error === failure,
     );
-    assert.equal(connection.queries.length, 1);
+    assert.equal(connection.queries.length, 2);
   });
 
   test('passes on a failure that carries no error number', async () => {
-    const connection = { async query() { throw undefined; } };
+    const connection = recordingConnection({ errors: [undefined] });
+    connection.query = async (sql) => {
+      if (sql === FIND_PREVIOUS_SOUND) return [[{ sound_hash: soundA }], []];
+      throw undefined;
+    };
     await assert.rejects(
       insertPlayHistory(connection, { soundHash: soundB, playDate: '2026-12-30 10:00:00', previousSoundHash: soundA }),
       (error) => error === undefined,

@@ -11,9 +11,10 @@ function transactionPool({ affectedRows = 1, queryErrorAt, beginError, commitErr
       if (beginError) throw beginError;
     },
     async query(sql, params) {
-      const operation = sql.startsWith('UPDATE') ? 'update' : 'insert';
+      const operation = sql.startsWith('UPDATE') ? 'update' : sql.startsWith('SELECT') ? 'select' : 'insert';
       operations.push([operation, params]);
       if (queryErrorAt === operation) throw queryError;
+      if (operation === 'select') return [[{ sound_hash: params[0] }], []];
       return [{ affectedRows }, []];
     },
     async commit() {
@@ -62,6 +63,7 @@ test('the sound played to the end just before is written into the same history r
   assert.deepEqual(operations, [
     ['begin'],
     ['update', ['sound-b']],
+    ['select', ['sound-a']],
     ['insert', ['sound-b', '2026-12-30 09:00:00', 'sound-a']],
     ['commit'],
     ['release'],
