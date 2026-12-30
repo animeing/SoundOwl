@@ -67,6 +67,12 @@ describe('insertPlayHistory', () => {
     ]);
   });
 
+  test('the same sound given as its own previous sound is written as no previous sound', async () => {
+    const connection = recordingConnection();
+    await insertPlayHistory(connection, { soundHash: soundA, playDate: '2026-12-30 10:00:00', previousSoundHash: soundA });
+    assert.deepEqual(connection.queries, [[INSERT_HISTORY, [soundA, '2026-12-30 10:00:00']]]);
+  });
+
   test('still records the play without the previous sound when the column could not be added', async () => {
     const connection = recordingConnection({ errors: [Object.assign(new Error('Unknown column'), { errno: 1054 })] });
     await insertPlayHistory(connection, { soundHash: soundB, playDate: '2026-12-30 10:00:00', previousSoundHash: soundA });

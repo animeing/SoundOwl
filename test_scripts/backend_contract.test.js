@@ -714,6 +714,24 @@ test('sound_played with PreviousSoundHash records the sound played next, and nex
   assert.deepEqual(counts, [...counts].sort((a, b) => b - a), 'next sounds are listed most often first');
 });
 
+test('sound_played with the same sound as PreviousSoundHash records the play but not the sound as its own next sound', async () => {
+  const { addTimeList } = await getFixture();
+  const sound = addTimeList.find((record) => typeof record.sound_hash === 'string' && record.sound_hash.length > 0);
+  const soundDataPath = `/api/sound_data?SoundHash=${encodeHash(sound.sound_hash)}`;
+  const before = await fetchJson(soundDataPath);
+  const beforeCount = numberValue(before.json.play_count, 'play_count before sound_played');
+
+  const played = await fetchText(
+    `/api/action/sound_played?SoundHash=${encodeHash(sound.sound_hash)}&PreviousSoundHash=${encodeHash(sound.sound_hash)}`,
+  );
+  assert.equal(played.response.status, 200);
+
+  const after = await fetchJson(soundDataPath);
+  assert.ok(numberValue(after.json.play_count, 'play_count after sound_played') >= beforeCount + 1);
+  const nextSounds = await fetchJson(`/api/next_sounds?SoundHash=${encodeHash(sound.sound_hash)}`);
+  assert.equal(nextSounds.json.some((record) => record.sound_hash === sound.sound_hash), false);
+});
+
 test('next_sounds missing SoundHash returns an empty array', async () => {
   const { response, json } = await fetchJson('/api/next_sounds');
   assertJsonContentType(response);

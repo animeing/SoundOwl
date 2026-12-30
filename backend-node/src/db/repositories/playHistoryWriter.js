@@ -9,7 +9,7 @@ const FIND_PREVIOUS_SOUND = 'SELECT sound_hash FROM sound_link WHERE sound_hash 
 
 /**
  * 再生履歴を1行足します。直前に再生を終えた曲があれば、その曲を previous_sound_hash に残します。
- * 前の曲は登録済みの曲だけを残し、消えた曲や知らない hash は前の曲なしにします。
+ * 前の曲は登録済みの別の曲だけを残し、同じ曲・消えた曲・知らない hash は前の曲なしにします。
  * previous_sound_hash 列を足せなかった DB（権限不足など）では、前の曲を付けずに今までどおりの行を書きます。
  * 再生回数と履歴を失わないためで、次に再生した曲が記録されないだけになります。
  * @param {{query:(sql:string,params:Array<string>)=>Promise<[unknown, unknown]>}} connection 再生回数の更新と同じトランザクションの接続。
@@ -18,7 +18,10 @@ const FIND_PREVIOUS_SOUND = 'SELECT sound_hash FROM sound_link WHERE sound_hash 
  * @throws {Error} 列が無いこと以外で書き込みに失敗したときは元のエラー。
  */
 async function insertPlayHistory(connection, { soundHash, playDate, previousSoundHash }) {
-  const previous = previousSoundHash == null ? null : await findRegisteredSound(connection, previousSoundHash);
+  // 同じ曲を前の曲として受け取った（API を直接呼んだ）時も、前の曲なしで書く。画面は同じ曲の繰り返しを送らない。
+  const previous = previousSoundHash == null || previousSoundHash === soundHash
+    ? null
+    : await findRegisteredSound(connection, previousSoundHash);
   if (previous !== null) {
     try {
       await connection.query(INSERT_HISTORY_WITH_PREVIOUS, [soundHash, playDate, previous]);
