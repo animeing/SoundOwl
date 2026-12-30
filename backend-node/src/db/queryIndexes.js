@@ -145,7 +145,8 @@ async function applyChange(db, change) {
  * 既存の DB に、一覧のクエリで使う索引を足し、重複した索引を消します。
  * 索引は速さのためだけなので、1つの変更が失敗しても残りの変更は続け、失敗は log に渡します。
  * @param {{query:function(string, Array<unknown>=):Promise<unknown>}} db mysql2 互換の query 関数を持つ DB client。
- * @param {{log?:function(string, unknown):void, changes?:ReadonlyArray<object>}} [options] 失敗の記録先と、当てる変更の一覧（テスト用）。
+ * @param {{log?:function(string, unknown):void, changes?:ReadonlyArray<object>}} [options] 失敗の記録先と、当てる変更の一覧
+ *   （既定は QUERY_INDEX_CHANGES。列を足した後に索引を足すモジュール（playHistoryColumns.js）とテストが別の一覧を渡す）。
  * @returns {Promise<string[]>} 変えた索引の「テーブル.索引」の一覧。
  */
 async function ensureQueryIndexes(db, { log = console.error, changes = QUERY_INDEX_CHANGES } = {}) {

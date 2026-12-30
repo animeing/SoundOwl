@@ -6,6 +6,7 @@ import { createAllowedOriginHandlers } from './allowedOrigins.js';
 import { MAX_IMPULSE_RESPONSE_FILE_BYTES } from './bodyLimits.js';
 import { SEARCH_PAGE_SIZE_MAX, parseSearchPage } from './searchPaging.js';
 import { parseHistoryCursor } from './historyCursor.js';
+import { parsePreviousSoundHash } from './previousSoundHash.js';
 import { countUndetectedBpmSounds, summarizeRegistrationFailures } from './statusSummary.js';
 import {
   SETTINGS_SOURCE,
@@ -357,7 +358,8 @@ function createApiHandlers(deps) {
 
     /**
      * 曲の再生通知を記録する。存在しない曲は404とし、DBの書込み失敗はHTTP層へ伝える。
-     * @param {{query:Record<string, string>}} request 圧縮済みSoundHashを含むリクエスト。
+     * PreviousSoundHash（直前に再生を終えた曲）があれば、その曲の後に続けて再生したことも履歴に残す。
+     * @param {{query:Record<string, string>}} request 圧縮済みSoundHashと、任意で圧縮済みPreviousSoundHashを含むリクエスト。
      * @returns {Promise<ApiResponse>} 成功時は空本文、曲がない場合は404。
      */
     async soundPlayed({ query }) {
@@ -365,8 +367,9 @@ function createApiHandlers(deps) {
         return json([]);
       }
       const hash = decompressHash(decodeURIComponent(query.SoundHash));
+      const previousHash = parsePreviousSoundHash(query.PreviousSoundHash);
       try {
-        await repository.incrementPlayCount(hash, new Date());
+        await repository.incrementPlayCount(hash, new Date(), previousHash);
       } catch (error) {
         if (error.code === 'SOUND_NOT_FOUND') {
           return json({ status: 'error', detail: 'Sound not found.' }, 404);
@@ -374,6 +377,18 @@ function createApiHandlers(deps) {
         throw error;
       }
       return text('');
+    },
+
+    /**
+     * 指定した曲の再生を終えた後に、続けて再生した曲を回数の多い順に返す。
+     * @param {{query:Record<string, string>}} request 圧縮済みSoundHashを含むリクエスト。
+     * @returns {Promise<ApiResponse>} 曲情報に next_play_count を足した一覧。SoundHash が無ければ空配列。
+     */
+    async nextSounds({ query }) {
+      if (!query.SoundHash) {
+        return json([]);
+      }
+      return json(await repository.listNextSounds(decompressHash(decodeURIComponent(query.SoundHash))));
     },
 
     /**

@@ -18,7 +18,8 @@
     "test:coverage:retention": "vitest run --coverage --config vitest.retention-coverage.config.js",
     "test:coverage:history-paging": "vitest run --coverage --config vitest.history-paging-coverage.config.js",
     "test:coverage:schema": "vitest run --coverage --config vitest.schema-coverage.config.js",
-    "test:coverage:status-push": "vitest run --coverage --config vitest.status-push-coverage.config.js"
+    "test:coverage:status-push": "vitest run --coverage --config vitest.status-push-coverage.config.js",
+    "test:coverage:next-play": "vitest run --coverage --config vitest.next-play-coverage.config.js"
   },
   "engines": {
     "node": ">=26 <27"

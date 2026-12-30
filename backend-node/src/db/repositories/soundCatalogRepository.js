@@ -1,4 +1,5 @@
 import { formatDateTime, mapSoundRecord, mimeFromPath, queryRows } from './common.js';
+import { insertPlayHistory } from './playHistoryWriter.js';
 
 /**
  * sound_linkを中心に、音源の検索・詳細・登録更新・再生回数・音量解析値を扱うDAO。
@@ -93,10 +94,11 @@ class SoundCatalogRepository {
    *
    * @param {string} soundHash 音源hash。
    * @param {Date} playedAt 再生日時。
+   * @param {string|null} [previousSoundHash] 直前に再生を終えた曲の hash。続けて再生した時だけ渡し、履歴に残す。
    * @returns {Promise<void>} 両方の書込みが確定したときにresolve。
    * @throws {Error & {code?:string}} 曲がない場合はSOUND_NOT_FOUND、DB失敗時は元のエラー。
    */
-  async incrementPlayCount(soundHash, playedAt) {
+  async incrementPlayCount(soundHash, playedAt, previousSoundHash = null) {
     const playConnection = await this.db.getConnection();
     let connectionReusable = true;
     try {
@@ -118,10 +120,11 @@ class SoundCatalogRepository {
         if (updateResult.affectedRows !== 1) {
           throw new Error('Unexpected number of updated sounds.');
         }
-        await playConnection.query(
-          'INSERT INTO sound_play_history (sound_hash, play_date) VALUES (?, ?)',
-          [soundHash, formatDateTime(playedAt)],
-        );
+        await insertPlayHistory(playConnection, {
+          soundHash,
+          playDate: formatDateTime(playedAt),
+          previousSoundHash,
+        });
         await playConnection.commit();
       } catch (playError) {
         try {

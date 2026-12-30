@@ -51,6 +51,10 @@ class AudioPlayer{
     this.audio.addEventListener('error', ()=>{
       console.log('Error ' + this.audio.error.code + '; details: ' + this.audio.error.message);
     });
+    // 曲を差し替えたことを、続けて再生した曲の記録へ知らせる（前の曲の再生が終わった後の最初の曲を覚える）。
+    this.eventSupport.addEventListener('audioSet', ()=>{
+      this.audioPlayStateAction.nextPlayRecord.clipDeployed(this.playList.currentAudioClip.soundHash);
+    });
     this.eventSupport.addEventListener('audioSet', ()=>{
       let request = new SoundInfomation();
       request.httpRequestor.addEventListener('success', event=>{
