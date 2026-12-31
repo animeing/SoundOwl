@@ -1,5 +1,6 @@
 import { measureBpm } from './bpmMeasurement.js';
 import { measurePitchFeatures } from './pitchFeatureMeasurement.js';
+import { measureEnergyFeatures } from './energyFeatureMeasurement.js';
 
 /**
  * 解析キューに積まれる1件のジョブ。
@@ -8,6 +9,7 @@ import { measurePitchFeatures } from './pitchFeatureMeasurement.js';
  * @property {string} hash 曲の sound_hash。
  * @property {boolean} [bpm_only] true の時は、登録済みで BPM が未計測の曲として、音量は測り直さず BPM だけを測る。
  * @property {boolean} [pitch_features_only] true の時は、登録済みで調と歌の高さが未計測の曲として、音量と BPM は測り直さず調と歌の高さだけを測る。
+ * @property {boolean} [energy_features_only] true の時は、登録済みで音の詰まり具合・勢いの変化・明るさが未計測の曲として、それだけを測る。
  */
 
 /**
@@ -22,6 +24,14 @@ import { measurePitchFeatures } from './pitchFeatureMeasurement.js';
  * @callback AnalyzePitchFeatures
  * @param {string} filePath 解析する音声ファイルのパス。
  * @returns {Promise<{key:number|null,vocalPitch:number|null}>} 調の番号と歌の高さ（MIDI の音番号）。決められない曲はそれぞれ null。
+ */
+
+/**
+ * 曲の音の詰まり具合・勢いの変化・明るさを解析する関数（audio/energyFeatures.js の analyzeEnergyFeatures）。ffmpeg が音声を読めない時は reject する。
+ * @callback AnalyzeEnergyFeatures
+ * @param {string} filePath 解析する音声ファイルのパス。
+ * @returns {Promise<{onsetRate:number|null,loudnessRange:number|null,brightness:number|null}>} 1秒あたりの打撃音の数、音量の幅（LU）、
+ * 1500 Hz より高い音の割合。決められない曲はそれぞれ null。
  */
 
 /**
@@ -47,6 +57,8 @@ import { measurePitchFeatures } from './pitchFeatureMeasurement.js';
  * @property {(soundHash:string,bpm:number)=>Promise<void>} [updateBpm] BPM を保存する。analyzeBpm を渡す時に必要。
  * @property {(soundHash:string,musicKey:number,vocalPitch:number)=>Promise<void>} [updatePitchFeatures] 調と歌の高さを保存する。analyzePitchFeatures を渡す時に必要。
  * @property {(artistId:string)=>Promise<void>} [refreshArtistVocalPitch] アーティストの歌の高さを集計し直す。analyzePitchFeatures を渡す時に必要。
+ * @property {(soundHash:string,onsetRate:number,loudnessRange:number,brightness:number)=>Promise<void>} [updateEnergyFeatures]
+ * 音の詰まり具合・勢いの変化・明るさを保存する。analyzeEnergyFeatures を渡す時に必要。
  */
 
 /**
@@ -73,6 +85,8 @@ import { measurePitchFeatures } from './pitchFeatureMeasurement.js';
  * bpm_only の付いたジョブ（AudioAnalysisJob）では、音量は測り直さず BPM だけを測る。null の時は BPM を測らない。
  * @property {AnalyzePitchFeatures|null} [analyzePitchFeatures=null] 渡すと、BPM に続けて曲の調と歌の高さも測って保存し、アーティストの歌の高さを集計し直す。
  * pitch_features_only の付いたジョブでは、音量と BPM は測り直さず調と歌の高さだけを測る。null の時は調と歌の高さを測らない。
+ * @property {AnalyzeEnergyFeatures|null} [analyzeEnergyFeatures=null] 渡すと、調と歌の高さに続けて曲の音の詰まり具合・勢いの変化・明るさも測って保存する。
+ * energy_features_only の付いたジョブでは、それだけを測る。null の時は測らない。
  * @property {AudioAnalysisFailureStore|null} [failureStore=null] 登録失敗の記録先。
  * @property {AudioAnalysisLock|null} [lockService=null] 解析中の状態を知らせ、設定画面からの DB の切り替えとぶつからないようにする仕組み。
  * @property {(()=>void)|null} [onDataChanged=null] 解析済み曲数が変わった直後に呼び、WebSocket で件数を画面へ届けるために使う。
@@ -83,12 +97,16 @@ class AudioWorker {
   /**
    * @param {AudioWorkerDependencies} dependencies 解析ワーカーが使う部品。各部品の型は AudioWorkerDependencies を参照。
    */
-  constructor({ redis, repository, analyzeLoudness, analyzeBpm = null, analyzePitchFeatures = null, failureStore = null, lockService = null, onDataChanged = null }) {
+  constructor({
+    redis, repository, analyzeLoudness, analyzeBpm = null, analyzePitchFeatures = null, analyzeEnergyFeatures = null,
+    failureStore = null, lockService = null, onDataChanged = null,
+  }) {
     this.redis = redis;
     this.repository = repository;
     this.analyzeLoudness = analyzeLoudness;
     this.analyzeBpm = analyzeBpm;
     this.analyzePitchFeatures = analyzePitchFeatures;
+    this.analyzeEnergyFeatures = analyzeEnergyFeatures;
     this.failureStore = failureStore;
     this.lockService = lockService;
     this.onDataChanged = onDataChanged;
@@ -133,6 +151,15 @@ class AudioWorker {
         return { status: 'not_found' };
       }
 
+      if (job.energy_features_only) {
+        // 音量・BPM・調と歌の高さは測り終えているため、音の詰まり具合・勢いの変化・明るさだけを測る。測れなくても列は NULL のまま残り、次の登録で積み直す。
+        const result = await this.measureEnergyFeatures(job);
+        await acknowledge();
+        return result.status === 'saved'
+          ? { status: 'energy_features_updated', onsetRate: result.onsetRate, loudnessRange: result.loudnessRange, brightness: result.brightness }
+          : { status: 'energy_features_failed' };
+      }
+
       if (job.pitch_features_only) {
         // 音量と BPM は測り終えているため、調と歌の高さだけを測る。測れなくても列は NULL のまま残り、次の登録で積み直す。
         const result = await this.measurePitchFeatures(job, sound);
@@ -163,9 +190,10 @@ class AudioWorker {
         await acknowledge();
         throw error;
       }
-      // BPM・調・歌の高さは付加情報のため、測れなくても音量の結果や登録失敗の記録には影響させない。
+      // BPM・調・歌の高さ・音の詰まり具合・勢いの変化・明るさは付加情報のため、測れなくても音量の結果や登録失敗の記録には影響させない。
       await this.measureBpm(job);
       await this.measurePitchFeatures(job, sound);
+      await this.measureEnergyFeatures(job);
       if (loudness.mean_volume === null) {
         await this.failureStore?.record(2, job.file_path, 'Could not analyze audio loudness.');
         await acknowledge();
@@ -217,6 +245,23 @@ class AudioWorker {
       filePath: job.file_path,
       soundHash: job.hash,
       artistId: sound.artist_id,
+    });
+  }
+
+  /**
+   * ジョブの曲の音の詰まり具合・勢いの変化・明るさを測って保存します。例外は投げません。
+   * @param {AudioAnalysisJob} job 解析ジョブ。
+   * @returns {Promise<{status:'saved',onsetRate:number,loudnessRange:number,brightness:number}|{status:'failed'}>} 保存した値、または失敗（解析関数が無い場合も失敗）。
+   */
+  async measureEnergyFeatures(job) {
+    if (!this.analyzeEnergyFeatures) {
+      return { status: 'failed' };
+    }
+    return measureEnergyFeatures({
+      analyzeEnergyFeatures: this.analyzeEnergyFeatures,
+      repository: this.repository,
+      filePath: job.file_path,
+      soundHash: job.hash,
     });
   }
 }

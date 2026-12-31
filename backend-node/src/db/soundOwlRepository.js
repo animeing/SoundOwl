@@ -69,6 +69,9 @@ class SoundOwlRepository {
   /** @param {string} soundHash 調と歌の高さを更新する sound_hash。 @param {number} musicKey 調の番号。決められなかった曲は -1。 @param {number} vocalPitch 歌の高さ（MIDI の音番号）。決められなかった曲は 0。 @returns {Promise<void>} DB を更新し、値は返しません。 */
   updatePitchFeatures(soundHash, musicKey, vocalPitch) { return this.soundCatalog.updatePitchFeatures(soundHash, musicKey, vocalPitch); }
 
+  /** @param {string} soundHash 音の詰まり具合・勢いの変化・明るさを更新する sound_hash。 @param {number} onsetRate 1秒あたりの打撃音の数。 @param {number} loudnessRange 音量の幅（LU）。 @param {number} brightness 1500 Hz より高い音の割合。決められなかった値は -1。 @returns {Promise<void>} DB を更新し、値は返しません。 */
+  updateEnergyFeatures(soundHash, onsetRate, loudnessRange, brightness) { return this.soundCatalog.updateEnergyFeatures(soundHash, onsetRate, loudnessRange, brightness); }
+
   /** @param {string} artistId 歌の高さを集計し直す artist_id。 @returns {Promise<void>} */
   refreshArtistVocalPitch(artistId) { return this.artist.refreshVocalPitch(artistId); }
 
