@@ -78,8 +78,8 @@ test('analyzeEnergyFeatures: ffmpeg で先頭2分を 22050 Hz モノラルにし
   const result = await analyzeEnergyFeatures('/music/song.flac', {
     execFileImpl(command, args, options, callback) {
       calls.push({ command, args, options });
-      if (typeof options === 'function') {
-        options(null, '', ebur128Summary('7.84'));
+      if (args.includes('ebur128=framelog=quiet')) {
+        callback(null, '', ebur128Summary('7.84'));
       } else {
         callback(null, monoBuffer(samples), Buffer.alloc(0));
       }
@@ -94,6 +94,8 @@ test('analyzeEnergyFeatures: ffmpeg で先頭2分を 22050 Hz モノラルにし
   assert.ok(calls[0].options.maxBuffer >= 120 * RATE * 4);
   assert.equal(calls[1].command, 'ffmpeg');
   assert.deepEqual(calls[1].args, ['-nostdin', '-hide_banner', '-nostats', '-i', '/music/song.flac', '-vn', '-af', 'ebur128=framelog=quiet', '-f', 'null', '-']);
+  // 入力のタグ（長い歌詞など）も標準エラーに出るため、既定の 1 MiB より大きく受け取る。
+  assert.ok(calls[1].options.maxBuffer > 1024 * 1024);
   assert.ok(Math.abs(result.onsetRate - 4) <= 0.4);
   // LRA は小数第1位に丸める。
   assert.equal(result.loudnessRange, 7.8);
@@ -134,15 +136,15 @@ test('analyzeEnergyFeatures: ffmpeg の失敗 → stderr の内容、stderr が�
 });
 
 test('analyzeLoudnessRange: Summary の LRA を返す。LRA が無い出力は null、ffmpeg の失敗は stderr かプロセスのエラーで reject する', async () => {
-  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, callback) => callback(null, '', ebur128Summary('12.3')) }), 12.3);
-  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, callback) => callback(null, '', 'no summary') }), null);
-  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, callback) => callback(null, '', undefined) }), null);
+  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('12.3')) }), 12.3);
+  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', 'no summary') }), null);
+  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', undefined) }), null);
   await assert.rejects(
-    analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, callback) => callback(new Error('exit 1'), '', 'Invalid data found\n') }),
+    analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(new Error('exit 1'), '', 'Invalid data found\n') }),
     /^Error: Invalid data found$/,
   );
   await assert.rejects(
-    analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, callback) => callback(new Error('spawn ffmpeg ENOENT'), '', undefined) }),
+    analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(new Error('spawn ffmpeg ENOENT'), '', undefined) }),
     /spawn ffmpeg ENOENT/,
   );
 });

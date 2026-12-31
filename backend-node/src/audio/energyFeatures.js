@@ -21,6 +21,8 @@ const MAX_PCM_BYTES = Math.ceil(MAX_ANALYSIS_SECONDS * ANALYSIS_SAMPLE_RATE * BY
 // これより短い音源（効果音など）・ほぼ無音（-60 dBFS 相当）の音源では、どの値も決めない（bpm.js と同じ）。
 const MIN_ANALYSIS_SECONDS = 6;
 const MIN_RMS = 0.001;
+// ebur128 の結果は ffmpeg の標準エラーの最後に出る。その前に入力のタグ（長い歌詞など）も出るため、execFile の既定（1 MiB）より大きく受け取る。
+const MAX_LOG_BYTES = 8 * 1024 * 1024;
 
 // 周波数成分を求める窓は 1024 サンプル（約 46 ミリ秒）、ずらす幅は 256 サンプル（約 11.6 ミリ秒）。
 const FRAME_SIZE_BITS = 10;
@@ -114,6 +116,7 @@ function analyzeLoudnessRange(filePath, { execFileImpl = execFile } = {}) {
     execFileImpl(
       'ffmpeg',
       ['-nostdin', '-hide_banner', '-nostats', '-i', filePath, '-vn', '-af', 'ebur128=framelog=quiet', '-f', 'null', '-'],
+      { maxBuffer: MAX_LOG_BYTES },
       (error, stdout, stderr) => {
         if (error) {
           reject(new Error(String(stderr || '').trim() || error.message));
