@@ -72,7 +72,55 @@
     {
       "kind": "test",
       "reference": "backend-node/test/energy-features.test.js・energy-feature-measurement.test.js・energy-feature-columns.test.js・worker-energy-features.test.js・registrar-energy-features.test.js・sound-energy-feature-repository.test.js・play-history-transaction.test.js、integration/energy-features.test.mjs",
-      "finding": "energyFeatures.js・energyFeatureMeasurement.js・soundLinkColumns.js・audioWorker.js の命令・分岐の網羅率 100%（手元の test:coverage:energy-features）。"
+      "finding": "energyFeatures.js・energyFeatureMeasurement.js・soundLinkColumns.js・audioWorker.js の命令・分岐の網羅率 100%（CI の test:coverage:energy-features）。既存のファイルを変えた所のテスト22件のうち15件が変更前のコードで失敗した。"
     }
-  ]
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "音の詰まり具合（1秒あたりの打撃音の数）を測って保存する",
+        "delivered": "Step2 の調と歌の高さに続けて、先頭2分の打撃音の数を数えて sound_link.onset_rate に保存する。既存の DB には起動時に列を足し、全体登録で未計測の登録済みの曲に3つの値だけのジョブを積む。",
+        "evidence": "CI の Backend Contract（ca65509、https://github.com/animeing/SoundOwl/actions/runs/53043757973/job/164249267698）の結合試験 integration/energy-features.test.mjs で、起動時に列を足した DB に、1秒2回の曲が約2、同じテンポで刻む曲が約8で入り、1秒のシードは -1 だった。GuitarSet 360曲で注釈の数との順位相関 0.72（共有フォルダの評価、リポジトリ外）。",
+        "status": "met"
+      },
+      {
+        "requested": "勢いの変化（音量の上がり下がりの大きさ）を測って保存する",
+        "delivered": "ffmpeg の ebur128 で曲全体のラウドネスレンジを測り sound_link.loudness_range に保存する。",
+        "evidence": "同じ結合試験で、前半を 12 dB 小さくした曲が 8 LU 以上、音量が一定の曲が 2 LU 以下で入った。",
+        "status": "met"
+      },
+      {
+        "requested": "明るさ（高い音の多さ）を測って保存する",
+        "delivered": "先頭2分の振幅のうち 1500 Hz より高い音の割合を sound_link.brightness に保存する。",
+        "evidence": "同じ結合試験で、低い音だけの曲が 0.05 未満、雑音の打撃音の曲が 0.5 より大きく入った。70曲で 1000 Hz より上を削ると全曲で値が下がった。",
+        "status": "met"
+      },
+      {
+        "requested": "最後に再生した日を持たせる",
+        "delivered": "再生回数と同じ UPDATE で sound_link.last_play_date に再生履歴と同じ日時を入れる。列を足した時だけ、残っている再生履歴の最後の日時を入れる。列を足せない DB では日時なしで再生を記録する。",
+        "evidence": "同じ CI ジョブで、列を消して起動し直した DB に列が足され、再生履歴のある2曲だけに履歴の最後の日時が入った。結合試験で、再生した曲の last_play_date が再生履歴と同じ日時、再生回数が1だった。単体テスト play-history-transaction.test.js で列の無い DB の書き直しも成功。",
+        "status": "met"
+      },
+      {
+        "requested": "曲情報（ジャンル・発売年）を今取っているか答える",
+        "delivered": "ジャンルは sound_link.genre（タグの genre、再登録で更新）、発売年は album.year（アルバムを作る時のタグの date・year）に既に保存していることを、metadata.js・soundRegistrar.js・schema SQL で確かめて利用者に答えた。",
+        "evidence": "backend-node/src/audio/metadata.js の genre・year の読み取り、soundRegistrar.js の findOrCreateAlbum の year、soundCatalogRepository.js の upsertSound の genre。",
+        "status": "met"
+      },
+      {
+        "requested": "テストを既存の CI に組み込み、実装した所の C0/C1 100% を目指す",
+        "delivered": "単体テスト6ファイルと網羅率のゲート test:coverage:energy-features、結合試験 integration/energy-features.test.mjs と列の定義・履歴の取り込みの確認を backend-contract.yml に足した。",
+        "evidence": "CI の Backend Contract（ca65509、https://github.com/animeing/SoundOwl/actions/runs/53043757973/job/164249267698）で、網羅率が命令・分岐とも 100%、既存のゲートも 100% のまま、Backend Contract・Docker のジョブがどちらも成功。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "登録・音量・BPM・調と歌の高さの結果を悪くしないか、未計測の曲を毎回測り直す無駄や測り漏れが無いか、列の無い DB で再生や登録が壊れないか、取り込み中に再生された曲の日時を古い値で上書きしないか、持続音や無音で値がおかしくならないか、ffmpeg の出力が大きい曲で失敗しないか、CI の時間が延びて上限に当たらないかを反証した。",
+      "finding": "合成の持続音（正弦波）で打撃音を 5.3/秒と数えていた。ebur128 は入力のタグ（長い歌詞など）を標準エラーに出し、execFile の既定 1 MiB を超えると解析が失敗しうる。足した網羅率のゲートが全部の単体試験を流すため、遅いランナーで Docker のジョブが 30 分の上限で止まった（fdc772c の push の実行）。前半を 30 dB 下げた試験用の曲は、EBU の決まりで静かな所が幅に入らず 3.2 LU だった。",
+      "response": "増え方の差に最小 2 を置いた（評価した録音では効かず、順位相関は 0.718 のまま）。ebur128 の出力を 8 MiB まで受け取るようにした。網羅率のゲートは対象のファイルを使う12ファイルだけを流すようにした（手元 3 秒、ワークフローのしきい値と上限は変えていない）。試験用の曲は前半を 12 dB 下げ、決まりをコメントと PR に書いた。",
+      "verified_against_source": "energyFeatures.js・energyFeatureMeasurement.js・audioWorker.js・soundRegistrar.js・soundCatalogRepository.js・soundLinkColumns.js の差分と、ca65509 の CI ログ（単体・網羅率・作り直した DB の列の定義・列を足した DB の取り込みと結合試験）、評価の出力（共有フォルダ）を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
 }
