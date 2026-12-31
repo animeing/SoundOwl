@@ -6,7 +6,7 @@ import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
 import { ensurePlayHistoryRetention } from './db/playHistoryRetention.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureQueryIndexes } from './db/queryIndexes.js';
-import { ensureSoundLinkBpmColumn } from './db/soundLinkColumns.js';
+import { ensureSoundLinkBpmColumn, ensurePitchFeatureColumns } from './db/soundLinkColumns.js';
 import { ensureAlbumArtistColumn } from './db/albumColumns.js';
 import { ensurePreviousSoundColumnAndIndex } from './db/playHistoryColumns.js';
 import { createSchema, databaseHasData } from './db/schema.js';
@@ -15,6 +15,7 @@ import { RegistrationFailureStore } from './db/registrationFailureStore.js';
 import { createRedisClient } from './redis/soundRedis.js';
 import { analyzeLoudness } from './audio/ffmpeg.js';
 import { analyzeBpm } from './audio/bpm.js';
+import { analyzePitchFeatures } from './audio/pitchFeatures.js';
 import { readMetadata } from './audio/metadata.js';
 import { SoundRegistrar } from './services/soundRegistrar.js';
 import { AudioWorker } from './services/audioWorker.js';
@@ -88,6 +89,9 @@ async function buildRuntime(env = process.env) {
     // 曲のテンポを保存する bpm 列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
     // 列が足せなくても曲の再生・登録はできるため、保守は止めない（BPM の保存だけが失敗として記録される）。
     await ensureSoundLinkBpmColumn(db).catch((error) => console.error('sound_link bpm column maintenance failed:', error));
+    // 曲の調・歌の高さ（sound_link）と、アーティストの歌の高さ（artist）の列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
+    // 列が足せなくても曲の再生・登録はできるため、保守は止めない（調と歌の高さの保存だけが失敗としてログに出る）。
+    await ensurePitchFeatureColumns(db).catch((error) => console.error('Pitch feature column maintenance failed:', error));
     // 同名アルバムをアルバムアーティストで分けるため、album に album_artist 列を足す（#468）。既存のアルバムは NULL で始まる。
     // 列が足せなくても曲の登録はできるため、保守は止めない（アルバムアーティストを保存しないだけ）。
     await ensureAlbumArtistColumn(db).catch((error) => console.error('album album_artist column maintenance failed:', error));
@@ -186,6 +190,7 @@ async function buildRuntime(env = process.env) {
     repository,
     analyzeLoudness,
     analyzeBpm,
+    analyzePitchFeatures,
     failureStore,
     lockService,
     onDataChanged: () => statusChanges.notifyChanged(),

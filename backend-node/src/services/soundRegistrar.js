@@ -4,6 +4,12 @@ import crypto from 'node:crypto';
 import { sha1 } from '../utils/hash.js';
 import { FailureHistoryUnavailableError } from '../db/registrationFailureStore.js';
 import { needsBpmMeasurement, queueBpmMeasurement, remeasureUndetectedBpm } from './bpmMeasurement.js';
+import {
+  needsPitchFeatureMeasurement,
+  queuePitchFeatureMeasurement,
+  refreshPreviousArtistVocalPitch,
+  refreshStaleArtistVocalPitches,
+} from './pitchFeatureMeasurement.js';
 
 const SOUND_EXTENSIONS = /\.(mp3|m4a|wav|ogg|flac|ape)$/i;
 
@@ -35,6 +41,7 @@ class SoundRegistrar {
    * @param {Function} dependencies.repository.findAlbumByTitle アルバム名から同名アルバム候補を取得します。
    * @param {Function} dependencies.repository.insertAlbum アルバムを新規登録します。
    * @param {Function} dependencies.repository.countSounds 登録済み曲数を取得します。
+   * @param {Function} dependencies.repository.refreshArtistVocalPitch 曲を登録し直してアーティストが変わった時に、前のアーティストの歌の高さを集計し直します。
    * @param {object} dependencies.redis 音量解析キューへ登録ジョブを投入する DAO。
    * @param {Function} dependencies.redis.enqueueAudioProcessing Step2 の音量解析キューへ {file_path, hash} を投入します。
    * @param {Function} dependencies.metadataReader 音声ファイルパスから正規化済みメタデータを読み込む関数。
@@ -62,7 +69,7 @@ class SoundRegistrar {
 
   /**
    * 音楽ディレクトリを再帰走査し、未登録の音源ファイルを登録します。
-   * 登録済みで BPM が未計測の曲には、BPM だけを測る解析を積みます。
+   * 登録済みで BPM が未計測の曲には BPM だけを、調と歌の高さが未計測の曲には調と歌の高さだけを測る解析を積みます。
    * @param {string} rootDirectory 走査を開始する音楽ディレクトリ。
    * @param {string[]} [exclusionPaths=[]] 走査対象から除外するパス正規表現文字列。
    * @returns {Promise<{count:number,failedCount:number,failures:Array<{target:string,reason:string}>}> 曲総数と今回処理できなかった音源。
@@ -101,11 +108,19 @@ class SoundRegistrar {
           }
           failures.push({ target: file, reason });
         }
-      } else if (needsBpmMeasurement(existing)) {
+      } else {
         // 登録済みでも BPM が未計測（bpm 列を足す前に登録した曲など）なら、BPM だけを測る解析を積む。
-        await queueBpmMeasurement(this.redis, existing);
+        if (needsBpmMeasurement(existing)) {
+          await queueBpmMeasurement(this.redis, existing);
+        }
+        // 調と歌の高さも同じ。列を足す前に登録した曲は、調と歌の高さだけを測る解析を積む。
+        if (needsPitchFeatureMeasurement(existing)) {
+          await queuePitchFeatureMeasurement(this.redis, existing);
+        }
       }
     }
+    // 曲を保存した後のアーティストの集計が前に失敗していても、ここで音源を解析し直さずに直す。
+    await refreshStaleArtistVocalPitches(this.repository);
     return {
       count: await this.repository.countSounds(),
       failedCount: failures.length,
@@ -181,14 +196,18 @@ class SoundRegistrar {
     }
     /** @type {{action:'inserted'|'updated',sound:Record<string,unknown>}} */
     let soundUpsertResult;
+    let existingSoundRecord;
+    let soundRecordToSave;
     try {
-      const existingSoundRecord = await this.repository.findSoundByHash(soundHash);
-      const soundRecordToSave = await this.buildSoundRecord(filePath, soundHash, soundMetadata, existingSoundRecord);
+      existingSoundRecord = await this.repository.findSoundByHash(soundHash);
+      soundRecordToSave = await this.buildSoundRecord(filePath, soundHash, soundMetadata, existingSoundRecord);
       soundUpsertResult = await this.repository.upsertSound(soundRecordToSave);
     } catch (error) {
       throw new RegistrationFailure('Could not save sound information.', error);
     }
     this.notifyDataChanged();
+    // タグの変更でアーティストが変わった曲は、前のアーティストの歌の高さから外れるため集計し直す。
+    await refreshPreviousArtistVocalPitch(this.repository, existingSoundRecord?.artist_id, soundRecordToSave.artist_id);
     try {
       await this.redis.enqueueAudioProcessing({ file_path: filePath, hash: soundHash });
     } catch (error) {

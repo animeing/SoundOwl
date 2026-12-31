@@ -51,6 +51,9 @@ jobs:
       - name: Check BPM unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:bpm --prefix backend-node
 
+      - name: Check key and vocal pitch unit test coverage (C0 and C1 100%)
+        run: npm run test:coverage:pitch-features --prefix backend-node
+
       - name: Check origin check unit test coverage (C0 and C1 100%)
         run: npm run test:coverage:origin --prefix backend-node
 
@@ -264,6 +267,10 @@ jobs:
       - name: Restore fixture data for BPM registration tests on a newly created database
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
 
+      - name: Verify the schema creates the key and vocal pitch columns
+        run: |
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT GROUP_CONCAT(CONCAT(TABLE_NAME, '.', COLUMN_NAME, ':', COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) ORDER BY TABLE_NAME, COLUMN_NAME SEPARATOR ',') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND ((TABLE_NAME = 'sound_link' AND COLUMN_NAME IN ('music_key', 'vocal_pitch')) OR (TABLE_NAME = 'artist' AND COLUMN_NAME = 'vocal_pitch'))")" = "artist.vocal_pitch:decimal(4,1):YES:NULL,sound_link.music_key:tinyint(4):YES:NULL,sound_link.vocal_pitch:decimal(4,1):YES:NULL"
+
       - name: Verify BPM registration on a newly created database
         env:
           SOUNDOWL_CONTRACT_MODE: fixture
@@ -271,9 +278,9 @@ jobs:
           SOUNDOWL_BPM_DB: new
         run: node --test backend-node/integration/bpm.test.mjs
 
-      - name: Reproduce an existing database whose bpm column the backend adds on startup
+      - name: Reproduce an existing database whose bpm, key and vocal pitch columns the backend adds on startup
         run: |
-          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm"
+          docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -e "ALTER TABLE sound_link DROP COLUMN bpm, DROP COLUMN music_key, DROP COLUMN vocal_pitch; ALTER TABLE artist DROP COLUMN vocal_pitch"
           docker compose restart backend
           for i in {1..60}; do
             if curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null; then
@@ -283,6 +290,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:3000/api/get_setting > /dev/null
           test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT CONCAT(COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sound_link' AND COLUMN_NAME = 'bpm'")" = "decimal(5,1):YES:NULL"
+          test "$(docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound -N -e "SELECT GROUP_CONCAT(CONCAT(TABLE_NAME, '.', COLUMN_NAME, ':', COLUMN_TYPE, ':', IS_NULLABLE, ':', IFNULL(COLUMN_DEFAULT, 'NULL')) ORDER BY TABLE_NAME, COLUMN_NAME SEPARATOR ',') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND ((TABLE_NAME = 'sound_link' AND COLUMN_NAME IN ('music_key', 'vocal_pitch')) OR (TABLE_NAME = 'artist' AND COLUMN_NAME = 'vocal_pitch'))")" = "artist.vocal_pitch:decimal(4,1):YES:NULL,sound_link.music_key:tinyint(4):YES:NULL,sound_link.vocal_pitch:decimal(4,1):YES:NULL"
 
       - name: Restore fixture data for BPM registration tests on the migrated database
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
@@ -297,6 +305,22 @@ jobs:
       - name: Remove BPM fixture songs
         if: always()
         run: rm -f test_scripts/fixtures/music/contract-fixture/bpm-*.wav
+
+      - name: Write key and vocal pitch fixture songs
+        run: node test_scripts/fixtures/pitch_feature_fixture_audio.mjs test_scripts/fixtures/music/contract-fixture
+
+      - name: Restore fixture data for key and vocal pitch registration tests on the migrated database
+        run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql
+
+      - name: Verify key and vocal pitch registration on the migrated database
+        env:
+          SOUNDOWL_CONTRACT_MODE: fixture
+          SOUNDOWL_BASE_URL: http://127.0.0.1:3000
+        run: node --test backend-node/integration/pitch-features.test.mjs
+
+      - name: Remove key and vocal pitch fixture songs
+        if: always()
+        run: rm -f test_scripts/fixtures/music/contract-fixture/pitch-features-*.wav
 
       - name: Restore fixture data for playlist browser-to-database tests
         run: docker compose exec -T db mariadb -h127.0.0.1 -uroot -psound sound < test_scripts/fixtures/backend_contract_seed.sql

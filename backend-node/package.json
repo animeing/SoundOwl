@@ -8,6 +8,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:coverage:bpm": "vitest run --coverage --config vitest.bpm-coverage.config.js",
+    "test:coverage:pitch-features": "vitest run --coverage --config vitest.pitch-features-coverage.config.js",
     "test:coverage:origin": "vitest run --coverage --config vitest.origin-coverage.config.js",
     "test:coverage:exclusion": "vitest run --coverage --config vitest.exclusion-coverage.config.js",
     "test:coverage:body-limit": "vitest run --coverage --config vitest.body-limit-coverage.config.js",

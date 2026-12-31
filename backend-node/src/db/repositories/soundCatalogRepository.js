@@ -247,6 +247,18 @@ class SoundCatalogRepository {
   }
 
   /**
+   * 音源の調と歌の高さを更新する。
+   *
+   * @param {string} soundHash 音源hash。
+   * @param {number} musicKey 調の番号（0〜11 が C〜B の長調、12〜23 が C〜B の短調）。決められなかった曲は -1。
+   * @param {number} vocalPitch 歌の高さ（MIDI の音番号）。決められなかった曲は 0。
+   * @returns {Promise<void>} 更新完了時にresolve。
+   */
+  async updatePitchFeatures(soundHash, musicKey, vocalPitch) {
+    await queryRows(this.db, 'UPDATE sound_link SET music_key = ?, vocal_pitch = ? WHERE sound_hash = ?', [musicKey, vocalPitch, soundHash]);
+  }
+
+  /**
    * BPM が 0（テンポを決められなかった）の曲を取得する。測り直しの対象を選ぶために使う。
    *
    * @param {string|null} [soundHash=null] 1曲に絞る sound_hash。null の時は 0 の曲すべて。
