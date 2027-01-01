@@ -39,7 +39,8 @@ test('estimateOnsetRateAndBrightness: 同じテンポ（1秒に2拍）で、拍�
   const busy = clickTrack({ seconds: 12, sampleRate: RATE, perSecond: 2, subdivisions: 4 });
   const plainRate = (await estimateOnsetRateAndBrightness(plain, RATE)).onsetRate;
   const busyRate = (await estimateOnsetRateAndBrightness(busy, RATE)).onsetRate;
-  assert.ok(busyRate > plainRate * 3, `plain ${plainRate}, busy ${busyRate}`);
+  // null * 3 は 0 になり比べても通ってしまうので、刻まない曲も測れた値であることを見る。
+  assert.ok(Number.isFinite(plainRate) && plainRate > 0 && busyRate > plainRate * 3, `plain ${plainRate}, busy ${busyRate}`);
 });
 
 test('estimateOnsetRateAndBrightness: 1秒に4回弾いてすぐ消える音を、大きく（振幅 0.3）・小さく（その 1/50）録音 → どちらも 4 の ±10% で同じ値', SLOW, async () => {
@@ -54,7 +55,8 @@ test('estimateOnsetRateAndBrightness: 1秒に4回弾いてすぐ消える音を�
 test('estimateOnsetRateAndBrightness: 低い音だけの曲は暗く、雑音（すべての高さが同じ強さ）は明るい', SLOW, async () => {
   const dark = await estimateOnsetRateAndBrightness(lowTone({ seconds: 8, sampleRate: RATE, hz: 220 }), RATE);
   const bright = await estimateOnsetRateAndBrightness(whiteNoise({ seconds: 8, sampleRate: RATE }), RATE);
-  assert.ok(dark.brightness < 0.05, `dark ${dark.brightness}`);
+  // null も `< 0.05` を満たすので、測れた値（0 以上の数）であることも見る。
+  assert.ok(Number.isFinite(dark.brightness) && dark.brightness >= 0 && dark.brightness < 0.05, `dark ${dark.brightness}`);
   // 鳴り続けるだけの音には打撃音が無い（わずかな揺れを数えない）。
   assert.equal(dark.onsetRate, 0);
   // 雑音の振幅は高さによらず同じなので、20 Hz〜11025 Hz のうち 1500 Hz 以上の割合（約 0.86）になる。
