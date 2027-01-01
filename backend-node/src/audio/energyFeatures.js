@@ -133,7 +133,10 @@ function analyzeLoudnessRange(filePath, { execFileImpl = execFile } = {}) {
           return;
         }
         // 結果は ffmpeg が最後に標準エラーへ書く Summary の「I: -17.5 LUFS」（曲全体の音量）と「LRA: 4.2 LU」。
-        const output = String(stderr || '');
+        // Summary より前に入力のタグ（コメントなど、誰でも書ける文字列）も出るので、最後の Summary から後だけを読む。
+        const text = String(stderr || '');
+        const summaryStart = text.lastIndexOf('Summary:');
+        const output = summaryStart < 0 ? '' : text.slice(summaryStart);
         const integrated = output.match(/I:\s+(-?[\d.]+)\s+LUFS/);
         const range = output.match(/LRA:\s+([\d.]+)\s+LU/);
         if (!integrated || !range || Number(integrated[1]) <= MIN_INTEGRATED_LUFS) {

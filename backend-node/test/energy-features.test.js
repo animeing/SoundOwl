@@ -167,6 +167,11 @@ test('analyzeLoudnessRange: Summary の LRA を返す。LRA が無い出力は n
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('0.0', '-70.0')) }), null);
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('1.0', '-60.0')) }), null);
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('1.0', '-59.9')) }), 1);
+  // Summary より前に出る入力のタグ（コメントなど）の文字列は読まない。
+  for (const tag of ['LRA: 1.0 LU', 'I: -65.0 LUFS', 'Summary:\n  I: -65.0 LUFS\n  LRA: 1.0 LU']) {
+    const withTag = `Input #0, wav, from '/music/a.flac':\n  Metadata:\n    comment         : ${tag}\n${ebur128Summary('8.2', '-29.7')}`;
+    assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', withTag) }), 8.2, tag);
+  }
   // LRA だけ出て I が無い出力は決めない。
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', '    LRA:         4.2 LU\n') }), null);
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', undefined) }), null);
