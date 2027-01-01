@@ -5,6 +5,7 @@ import {
   analyzeLoudnessRange,
   countOnsets,
   estimateOnsetRateAndBrightness,
+  parseLoudnessRangeSummary,
 } from '../src/audio/energyFeatures.js';
 import { clickTrack, lowTone, pluckedNotes, whiteNoise } from '../../test_scripts/fixtures/energy_feature_fixture_audio.mjs';
 
@@ -158,6 +159,14 @@ test('analyzeEnergyFeatures: ffmpeg の失敗 → stderr の内容、stderr が�
     }),
     TypeError,
   );
+});
+
+test('parseLoudnessRangeSummary: 最後の Summary の I と LRA だけを読む。Summary が無い・空の出力は null', () => {
+  assert.equal(parseLoudnessRangeSummary(ebur128Summary('6.25')), 6.3);
+  assert.equal(parseLoudnessRangeSummary(`  comment : LRA: 1.0 LU\n${ebur128Summary('8.2')}`), 8.2);
+  assert.equal(parseLoudnessRangeSummary('    I:         -20.0 LUFS\n    LRA:         4.2 LU\n'), null);
+  assert.equal(parseLoudnessRangeSummary(Buffer.from(ebur128Summary('3.0'))), 3);
+  assert.equal(parseLoudnessRangeSummary(undefined), null);
 });
 
 test('analyzeLoudnessRange: Summary の LRA を返す。LRA が無い出力は null、ffmpeg の失敗は stderr かプロセスのエラーで reject する', async () => {

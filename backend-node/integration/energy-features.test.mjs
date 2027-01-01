@@ -86,6 +86,10 @@ test('registration saves the onset rate, loudness range and brightness of each s
       assert.ok(row, `${song.file} is registered`);
       for (const column of ['onset_rate', 'loudness_range', 'brightness']) {
         assert.notEqual(row[column], null, `${song.file}: ${column} is measured`);
+        // 決められなかった印の -1 は、先頭2分が無音の曲の打撃音の数と明るさだけ（下で確かめる）。
+        if (!(song.kind === 'lateStart' && column !== 'loudness_range')) {
+          assert.ok(Number(row[column]) >= 0, `${song.file}: ${column} is a measured value, not -1 (${row[column]})`);
+        }
       }
       values[song.file] = { onsetRate: Number(row.onset_rate), loudnessRange: Number(row.loudness_range), brightness: Number(row.brightness) };
       if (song.state === 'registered') {
@@ -107,9 +111,10 @@ test('registration saves the onset rate, loudness range and brightness of each s
     assert.ok(Math.abs(sparse.onsetRate - 2) <= 0.2, JSON.stringify(sparse));
     assert.ok(Math.abs(busy.onsetRate - 8) <= 0.8, JSON.stringify(busy));
     // 前半を 12 dB 小さくした曲は、音量が一定の曲より音量の幅が大きい。
-    assert.ok(dynamic.loudnessRange >= 8 && sparse.loudnessRange <= 2, JSON.stringify({ dynamic, sparse }));
+    // 「小さいと測れた」と「測れなかった（-1）」を分けるため、下限も見る。
+    assert.ok(dynamic.loudnessRange >= 8 && sparse.loudnessRange >= 0 && sparse.loudnessRange <= 2, JSON.stringify({ dynamic, sparse }));
     // 低い音だけの曲は、雑音の打撃音の曲より暗い。鳴り続けるだけなので打撃音も無い。
-    assert.ok(dark.brightness < 0.05 && sparse.brightness > 0.5, JSON.stringify({ dark, sparse }));
+    assert.ok(dark.brightness >= 0 && dark.brightness < 0.05 && sparse.brightness > 0.5, JSON.stringify({ dark, sparse }));
     assert.equal(dark.onsetRate, 0);
     // 先頭2分が無音の曲は、打撃音の数と明るさは決めない（-1）が、後半に音があるので音量の幅は曲全体で測る。
     assert.deepEqual([lateStart.onsetRate, lateStart.brightness], [-1, -1], JSON.stringify(lateStart));

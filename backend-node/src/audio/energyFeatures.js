@@ -132,21 +132,32 @@ function analyzeLoudnessRange(filePath, { execFileImpl = execFile } = {}) {
           reject(new Error(String(stderr || '').trim() || error.message));
           return;
         }
-        // 結果は ffmpeg が最後に標準エラーへ書く Summary の「I: -17.5 LUFS」（曲全体の音量）と「LRA: 4.2 LU」。
-        // Summary より前に入力のタグ（コメントなど、誰でも書ける文字列）も出るので、最後の Summary から後だけを読む。
-        const text = String(stderr || '');
-        const summaryStart = text.lastIndexOf('Summary:');
-        const output = summaryStart < 0 ? '' : text.slice(summaryStart);
-        const integrated = output.match(/I:\s+(-?[\d.]+)\s+LUFS/);
-        const range = output.match(/LRA:\s+([\d.]+)\s+LU/);
-        if (!integrated || !range || Number(integrated[1]) <= MIN_INTEGRATED_LUFS) {
-          resolve(null);
-          return;
-        }
-        resolve(Math.round(Number(range[1]) * 10) / 10);
+        resolve(parseLoudnessRangeSummary(stderr));
       },
     );
   });
+}
+
+/**
+ * ffmpeg の ebur128 が最後に標準エラーへ書く Summary から、音量の幅を読みます。
+ * Summary の「I: -17.5 LUFS」（曲全体の音量）と「LRA: 4.2 LU」を使います。Summary より前に入力のタグ（コメントなど、
+ * 誰でも書ける文字列）も出るので、最後の Summary から後だけを読みます。
+ * @param {string|Buffer|null|undefined} stderr ffmpeg の標準エラー。
+ * @returns {number|null} 音量の幅（LU、小数第1位まで）。Summary・I・LRA のどれかが無い、または曲全体がほぼ無音（-60 LUFS 以下）なら null。
+ */
+function parseLoudnessRangeSummary(stderr) {
+  const text = String(stderr || '');
+  const summaryStart = text.lastIndexOf('Summary:');
+  if (summaryStart < 0) {
+    return null;
+  }
+  const summary = text.slice(summaryStart);
+  const integrated = summary.match(/I:\s+(-?[\d.]+)\s+LUFS/);
+  const range = summary.match(/LRA:\s+([\d.]+)\s+LU/);
+  if (!integrated || !range || Number(integrated[1]) <= MIN_INTEGRATED_LUFS) {
+    return null;
+  }
+  return Math.round(Number(range[1]) * 10) / 10;
 }
 
 /**
@@ -327,4 +338,5 @@ export {
   analyzeLoudnessRange,
   countOnsets,
   estimateOnsetRateAndBrightness,
+  parseLoudnessRangeSummary,
 };

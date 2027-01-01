@@ -151,27 +151,11 @@ class AudioWorker {
         return { status: 'not_found' };
       }
 
-      if (job.energy_features_only) {
-        // 音量・BPM・調と歌の高さは測り終えているため、音の詰まり具合・勢いの変化・明るさだけを測る。測れなくても列は NULL のまま残り、次の登録で積み直す。
-        const result = await this.measureEnergyFeatures(job);
+      // 登録済みの曲の1項目だけを測るジョブは、測り終えたらここで1回だけ確認する。
+      const measuredOnly = await this.runMeasurementOnlyJob(job, sound);
+      if (measuredOnly) {
         await acknowledge();
-        return result.status === 'saved'
-          ? { status: 'energy_features_updated', onsetRate: result.onsetRate, loudnessRange: result.loudnessRange, brightness: result.brightness }
-          : { status: 'energy_features_failed' };
-      }
-
-      if (job.pitch_features_only) {
-        // 音量と BPM は測り終えているため、調と歌の高さだけを測る。測れなくても列は NULL のまま残り、次の登録で積み直す。
-        const result = await this.measurePitchFeatures(job, sound);
-        await acknowledge();
-        return result.status === 'saved' ? { status: 'pitch_features_updated', musicKey: result.musicKey, vocalPitch: result.vocalPitch } : { status: 'pitch_features_failed' };
-      }
-
-      if (job.bpm_only) {
-        // 音量は登録時に測り終えているため、BPM だけを測る。測れなくても列は NULL のまま残り、次の登録で積み直す。
-        const result = await this.measureBpm(job);
-        await acknowledge();
-        return result.status === 'saved' ? { status: 'bpm_updated', bpm: result.bpm } : { status: 'bpm_failed' };
+        return measuredOnly;
       }
 
       let loudness;
@@ -215,6 +199,34 @@ class AudioWorker {
     } finally {
       release();
     }
+  }
+
+  /**
+   * 登録済みの曲の1項目だけを測るジョブ（bpm_only・pitch_features_only・energy_features_only）なら、その項目を測って結果を返します。
+   * 音量などほかの項目は測り直しません。測れなくても列は NULL のまま残り、次の全体登録で積み直されます。
+   * 印が複数付いたジョブは、下の順で最初の印の項目だけを測ります（今までの判定の順と同じ）。
+   * @param {AudioAnalysisJob} job 解析ジョブ。
+   * @param {{artist_id?:string|null}} sound ジョブの曲の sound_link の行。
+   * @returns {Promise<Record<string, unknown>|null>} 呼び出し元が返す結果。通常のジョブ（印なし）は null。
+   */
+  async runMeasurementOnlyJob(job, sound) {
+    if (job.energy_features_only) {
+      const result = await this.measureEnergyFeatures(job);
+      return result.status === 'saved'
+        ? { status: 'energy_features_updated', onsetRate: result.onsetRate, loudnessRange: result.loudnessRange, brightness: result.brightness }
+        : { status: 'energy_features_failed' };
+    }
+    if (job.pitch_features_only) {
+      const result = await this.measurePitchFeatures(job, sound);
+      return result.status === 'saved'
+        ? { status: 'pitch_features_updated', musicKey: result.musicKey, vocalPitch: result.vocalPitch }
+        : { status: 'pitch_features_failed' };
+    }
+    if (job.bpm_only) {
+      const result = await this.measureBpm(job);
+      return result.status === 'saved' ? { status: 'bpm_updated', bpm: result.bpm } : { status: 'bpm_failed' };
+    }
+    return null;
   }
 
   /**
