@@ -46,6 +46,8 @@ const ONSET_LAG_FRAMES = 2;
 // 打撃音として数える山は、前後 PEAK_RADIUS_FRAMES（約 58 ミリ秒）の中で最も強く、前後 AVERAGE_RADIUS_FRAMES（約 105 ミリ秒）の平均より、
 // 曲全体の増え方の上位 5% の値の THRESHOLD_RATIO 倍（MIN_THRESHOLD 以上）強い瞬間。山と山の間は PEAK_RADIUS_FRAMES より空く。
 // 値は、音の鳴り始めの時刻の注釈がある GuitarSet 360 曲で、注釈の数との順位相関が最も高くなる組み合わせを選んだ（音の大きさをそろえた後で 0.73）。
+// ドラムを含む全楽器の曲（Slakh2100 の151曲、MIDI の音の数が正解）でも順位相関 0.72。ただし音が重なる分、実際より少なく数え、
+// 1秒に7回以上鳴る曲では約半分になる。THRESHOLD_RATIO を下げると実際の数に近づくが順位相関が下がる（0.2 で 0.68）ため、曲どうしの順番を優先した。
 const PEAK_RADIUS_FRAMES = 5;
 const AVERAGE_RADIUS_FRAMES = 9;
 const THRESHOLD_PERCENTILE = 0.95;
