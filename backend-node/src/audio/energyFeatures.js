@@ -18,9 +18,12 @@ const MAX_ANALYSIS_SECONDS = 120;
 const BYTES_PER_SAMPLE = 4;
 // ffmpeg の出力を受け取る上限は、指定した長さの PCM に余裕として 1.5 倍を掛けた大きさ（bpm.js と同じ）。
 const MAX_PCM_BYTES = Math.ceil(MAX_ANALYSIS_SECONDS * ANALYSIS_SAMPLE_RATE * BYTES_PER_SAMPLE * 1.5);
-// これより短い音源（効果音など）・ほぼ無音（-60 dBFS 相当）の音源では、どの値も決めない（bpm.js と同じ）。
+// これより短い音源（効果音など）はどの値も、先頭2分がほぼ無音（-60 dBFS 相当）の音源は打撃音の数と明るさを決めない（bpm.js と同じ）。
 const MIN_ANALYSIS_SECONDS = 6;
 const MIN_RMS = 0.001;
+// 曲全体の音量（EBU R128 の積分ラウドネス）がこれ以下の曲は、ほぼ無音として音量の幅を決めない（MIN_RMS の -60 dBFS に合わせる）。
+// ffmpeg は無音の曲に -70.0 LUFS と LRA 0.0 を出すため、そのままでは「幅 0」として保存してしまう。
+const MIN_INTEGRATED_LUFS = -60;
 // 打撃音を探す前に、曲の音の大きさ（RMS）をこの値（約 -30 dBFS）にそろえる。対数振幅の増え方は音の大きさで変わるため、
 // そろえないと同じ曲でも小さく録音した方が少なく数える（讃美歌で -10 dB ごとに約1割減った）。
 // 値は GuitarSet 360 曲で 0.1・0.05・0.03 を比べ、順位相関の最も高い 0.03 にした（0.701・0.715・0.729。そろえない時は 0.718）。
@@ -66,17 +69,19 @@ const MIN_AUDIBLE_HZ = 20;
 
 /**
  * ffmpeg で音源の先頭最大2分を 22050 Hz モノラルにして打撃音の数と明るさを求め、続けて曲全体の音量の幅を求めます。
- * 先頭が短すぎる・無音の音源では、音量の幅も測らずにすべて null を返します。
+ * 6秒未満の音源は、音量の幅も測らずにすべて null を返します。先頭2分が無音でも、音量の幅は曲全体で測ります
+ * （長い無音の後に演奏が始まる曲では、打撃音の数と明るさだけが null になる）。
  * @param {string} filePath 解析対象の音声ファイルパス。
  * @param {{execFileImpl?: typeof import('node:child_process').execFile}} [options] ffmpeg 実行関数を差し替えるためのオプション。
  * @returns {Promise<EnergyFeatures>} 音の詰まり具合・勢いの変化・明るさ。ffmpeg が音声を読めない場合は reject します。
  */
 async function analyzeEnergyFeatures(filePath, { execFileImpl = execFile } = {}) {
   const samples = await decodeMono(filePath, execFileImpl);
-  const { onsetRate, brightness } = await estimateOnsetRateAndBrightness(samples, ANALYSIS_SAMPLE_RATE);
-  if (onsetRate === null) {
+  // 先頭2分が6秒より短いなら、曲全体も6秒より短い。
+  if (samples.length < ANALYSIS_SAMPLE_RATE * MIN_ANALYSIS_SECONDS) {
     return { onsetRate: null, loudnessRange: null, brightness: null };
   }
+  const { onsetRate, brightness } = await estimateOnsetRateAndBrightness(samples, ANALYSIS_SAMPLE_RATE);
   return { onsetRate, loudnessRange: await analyzeLoudnessRange(filePath, { execFileImpl }), brightness };
 }
 
@@ -113,7 +118,8 @@ function decodeMono(filePath, execFileImpl) {
  * 3秒ずつの音量の並びから、ほぼ無音の所と特に静かな所を除き、静かな側 10% と大きな側 5% を外した幅です。
  * @param {string} filePath 音声ファイルのパス。
  * @param {{execFileImpl?: typeof import('node:child_process').execFile}} [options] ffmpeg 実行関数を差し替えるためのオプション。
- * @returns {Promise<number|null>} 音量の幅（LU、小数第1位まで）。ffmpeg の出力に値が無ければ null。ffmpeg が失敗した場合は reject します。
+ * @returns {Promise<number|null>} 音量の幅（LU、小数第1位まで）。曲全体がほぼ無音（-60 LUFS 以下）、または ffmpeg の出力に値が無ければ null。
+ * ffmpeg が失敗した場合は reject します。
  */
 function analyzeLoudnessRange(filePath, { execFileImpl = execFile } = {}) {
   return new Promise((resolve, reject) => {
@@ -126,9 +132,15 @@ function analyzeLoudnessRange(filePath, { execFileImpl = execFile } = {}) {
           reject(new Error(String(stderr || '').trim() || error.message));
           return;
         }
-        // 結果は ffmpeg が最後に標準エラーへ書く Summary の「LRA: 4.2 LU」。
-        const match = String(stderr || '').match(/LRA:\s+([\d.]+)\s+LU/);
-        resolve(match ? Math.round(Number(match[1]) * 10) / 10 : null);
+        // 結果は ffmpeg が最後に標準エラーへ書く Summary の「I: -17.5 LUFS」（曲全体の音量）と「LRA: 4.2 LU」。
+        const output = String(stderr || '');
+        const integrated = output.match(/I:\s+(-?[\d.]+)\s+LUFS/);
+        const range = output.match(/LRA:\s+([\d.]+)\s+LU/);
+        if (!integrated || !range || Number(integrated[1]) <= MIN_INTEGRATED_LUFS) {
+          resolve(null);
+          return;
+        }
+        resolve(Math.round(Number(range[1]) * 10) / 10);
       },
     );
   });

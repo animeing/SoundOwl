@@ -20,8 +20,8 @@ function monoBuffer(samples) {
 }
 
 /** ffmpeg の ebur128 が標準エラーに書く Summary（ffmpeg 6.1 で確かめた形）。 */
-function ebur128Summary(lra) {
-  return `[Parsed_ebur128_0 @ 0x5578] Summary:\n\n  Integrated loudness:\n    I:         -17.5 LUFS\n    Threshold: -27.5 LUFS\n\n`
+function ebur128Summary(lra, integrated = '-17.5') {
+  return `[Parsed_ebur128_0 @ 0x5578] Summary:\n\n  Integrated loudness:\n    I:         ${integrated} LUFS\n    Threshold: -27.5 LUFS\n\n`
     + `  Loudness range:\n    LRA:        ${lra} LU\n    Threshold: -37.5 LUFS\n    LRA low:   -19.6 LUFS\n    LRA high:  -15.4 LUFS\n`;
 }
 
@@ -123,6 +123,22 @@ test('analyzeEnergyFeatures: 短すぎる音源 → 音量の幅を測らずに�
   assert.equal(calls, 1);
 });
 
+test('analyzeEnergyFeatures: 先頭2分が無音で、後半に音がある曲 → 打撃音の数と明るさは null、音量の幅は曲全体で測る', async () => {
+  const calls = [];
+  const result = await analyzeEnergyFeatures('/music/late-start.flac', {
+    execFileImpl(command, args, options, callback) {
+      calls.push(args);
+      if (args.includes('ebur128=framelog=quiet')) {
+        callback(null, '', ebur128Summary('8.2', '-29.7'));
+      } else {
+        callback(null, monoBuffer(new Float32Array(RATE * 120)), Buffer.alloc(0));
+      }
+    },
+  });
+  assert.deepEqual(result, { onsetRate: null, loudnessRange: 8.2, brightness: null });
+  assert.equal(calls.length, 2);
+});
+
 test('analyzeEnergyFeatures: ffmpeg の失敗 → stderr の内容、stderr が空ならプロセスのエラー、Buffer でない出力は TypeError で reject する', async () => {
   await assert.rejects(
     analyzeEnergyFeatures('/music/broken.mp3', {
@@ -147,6 +163,12 @@ test('analyzeEnergyFeatures: ffmpeg の失敗 → stderr の内容、stderr が�
 test('analyzeLoudnessRange: Summary の LRA を返す。LRA が無い出力は null、ffmpeg の失敗は stderr かプロセスのエラーで reject する', async () => {
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('12.3')) }), 12.3);
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', 'no summary') }), null);
+  // 曲全体がほぼ無音（ffmpeg は -70.0 LUFS と LRA 0.0 を出す）→ 幅 0 ではなく決めない。-60 LUFS ちょうども無音とみなす。
+  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('0.0', '-70.0')) }), null);
+  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('1.0', '-60.0')) }), null);
+  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', ebur128Summary('1.0', '-59.9')) }), 1);
+  // LRA だけ出て I が無い出力は決めない。
+  assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', '    LRA:         4.2 LU\n') }), null);
   assert.equal(await analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(null, '', undefined) }), null);
   await assert.rejects(
     analyzeLoudnessRange('/music/a.flac', { execFileImpl: (command, args, options, callback) => callback(new Error('exit 1'), '', 'Invalid data found\n') }),

@@ -48,7 +48,7 @@ test('play count and history commit on the same connection in order', async () =
   assert.equal(pool.query.mock.calls.length, 0);
   assert.deepEqual(operations, [
     ['begin'],
-    ['update', ['2026-10-28 12:34:56', 'sound-a']],
+    ['update', ['2026-10-28 12:34:56', '2026-10-28 12:34:56', 'sound-a']],
     ['insert', ['sound-a', '2026-10-28 12:34:56']],
     ['commit'],
     ['release'],
@@ -62,7 +62,7 @@ test('the sound played to the end just before is written into the same history r
 
   assert.deepEqual(operations, [
     ['begin'],
-    ['update', ['2026-12-30 09:00:00', 'sound-b']],
+    ['update', ['2026-12-30 09:00:00', '2026-12-30 09:00:00', 'sound-b']],
     ['select', ['sound-a']],
     ['insert', ['sound-b', '2026-12-30 09:00:00', 'sound-a']],
     ['commit'],
@@ -77,7 +77,8 @@ test('play count and history: the update also sets last_play_date to the same ti
   const query = connection.query.bind(connection);
   connection.query = async (sql, params) => { sqls.push(sql); return query(sql, params); };
   await new SoundCatalogRepository(pool).incrementPlayCount('sound-a', new Date(2027, 0, 1, 8, 0, 0));
-  assert.equal(sqls[0], 'UPDATE sound_link SET play_count = play_count + 1, last_play_date = ? WHERE sound_hash = ?');
+  // 回数は毎回増やし、日時は NULL か今回より古い時だけ今回の日時にする（重なった再生の通知で古い方へ戻さない）。
+  assert.equal(sqls[0].replace(/\s+/g, ' '), 'UPDATE sound_link SET play_count = play_count + 1, last_play_date = IF(last_play_date IS NULL OR last_play_date < ?, ?, last_play_date) WHERE sound_hash = ?');
 });
 
 test('play count and history: a database without last_play_date (column could not be added) still counts the play without the date', async () => {
@@ -97,7 +98,7 @@ test('play count and history: a database without last_play_date (column could no
   await new SoundCatalogRepository(pool).incrementPlayCount('sound-a', new Date(2027, 0, 1, 8, 0, 0));
   assert.deepEqual(operations, [
     ['begin'],
-    ['update-with-date', ['2027-01-01 08:00:00', 'sound-a']],
+    ['update-with-date', ['2027-01-01 08:00:00', '2027-01-01 08:00:00', 'sound-a']],
     ['update', ['sound-a']],
     ['insert', ['sound-a', '2027-01-01 08:00:00']],
     ['commit'],

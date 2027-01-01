@@ -3,7 +3,10 @@ import { insertPlayHistory } from './playHistoryWriter.js';
 
 const ER_BAD_FIELD_ERROR = 1054;
 const INCREMENT_PLAY_COUNT = 'UPDATE sound_link SET play_count = play_count + 1 WHERE sound_hash = ?';
-const INCREMENT_PLAY_COUNT_WITH_DATE = 'UPDATE sound_link SET play_count = play_count + 1, last_play_date = ? WHERE sound_hash = ?';
+// 最後に再生した日時は、今より新しい日時が入っていれば変えない。同じ曲の再生の通知が重なり、先に日時を決めた方の
+// UPDATE が後から届いた時に、日時を古い方へ戻さないため（再生回数は毎回増やす）。
+const INCREMENT_PLAY_COUNT_WITH_DATE = `UPDATE sound_link SET play_count = play_count + 1,
+  last_play_date = IF(last_play_date IS NULL OR last_play_date < ?, ?, last_play_date) WHERE sound_hash = ?`;
 
 /**
  * sound_linkを中心に、音源の検索・詳細・登録更新・再生回数・音量解析値を扱うDAO。
@@ -312,7 +315,7 @@ function mapSoundRows(rows) {
 }
 
 /**
- * 再生回数を1増やし、最後に再生した日時（last_play_date）を再生履歴と同じ日時にします。
+ * 再生回数を1増やし、最後に再生した日時（last_play_date）を再生履歴と同じ日時にします（入っている日時の方が新しければ変えません）。
  * last_play_date 列を足せなかった DB（権限不足など）では、今までどおり再生回数だけを増やします。
  * 再生回数と履歴を失わないためで、最後に再生した日時が残らないだけになります。
  * @param {{query:(sql:string,params:Array<string>)=>Promise<[{affectedRows:number}, unknown]>}} connection 履歴と同じトランザクションの接続。
@@ -323,7 +326,7 @@ function mapSoundRows(rows) {
  */
 async function incrementPlayCountAndDate(connection, soundHash, playDate) {
   try {
-    const [result] = await connection.query(INCREMENT_PLAY_COUNT_WITH_DATE, [playDate, soundHash]);
+    const [result] = await connection.query(INCREMENT_PLAY_COUNT_WITH_DATE, [playDate, playDate, soundHash]);
     return result;
   } catch (error) {
     if (error?.errno !== ER_BAD_FIELD_ERROR) {

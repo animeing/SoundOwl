@@ -102,6 +102,7 @@ test('registration saves the onset rate, loudness range and brightness of each s
     const busy = values['energy-features-busy.wav'];
     const dynamic = values['energy-features-dynamic.wav'];
     const dark = values['energy-features-dark.wav'];
+    const lateStart = values['energy-features-late-start.wav'];
     // 1秒に2回の打撃音は約2、同じテンポで拍の間を4つに刻む曲は約8。
     assert.ok(Math.abs(sparse.onsetRate - 2) <= 0.2, JSON.stringify(sparse));
     assert.ok(Math.abs(busy.onsetRate - 8) <= 0.8, JSON.stringify(busy));
@@ -110,6 +111,9 @@ test('registration saves the onset rate, loudness range and brightness of each s
     // 低い音だけの曲は、雑音の打撃音の曲より暗い。鳴り続けるだけなので打撃音も無い。
     assert.ok(dark.brightness < 0.05 && sparse.brightness > 0.5, JSON.stringify({ dark, sparse }));
     assert.equal(dark.onsetRate, 0);
+    // 先頭2分が無音の曲は、打撃音の数と明るさは決めない（-1）が、後半に音があるので音量の幅は曲全体で測る。
+    assert.deepEqual([lateStart.onsetRate, lateStart.brightness], [-1, -1], JSON.stringify(lateStart));
+    assert.ok(lateStart.loudnessRange >= 0, JSON.stringify(lateStart));
 
     // シードの曲（登録済み・未計測の1秒の単音）は、短すぎて決められないため -1 が入る。
     const [seeded] = await pool.query(
@@ -122,15 +126,18 @@ test('registration saves the onset rate, loudness range and brightness of each s
 
     // 再生すると、再生回数と同じトランザクションで、再生履歴と同じ日時が last_play_date に入る。
     const playedHash = soundHash(fixturePath(ENERGY_FEATURE_FIXTURE_SONGS[0]));
-    const playedAt = new Date(2026, 11, 31, 21, 30, 15);
-    await new SoundCatalogRepository(pool).incrementPlayCount(playedHash, playedAt);
+    const repository = new SoundCatalogRepository(pool);
+    await repository.incrementPlayCount(playedHash, new Date(2026, 11, 31, 21, 30, 15));
+    // 同じ曲の再生の通知が重なり、先に日時を決めた古い方が後から届いても、日時は新しい方のまま（回数と履歴は両方残る）。
+    await repository.incrementPlayCount(playedHash, new Date(2026, 11, 31, 21, 30, 14));
     const [[played]] = await pool.query(
       `SELECT DATE_FORMAT(s.last_play_date, '%Y-%m-%d %H:%i:%s') AS last_play_date, s.play_count,
-        (SELECT DATE_FORMAT(MAX(h.play_date), '%Y-%m-%d %H:%i:%s') FROM sound_play_history h WHERE h.sound_hash = s.sound_hash) AS history_date
+        (SELECT DATE_FORMAT(MAX(h.play_date), '%Y-%m-%d %H:%i:%s') FROM sound_play_history h WHERE h.sound_hash = s.sound_hash) AS history_date,
+        (SELECT COUNT(*) FROM sound_play_history h WHERE h.sound_hash = s.sound_hash) AS history_count
        FROM sound_link s WHERE s.sound_hash = ?`,
       [playedHash],
     );
-    assert.deepEqual(played, { last_play_date: '2026-12-31 21:30:15', play_count: 1, history_date: '2026-12-31 21:30:15' });
+    assert.deepEqual(played, { last_play_date: '2026-12-31 21:30:15', play_count: 2, history_date: '2026-12-31 21:30:15', history_count: 2 });
   } finally {
     await redis.quit();
     await pool.end();

@@ -110,6 +110,8 @@ const ENERGY_FEATURE_FIXTURE_SONGS = Object.freeze([
   { file: 'energy-features-busy.wav', state: 'new', kind: 'clicks', perSecond: 2, subdivisions: 4 },
   { file: 'energy-features-dynamic.wav', state: 'registered', kind: 'quietThenLoud', perSecond: 4 },
   { file: 'energy-features-dark.wav', state: 'registered', kind: 'lowTone', hz: 110 },
+  // 先頭2分が無音で、その後に打撃音が鳴る曲。打撃音の数と明るさは決めず、音量の幅は曲全体で測る。
+  { file: 'energy-features-late-start.wav', state: 'new', kind: 'lateStart', perSecond: 4, silentSeconds: 130, seconds: 150 },
 ]);
 const FIXTURE_SECONDS = 30;
 const FIXTURE_SAMPLE_RATE = 22050;
@@ -120,7 +122,12 @@ const FIXTURE_SAMPLE_RATE = 22050;
  * @returns {Float32Array} モノラルのサンプル列。
  */
 function energyFeatureFixtureSamples(song) {
-  const options = { seconds: FIXTURE_SECONDS, sampleRate: FIXTURE_SAMPLE_RATE };
+  const options = { seconds: song.seconds ?? FIXTURE_SECONDS, sampleRate: FIXTURE_SAMPLE_RATE };
+  if (song.kind === 'lateStart') {
+    const samples = new Float32Array(Math.round(options.seconds * FIXTURE_SAMPLE_RATE));
+    samples.set(clickTrack({ ...options, seconds: options.seconds - song.silentSeconds, perSecond: song.perSecond }), song.silentSeconds * FIXTURE_SAMPLE_RATE);
+    return samples;
+  }
   if (song.kind === 'clicks') return clickTrack({ ...options, perSecond: song.perSecond, subdivisions: song.subdivisions });
   if (song.kind === 'quietThenLoud') return quietThenLoud({ ...options, perSecond: song.perSecond });
   return lowTone({ ...options, hz: song.hz });
