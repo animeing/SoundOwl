@@ -1,0 +1,146 @@
+{
+  "title": "曲の音の詰まり具合・勢いの変化・明るさを Step2 で測って保存し、曲を最後に再生した日時を持たせる",
+  "purpose": "AGENTS.md が要求する改善判断と完了判定の記録。利用者の依頼（次の曲のおすすめの特徴量として、音の詰まり具合＝1秒あたりの打撃音の数、勢いの変化＝音量の上がり下がりの大きさ、明るさ＝高い音の多さ、最後に再生した日を足す）をどう実装したかを残す。学習済みのモデルは使わない（利用者の方針）。実行時には読み込まない。",
+  "baseline": "main / a2b8e31",
+  "concern": "次に再生する曲のおすすめを特徴量から出す機能を利用者が実装中で、DB にある特徴量は BPM・調・歌の高さと、続けて再生した曲の記録（#603）だけ。同じ BPM でも忙しさの違う曲、静かな曲と盛り上がる曲、こもった曲と派手な曲を分ける値が無い。最近聞いた曲を出し過ぎないための最後に再生した日時は、1年で消える再生履歴からしか分からない。",
+  "existing": {
+    "behavior": "Step2（AudioWorker）は音量→BPM→調と歌の高さを測る。BPM・調・歌の高さは付加情報で、測れなくても登録・音量の結果は失敗にしない。全体登録は、登録済みで未計測（NULL）の曲に、その値だけを測るジョブ（bpm_only・pitch_features_only）を積む。列は起動時に ensureColumn で既存の DB へ足す。再生は incrementPlayCount が同じトランザクションで play_count を増やし sound_play_history に1行足す。履歴は DB のイベントで1年より古い行を消す。ジャンルは sound_link.genre（タグの1つ目、再登録で更新）、発売年は album.year（アルバムを作る時のタグ）に既に保存している。",
+    "reason_checked": "audioWorker.js、bpmMeasurement.js・pitchFeatureMeasurement.js、soundRegistrar.js（registerDirectory）、bpm.js・pitchFeatures.js・stereoPcm.js・spectrum.js（ffmpeg の呼び方・処理の譲り方）、ffmpeg.js（volumedetect）、soundLinkColumns.js・ensureColumn.js、soundCatalogRepository.js（incrementPlayCount・upsertSound）、playHistoryWriter.js（列の無い DB で書き直す作り）、common.js（API に出す列）、metadata.js（genre・year）、server.js の maintainDatabase と AudioWorker の組み立て、schema SQL、backend-contract.yml と integration/pitch-features.test.mjs、docs/improvement-decisions/pitch-features.json・sound-bpm.json を確認した。",
+    "intent": "付加情報は NULL（未計測）と決められない印を分け、毎回の登録で測り直さない（sound-bpm.json・pitch-features.json）。列を足せない DB でも再生・登録は続ける（playHistoryWriter.js の previous_sound_hash と同じ考え）。利用者は学習済みのモデルを使わない方を選んでいる。一度しか使わない列や版管理は足さない。"
+  },
+  "keep_current": "現状のままなら Step2 の時間と DB の列は増えない。代わりに、おすすめは BPM・調・歌の高さ・続けて再生した曲だけで選ぶことになり、同じ BPM の曲の忙しさや曲の雰囲気（静か・派手）を区別できない。最後に再生した日時は再生履歴の MAX で求めることになり、1年より前に聞いた曲は分からない。",
+  "scenarios": {
+    "used": {
+      "current": "3つの値と最後に再生した日時は保存されない。",
+      "proposed": "Step2 で調と歌の高さに続けて、ffmpeg で先頭最大2分を 22050 Hz モノラルにし、打撃音（30 Hz から半音ずつの帯の対数振幅の増え方 SuperFlux の山）の1秒あたりの数を sound_link.onset_rate に、振幅のうち 1500 Hz 以上の割合を brightness に保存する。続けて ffmpeg の ebur128 で曲全体のラウドネスレンジ（EBU R128 の LRA、LU）を測り loudness_range に保存する。再生するたびに、再生回数と同じ UPDATE で last_play_date に再生履歴と同じ日時を入れる。",
+      "tradeoff": "打撃音の数は、鳴り始めの注釈がある GuitarSet 360曲で注釈の数との順位相関 0.73、中央値の比 1.03、±20% 以内 255曲。録音の大きさでは値が変わらない（曲の RMS をそろえてから数える）。ドラムを含む全楽器の正解付きの151曲（Slakh2100）でも順位相関 0.72 だが、音が重なる分少なく数え、1秒7回以上の曲では約半分になる。LRA は曲の音量より 20 LU 以上静かな所を数えない決まりのため、ほぼ無音のイントロは幅に入らない。明るさは正解付きのデータが無く、1000 Hz の低域通過をかけると70曲すべてで下がることだけを確かめた。"
+    },
+    "unused": {
+      "current": "おすすめを使わない利用者にも、Step2 で BPM・調・歌の高さは測られる。",
+      "proposed": "おすすめを使わなくても Step2 で3つの値を測る。4分の 44.1 kHz ステレオ FLAC で手元約 1.0 秒（うち ebur128 が約 0.5 秒）、メモリは PCM が約 10.6 MB。256 フレームごとに処理を譲るため HTTP と WebSocket の応答は止めない。再生時の UPDATE は同じ文に列が1つ増えるだけ。",
+      "tradeoff": "1曲の Step2 が、FLAC で約1秒、MP3 で約2秒長くなる（調と歌の高さの計測と同じくらい）。1万曲の既存のライブラリでは、初回の測り終わりまで約3〜5時間増える。API の応答と画面は変わらない（値は DB にだけ保存し、API には出さない）。"
+    },
+    "first": {
+      "current": "既存の DB には列が無い。",
+      "proposed": "起動時に sound_link に onset_rate・loudness_range・brightness・last_play_date を NULL 既定で足す。last_play_date は足した時だけ、残っている再生履歴の曲ごとの最後の日時を入れる。次の全体登録で、onset_rate が NULL の登録済みの曲に3つの値だけを測るジョブ（energy_features_only）を積む。音量・BPM・調と歌の高さは測り直さない。",
+      "tradeoff": "1年より前に聞いて、それ以後聞いていない曲は last_play_date が NULL のまま（履歴が消えているため）。BPM・調・3つの値がどれも未計測の古い曲は、音源を3回読み込む（ジョブ印をまとめる変更は、既に積まれたジョブとの互換を含むため別にする）。"
+    },
+    "reuse": {
+      "current": "全体登録では、計測済みの曲は測り直さない。",
+      "proposed": "onset_rate が NULL の曲だけを測る。決められなかった値は -1 を保存し（6秒未満の曲は3つとも、先頭2分がほぼ無音の曲は打撃音の数と明るさ、曲全体がほぼ無音の曲は音量の幅）、毎回の登録で測り直さない。打撃音の無い持続音は 0（測った値）。個別の再登録は今までどおり Step2 を通すので3つの値も測り直す。last_play_date は起動のたびに数え直さない。",
+      "tradeoff": "測り直しの手段は再登録だけ（画面のボタンは作らない）。"
+    },
+    "failure": {
+      "current": "BPM・調・歌の高さの解析・保存の失敗はログに出すだけ。",
+      "proposed": "同じ。解析（ffmpeg が読めない音源など）・保存に失敗したらログに出して列は NULL のまま残し、次の全体登録で積み直す。登録失敗の記録と音量の結果には影響させない。last_play_date の列が無い DB（足せなかった DB）では、UPDATE が列の無いエラー（1054）になった時だけ今までの UPDATE で再生回数を数え直し、再生の記録を失わない。履歴を入れるのに失敗した時はログに出し、列は残る。",
+      "tradeoff": "ffmpeg で読めない音源は全体登録のたびに3つの値のジョブが積まれ、失敗する（BPM と同じ）。履歴を入れるのに失敗した DB では、次に再生するまで last_play_date が NULL。"
+    },
+    "concurrent": {
+      "current": "解析ワーカーは1つで、キューのジョブを1件ずつ処理する。再生の記録は1つのトランザクション。",
+      "proposed": "3つの値のジョブも同じキューで1件ずつ処理する。last_play_date は再生回数と同じ UPDATE で書き、入っている日時の方が新しければ変えない。起動時の履歴の取り込みも、列の値の方が新しい曲（取り込み中に再生された曲）を書き換えない。",
+      "tradeoff": "同じ曲を2台でほぼ同時に再生し、先に日時を決めた方の UPDATE が後から届いても、last_play_date は新しい方の日時のまま（再生回数と履歴は両方残る）。"
+    }
+  },
+  "costs": "解析の処理（src/audio/energyFeatures.js）、計測ジョブの処理（src/services/energyFeatureMeasurement.js）、sound_link の4列と起動時の列の追加・履歴の取り込み、repository の1関数と再生回数の UPDATE の変更、Step2 の約1〜2秒/曲、単体テスト6ファイル（網羅率のゲート test:coverage:energy-features）、結合試験（integration/energy-features.test.mjs）と合成の試験用音源。API と画面は増やさない。",
+  "decision": "adopt",
+  "performance_claim": false,
+  "rationale": "利用者の依頼どおり、学習済みのモデルを使わずに3つの値を測り、最後に再生した日時を持たせる。どれも一致を見る値ではなく、近い・遠いを比べる値としておすすめで使う前提。打撃音の数え方は、注釈付きの公開データで調べた中で順位相関の最も高い作りにした。音量の幅は、独自の計算より決まった定義（EBU R128 の LRA）を ffmpeg で測る方が説明しやすく、曲の後半の盛り上がりも入る。",
+  "comparison_result": "単体テストで、1秒に2・4・8回の打撃音が ±10% に入ること、同じテンポで刻む曲が刻まない曲の3倍より多いこと、持続音の打撃音が 0、低い音が暗く雑音が明るいこと、短い・無音の音源が null、ジョブ・保存・列の追加・履歴の取り込み・列の無い DB での再生の各分岐を確かめる。結合試験で、起動時に列を足した DB に新しい曲・登録済みの曲の3つの値が入り、登録済みの曲の音量・BPM・調・歌の高さは変わらず、1秒のシードは -1、再生した曲の last_play_date が再生履歴と同じ日時になることを確かめる。CI で、作り直した DB の列の定義と、列を足した時の履歴の取り込みも確かめる。 利用者の確認依頼（01-02）で、実際の曲（GTZAN 1000曲・JamendoLyrics 79曲）と、ドラムを含む全楽器の正解付きの151曲（Slakh2100）でも測り、打撃音の数の順位相関 0.72、音の詰まった曲ほど少なく数えることを確かめた。",
+  "unresolved": [],
+  "next_check": "完了の照合は completion に記録する。利用者がおすすめで使い、値が曲の印象と合わない曲が出たら、その曲を教えてもらって測り方を見直す。",
+  "evidence": [
+    {
+      "kind": "measurement",
+      "reference": "GuitarSet（zenodo 3371780、CC BY 4.0、annotation.zip の note_midi、50 ミリ秒以内の鳴り始めを1つにまとめた数）と、共有フォルダ soundowl-bpm-eval/data/guitarset の音源（11025 Hz モノラル）360曲",
+      "finding": "採用した作り（曲の RMS を 0.03 にそろえ、半音の帯の SuperFlux、前後5フレームの山、前後9フレームの平均＋上位5%の値×0.3）で、注釈の1秒あたりの数との順位相関 0.729、ピアソン 0.707、推定÷注釈の中央値 1.03、±20% 以内 255曲。音の大きさをそろえない時は 0.718・252曲、そろえる値 0.1・0.05 では 0.701・0.715。最初に試した作り（全周波数のフラックス、全体平均×0.5 の閾値）は順位相関 0.475・中央値の比 1.53。曲名のテンポと注釈の数の順位相関は 0.155 で、BPM とは別の情報。同じテイクの伴奏とソロで注釈の数が20%以上違う101組のうち、多い・少ないの順が合ったのは88組。閾値などの組み合わせ（約900通り）とそろえる値は同じ360曲で選んだため、他の録音では下がりうる。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "共有フォルダ soundowl-bpm-eval/data のカンドンベ・讃美歌・GuitarSet から70曲（6曲に1曲）",
+      "finding": "明るさは、1000 Hz の低域通過（2回）をかけると70曲すべてで下がった。振幅の2乗で割合を取ると多くの曲が 0.01〜0.13 に固まるため、振幅で取る（同じ曲で 0.07〜0.39）。最小の閾値 2 は、評価した録音の上位5%の値の0.3倍（音の大きさをそろえた後で 3.0 以上）より小さく、結果を変えない（合成の持続音では上位5%が 0.1 ほどで、わずかな揺れを数えていた）。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "共有フォルダ soundowl-bpm-eval/data のカンドンベ3曲・讃美歌2曲・GuitarSet 9曲を 0・-10・-20・-30 dB で",
+      "finding": "2回目の自己レビュー（01-01）で、音の大きさをそろえる前は、讃美歌の打撃音の数が -10 dB ごとに約1割減った（2.37→2.13→1.94→1.73）。そろえた後は、どの曲も 4通りで同じ値（-30 dB で -60 dBFS を下回る曲は null）。明るさは前後とも変わらない。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "手元（ffmpeg 6.1.1、Node 22）で、4分の 44.1 kHz ステレオ FLAC を3回",
+      "finding": "analyzeEnergyFeatures は約 1.03〜1.05 秒、うち ebur128 が約 0.48〜0.50 秒。"
+    },
+    {
+      "kind": "code",
+      "reference": "backend-node/src/services/pitchFeatureMeasurement.js・audioWorker.js・soundRegistrar.js・db/repositories/playHistoryWriter.js",
+      "finding": "調と歌の高さと同じ形（NULL は未計測、決められない印、全体登録で未計測の曲だけのジョブ）で足せる。列の無い DB での書き直しは previous_sound_hash と同じ形にできる。"
+    },
+    {
+      "kind": "test",
+      "reference": "backend-node/test/energy-features.test.js・energy-feature-measurement.test.js・energy-feature-columns.test.js・worker-energy-features.test.js・registrar-energy-features.test.js・sound-energy-feature-repository.test.js・play-history-transaction.test.js、integration/energy-features.test.mjs",
+      "finding": "energyFeatures.js・energyFeatureMeasurement.js・soundLinkColumns.js・audioWorker.js の命令・分岐の網羅率 100%（CI の test:coverage:energy-features）。既存のファイルを変えた所のテスト22件のうち15件が変更前のコードで失敗した。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "Slakh2100-FLAC-Redux の test の151曲（MIDI から音を作ったドラムを含む全楽器の曲、CC BY-NC-SA 4.0、Hugging Face の DreamyWanderer/Slakh2100-FLAC-Redux-Reduced）。正解は all_src.mid の全楽器の鳴り始めを50ミリ秒以内で1つにまとめた、先頭2分の1秒あたりの数",
+      "finding": "利用者の確認依頼（01-02）で追加。注釈との順位相関 0.723、テンポが4%以内で正解の数が25%以上違う496組のうち423組で多い・少ないの順が合う。推定÷正解の中央値は 0.74 で、正解が1秒7回以上の13曲では 0.50（音が重なる分、少なく数える）。THRESHOLD_RATIO を 0.2・0.15・0.1 に下げると中央値は 0.83・0.88・0.95 に近づくが、順位相関は 0.684・0.633・0.624、GuitarSet でも 0.715・0.67・0.566 に下がる。平均の幅・山の幅（3〜5フレーム）を変えても両方で上がる組は無く、今の値のままにした。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "GTZAN の10ジャンル1000曲（各30秒、Hugging Face の marsyas/gtzan）と、JamendoLyrics の79曲（全長の歌入りの曲、Hugging Face の jamendolyrics/jamendolyrics）を、実際の ffmpeg で analyzeEnergyFeatures",
+      "finding": "失敗は GTZAN の壊れたファイル jazz.00054 の1件だけ（ffmpeg が読めず reject、保存しない）。-1 になった曲は無い。音量の幅の中央値はクラシック 10.7、メタル・ヒップホップ 1.7 LU。明るさの中央値はクラシック 0.29、メタル 0.59。打撃音の数の中央値はカントリー 3.5〜ヒップホップ 4.5 で、ジャンルの差は小さい（テンポとの順位相関 0.33）。値の最大は打撃音 8.6、音量の幅 24.1、明るさ 0.83 で、列の桁に収まる。"
+    },
+    {
+      "kind": "measurement",
+      "reference": "JamendoLyrics の17曲を、-10 dB・48 kHz・AAC 128k・MP3 96k・モノラルに変えたものと元の FLAC、ほかにカバー画像付きの m4a・Ogg・24bit WAV・5.1ch・40分の曲",
+      "finding": "元との差は、打撃音 -0.08〜+0.05、明るさ -0.007〜+0.004。音量の幅は -10 dB・48 kHz・MP3 で ±0.2 LU 以内、AAC で -0.8、モノラルに混ぜると ±1.0 LU 変わる。カバー画像付き・5.1ch・40分の曲も測れた（40分の曲は約5.2秒）。MP3 の1曲の計測は平均1.89秒（同じ曲の調と歌の高さは1.41秒）、解析中に Node の処理が止まる最長は約80ミリ秒（調と歌の高さは約140ミリ秒）。"
+    }
+  ],
+  "completion": {
+    "criteria": [
+      {
+        "requested": "音の詰まり具合（1秒あたりの打撃音の数）を測って保存する",
+        "delivered": "Step2 の調と歌の高さに続けて、先頭2分の打撃音の数を数えて sound_link.onset_rate に保存する。既存の DB には起動時に列を足し、全体登録で未計測の登録済みの曲に3つの値だけのジョブを積む。",
+        "evidence": "CI の Backend Contract（ca65509、https://github.com/animeing/SoundOwl/actions/runs/53043757973/job/164249267698）の結合試験 integration/energy-features.test.mjs で、起動時に列を足した DB に、1秒2回の曲が約2、同じテンポで刻む曲が約8で入り、1秒のシードは -1 だった。GuitarSet 360曲で注釈の数との順位相関 0.73（共有フォルダの評価、リポジトリ外）。",
+        "status": "met"
+      },
+      {
+        "requested": "勢いの変化（音量の上がり下がりの大きさ）を測って保存する",
+        "delivered": "ffmpeg の ebur128 で曲全体のラウドネスレンジを測り sound_link.loudness_range に保存する。",
+        "evidence": "同じ結合試験で、前半を 12 dB 小さくした曲が 8 LU 以上、音量が一定の曲が 2 LU 以下で入った。",
+        "status": "met"
+      },
+      {
+        "requested": "明るさ（高い音の多さ）を測って保存する",
+        "delivered": "先頭2分の振幅のうち 1500 Hz より高い音の割合を sound_link.brightness に保存する。",
+        "evidence": "同じ結合試験で、低い音だけの曲が 0.05 未満、雑音の打撃音の曲が 0.5 より大きく入った。70曲で 1000 Hz より上を削ると全曲で値が下がった。",
+        "status": "met"
+      },
+      {
+        "requested": "最後に再生した日を持たせる",
+        "delivered": "再生回数と同じ UPDATE で sound_link.last_play_date に再生履歴と同じ日時を入れる。列を足した時だけ、残っている再生履歴の最後の日時を入れる。列を足せない DB では日時なしで再生を記録する。",
+        "evidence": "同じ CI ジョブで、列を消して起動し直した DB に列が足され、再生履歴のある2曲だけに履歴の最後の日時が入った。結合試験で、再生した曲の last_play_date が再生履歴と同じ日時、再生回数が1だった。単体テスト play-history-transaction.test.js で列の無い DB の書き直しも成功。",
+        "status": "met"
+      },
+      {
+        "requested": "曲情報（ジャンル・発売年）を今取っているか答える",
+        "delivered": "ジャンルは sound_link.genre（タグの genre、再登録で更新）、発売年は album.year（アルバムを作る時のタグの date・year）に既に保存していることを、metadata.js・soundRegistrar.js・schema SQL で確かめて利用者に答えた。",
+        "evidence": "backend-node/src/audio/metadata.js の genre・year の読み取り、soundRegistrar.js の findOrCreateAlbum の year、soundCatalogRepository.js の upsertSound の genre。",
+        "status": "met"
+      },
+      {
+        "requested": "テストを既存の CI に組み込み、実装した所の C0/C1 100% を目指す",
+        "delivered": "単体テスト6ファイルと網羅率のゲート test:coverage:energy-features、結合試験 integration/energy-features.test.mjs と列の定義・履歴の取り込みの確認を backend-contract.yml に足した。",
+        "evidence": "CI の Backend Contract（ca65509、https://github.com/animeing/SoundOwl/actions/runs/53043757973/job/164249267698）で、網羅率が命令・分岐とも 100%、既存のゲートも 100% のまま、Backend Contract・Docker のジョブがどちらも成功。",
+        "status": "met"
+      }
+    ],
+    "review": {
+      "challenge": "登録・音量・BPM・調と歌の高さの結果を悪くしないか、未計測の曲を毎回測り直す無駄や測り漏れが無いか、列の無い DB で再生や登録が壊れないか、取り込み中に再生された曲の日時を古い値で上書きしないか、持続音や無音で値がおかしくならないか、ffmpeg の出力が大きい曲で失敗しないか、CI の時間が延びて上限に当たらないかを反証した。 2回目の自己レビュー（01-01、利用者の依頼）で、同じ曲を小さく録音した時に値が変わらないかを反証した。 01-01 に利用者のレビュー（PR #607 review 6582457096）で、先頭2分が無音の曲で曲全体の音量の幅まで決めなくなること（r5115814134）と、同じ曲の再生の通知が重なると最後に再生した日時が古い方へ戻ること（r5115814139）を指摘された。 続けて 01-01 のレビュー（review 6582632043、r5115961861）で、ffmpeg が Summary より前に出す入力のタグ（コメント）の文字列が LRA と無音の判定に使われると指摘された。 続けて 01-01 のレビュー（review 6582649621・6582680552）で、結合試験の値の確認が -1（決められない）でも通ること、履歴の書き込みが失敗した時の last_play_date を確かめていないこと（任意）、単独計測の分岐ごとに確認（acknowledge）を書いていること、Summary の読み取りをコールバックから切り出すことを提案された。 01-02 に利用者から「BPM の時の二の前にならないよう、もっとよく確かめて」と依頼され、合成音と単一楽器の録音だけでなく、ジャンルの違う実際の曲とドラムを含む全楽器の曲で、値がおかしい曲・失敗する曲・形式や音量で揺れる曲が無いかを反証した。",
+      "finding": "合成の持続音（正弦波）で打撃音を 5.3/秒と数えていた。ebur128 は入力のタグ（長い歌詞など）を標準エラーに出し、execFile の既定 1 MiB を超えると解析が失敗しうる。足した網羅率のゲートが全部の単体試験を流すため、遅いランナーで Docker のジョブが 30 分の上限で止まった（fdc772c の push の実行）。前半を 30 dB 下げた試験用の曲は、EBU の決まりで静かな所が幅に入らず 3.2 LU だった。 2回目の自己レビューで、対数振幅の増え方が音の大きさで変わるため、小さく録音した曲ほど打撃音を少なく数えていた（讃美歌で -10 dB ごとに約1割）。 指摘の2点とも、コードの呼び出し順と SQL から起こることを確かめた。 タグの指摘も、模擬出力と、コメントに LRA・I・Summary の文字列を入れた実際の FLAC で確かめた。既存の音量解析（ffmpeg.js の analyzeLoudness、この PR では変えていない）も、コメントの mean_volume を読むことを実際の FLAC で確かめた（5.0 dB を返した）。 実際の曲 1079曲で失敗は壊れたファイル1件だけ、-1 も列の桁を超える値も無かった。音量の幅と明るさはジャンルの向き（クラシックは幅が大きく暗い、メタルは幅が小さく明るい）と合った。打撃音の数は、ドラムを含む全楽器の正解付き151曲で順位相関 0.72、同じテンポの組の85%で順が合うが、音の詰まった曲ほど少なく数え、1秒7回以上の曲では正解の約半分だった。音量・形式・サンプリング周波数を変えても値はほぼ変わらず、モノラルに混ぜると音量の幅が最大 1 LU 変わった。",
+      "response": "増え方の差に最小 2 を置いた（評価した録音では効かず、順位相関は 0.718 のまま）。ebur128 の出力を 8 MiB まで受け取るようにした。網羅率のゲートは対象のファイルを使う12ファイルだけを流すようにした（手元 3 秒、ワークフローのしきい値と上限は変えていない）。試験用の曲は前半を 12 dB 下げ、決まりをコメントと PR に書いた。 打撃音を数える前に曲の RMS を 0.03 にそろえた（GuitarSet の順位相関 0.718→0.729）。大きく・小さく録音した同じ合成曲で同じ値になる単体テストを足した（変更前のコードでは失敗する）。 6秒未満の除外はそのままにし、それ以外の曲は先頭2分が無音でも ebur128 で曲全体を測り、曲全体の積分ラウドネスが -60 LUFS 以下の時だけ音量の幅を決めないようにした（無音の曲に ffmpeg が出す LRA 0.0 を保存しない）。last_play_date は NULL か今回の日時より古い時だけ書き換える。先頭130秒が無音の合成曲の結合試験と、新しい日時・古い日時の順に記録して回数2・履歴2件・日時は新しい方になる結合試験を足した。 標準エラーの最後の Summary から後だけを読むようにし、タグに LRA・I・Summary があっても 8.2 LU を返す単体テストを足した（直す前のコードでは失敗する）。既存の音量解析の同じ問題は、この PR の変更と関係が無いため別にし、利用者に伝えた。 結合試験は、先頭2分が無音の曲の打撃音の数と明るさ以外の値が 0 以上であることと、音量が一定の曲の音量の幅・低い音の明るさの下限を確かめるようにした。再生履歴の結合試験で、正常な再生で日時が入り、履歴の書き込みが失敗した再生では日時も戻ることを確かめるようにした。単独計測の3つの分岐を runMeasurementOnlyJob にまとめ、確認は呼び出し側で1回だけにした（判定の順と戻り値は同じ）。Summary の読み取りを parseLoudnessRangeSummary に切り出した。 打撃音のしきい値を下げると実際の数に近づくが、Slakh2100 と GuitarSet の両方で順位相関が下がるため、曲どうしの順番を優先して今の値のままにし、少なく数えることをコメントと PR に書いた。",
+      "verified_against_source": "energyFeatures.js・energyFeatureMeasurement.js・audioWorker.js・soundRegistrar.js・soundCatalogRepository.js・soundLinkColumns.js の差分と、ca65509 の CI ログ（単体・網羅率・作り直した DB の列の定義・列を足した DB の取り込みと結合試験）、評価の出力（共有フォルダ）を照合した。"
+    },
+    "remaining": [],
+    "application": "applied"
+  }
+}

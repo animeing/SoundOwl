@@ -1,6 +1,13 @@
 import { formatDateTime, mapSoundRecord, mimeFromPath, queryRows } from './common.js';
 import { insertPlayHistory } from './playHistoryWriter.js';
 
+const ER_BAD_FIELD_ERROR = 1054;
+const INCREMENT_PLAY_COUNT = 'UPDATE sound_link SET play_count = play_count + 1 WHERE sound_hash = ?';
+// 最後に再生した日時は、今より新しい日時が入っていれば変えない。同じ曲の再生の通知が重なり、先に日時を決めた方の
+// UPDATE が後から届いた時に、日時を古い方へ戻さないため（再生回数は毎回増やす）。
+const INCREMENT_PLAY_COUNT_WITH_DATE = `UPDATE sound_link SET play_count = play_count + 1,
+  last_play_date = IF(last_play_date IS NULL OR last_play_date < ?, ?, last_play_date) WHERE sound_hash = ?`;
+
 /**
  * sound_linkを中心に、音源の検索・詳細・登録更新・再生回数・音量解析値を扱うDAO。
  */
@@ -110,10 +117,8 @@ class SoundCatalogRepository {
         throw beginError;
       }
       try {
-        const [updateResult] = await playConnection.query(
-          'UPDATE sound_link SET play_count = play_count + 1 WHERE sound_hash = ?',
-          [soundHash],
-        );
+        const playDate = formatDateTime(playedAt);
+        const updateResult = await incrementPlayCountAndDate(playConnection, soundHash, playDate);
         if (updateResult.affectedRows === 0) {
           throw Object.assign(new Error('Sound not found.'), { code: 'SOUND_NOT_FOUND' });
         }
@@ -122,7 +127,7 @@ class SoundCatalogRepository {
         }
         await insertPlayHistory(playConnection, {
           soundHash,
-          playDate: formatDateTime(playedAt),
+          playDate,
           previousSoundHash,
         });
         await playConnection.commit();
@@ -259,6 +264,23 @@ class SoundCatalogRepository {
   }
 
   /**
+   * 音源の音の詰まり具合・勢いの変化・明るさを更新する。
+   *
+   * @param {string} soundHash 音源hash。
+   * @param {number} onsetRate 1秒あたりの打撃音の数。決められなかった曲は -1。
+   * @param {number} loudnessRange 曲の中の音量の幅（LU）。決められなかった曲は -1。
+   * @param {number} brightness 振幅のうち 1500 Hz より高い音の割合（0〜1）。決められなかった曲は -1。
+   * @returns {Promise<void>} 更新完了時にresolve。
+   */
+  async updateEnergyFeatures(soundHash, onsetRate, loudnessRange, brightness) {
+    await queryRows(
+      this.db,
+      'UPDATE sound_link SET onset_rate = ?, loudness_range = ?, brightness = ? WHERE sound_hash = ?',
+      [onsetRate, loudnessRange, brightness, soundHash],
+    );
+  }
+
+  /**
    * BPM が 0（テンポを決められなかった）の曲を取得する。測り直しの対象を選ぶために使う。
    *
    * @param {string|null} [soundHash=null] 1曲に絞る sound_hash。null の時は 0 の曲すべて。
@@ -290,6 +312,30 @@ class SoundCatalogRepository {
  */
 function mapSoundRows(rows) {
   return rows.map((row) => mapSoundRecord(row));
+}
+
+/**
+ * 再生回数を1増やし、最後に再生した日時（last_play_date）を再生履歴と同じ日時にします（入っている日時の方が新しければ変えません）。
+ * last_play_date 列を足せなかった DB（権限不足など）では、今までどおり再生回数だけを増やします。
+ * 再生回数と履歴を失わないためで、最後に再生した日時が残らないだけになります。
+ * @param {{query:(sql:string,params:Array<string>)=>Promise<[{affectedRows:number}, unknown]>}} connection 履歴と同じトランザクションの接続。
+ * @param {string} soundHash 再生した曲の hash。
+ * @param {string} playDate 再生した日時（YYYY-MM-DD HH:MM:SS）。
+ * @returns {Promise<{affectedRows:number}>} UPDATE の結果。
+ * @throws {Error} 列が無いこと以外で書き込みに失敗したときは元のエラー。
+ */
+async function incrementPlayCountAndDate(connection, soundHash, playDate) {
+  try {
+    const [result] = await connection.query(INCREMENT_PLAY_COUNT_WITH_DATE, [playDate, playDate, soundHash]);
+    return result;
+  } catch (error) {
+    if (error?.errno !== ER_BAD_FIELD_ERROR) {
+      throw error;
+    }
+    // 失敗した文だけが取り消され、トランザクションは続いているので、日時なしで数え直す。
+    const [result] = await connection.query(INCREMENT_PLAY_COUNT, [soundHash]);
+    return result;
+  }
 }
 
 export { SoundCatalogRepository };

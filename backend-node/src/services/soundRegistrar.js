@@ -10,6 +10,7 @@ import {
   refreshPreviousArtistVocalPitch,
   refreshStaleArtistVocalPitches,
 } from './pitchFeatureMeasurement.js';
+import { needsEnergyFeatureMeasurement, queueEnergyFeatureMeasurement } from './energyFeatureMeasurement.js';
 
 const SOUND_EXTENSIONS = /\.(mp3|m4a|wav|ogg|flac|ape)$/i;
 
@@ -116,6 +117,10 @@ class SoundRegistrar {
         // 調と歌の高さも同じ。列を足す前に登録した曲は、調と歌の高さだけを測る解析を積む。
         if (needsPitchFeatureMeasurement(existing)) {
           await queuePitchFeatureMeasurement(this.redis, existing);
+        }
+        // 音の詰まり具合・勢いの変化・明るさも同じ。列を足す前に登録した曲は、それだけを測る解析を積む。
+        if (needsEnergyFeatureMeasurement(existing)) {
+          await queueEnergyFeatureMeasurement(this.redis, existing);
         }
       }
     }

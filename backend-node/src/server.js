@@ -6,7 +6,12 @@ import { ensurePlayHistoryPartitions } from './db/playHistoryPartitions.js';
 import { ensurePlayHistoryRetention } from './db/playHistoryRetention.js';
 import { ensureSoundLinkAlbumIndex } from './db/soundLinkIndexes.js';
 import { ensureQueryIndexes } from './db/queryIndexes.js';
-import { ensureSoundLinkBpmColumn, ensurePitchFeatureColumns } from './db/soundLinkColumns.js';
+import {
+  ensureEnergyFeatureColumns,
+  ensureLastPlayDateColumn,
+  ensurePitchFeatureColumns,
+  ensureSoundLinkBpmColumn,
+} from './db/soundLinkColumns.js';
 import { ensureAlbumArtistColumn } from './db/albumColumns.js';
 import { ensurePreviousSoundColumnAndIndex } from './db/playHistoryColumns.js';
 import { createSchema, databaseHasData } from './db/schema.js';
@@ -16,6 +21,7 @@ import { createRedisClient } from './redis/soundRedis.js';
 import { analyzeLoudness } from './audio/ffmpeg.js';
 import { analyzeBpm } from './audio/bpm.js';
 import { analyzePitchFeatures } from './audio/pitchFeatures.js';
+import { analyzeEnergyFeatures } from './audio/energyFeatures.js';
 import { readMetadata } from './audio/metadata.js';
 import { SoundRegistrar } from './services/soundRegistrar.js';
 import { AudioWorker } from './services/audioWorker.js';
@@ -92,6 +98,12 @@ async function buildRuntime(env = process.env) {
     // 曲の調・歌の高さ（sound_link）と、アーティストの歌の高さ（artist）の列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
     // 列が足せなくても曲の再生・登録はできるため、保守は止めない（調と歌の高さの保存だけが失敗としてログに出る）。
     await ensurePitchFeatureColumns(db).catch((error) => console.error('Pitch feature column maintenance failed:', error));
+    // 曲の音の詰まり具合・勢いの変化・明るさの列を既存の DB にも足す。既存の曲は NULL（未計測）になり、次の曲登録で測る。
+    // 列が足せなくても曲の再生・登録はできるため、保守は止めない（その保存だけが失敗としてログに出る）。
+    await ensureEnergyFeatureColumns(db).catch((error) => console.error('Energy feature column maintenance failed:', error));
+    // 曲を最後に再生した日時の列を既存の DB にも足し、足した時だけ残っている再生履歴の最後の日時を入れる。
+    // 列が足せなくても再生は記録できるため、保守は止めない（最後に再生した日時が残らないだけ）。
+    await ensureLastPlayDateColumn(db).catch((error) => console.error('sound_link last_play_date column maintenance failed:', error));
     // 同名アルバムをアルバムアーティストで分けるため、album に album_artist 列を足す（#468）。既存のアルバムは NULL で始まる。
     // 列が足せなくても曲の登録はできるため、保守は止めない（アルバムアーティストを保存しないだけ）。
     await ensureAlbumArtistColumn(db).catch((error) => console.error('album album_artist column maintenance failed:', error));
@@ -191,6 +203,7 @@ async function buildRuntime(env = process.env) {
     analyzeLoudness,
     analyzeBpm,
     analyzePitchFeatures,
+    analyzeEnergyFeatures,
     failureStore,
     lockService,
     onDataChanged: () => statusChanges.notifyChanged(),
