@@ -21,6 +21,10 @@ const MAX_PCM_BYTES = Math.ceil(MAX_ANALYSIS_SECONDS * ANALYSIS_SAMPLE_RATE * BY
 // これより短い音源（効果音など）・ほぼ無音（-60 dBFS 相当）の音源では、どの値も決めない（bpm.js と同じ）。
 const MIN_ANALYSIS_SECONDS = 6;
 const MIN_RMS = 0.001;
+// 打撃音を探す前に、曲の音の大きさ（RMS）をこの値（約 -30 dBFS）にそろえる。対数振幅の増え方は音の大きさで変わるため、
+// そろえないと同じ曲でも小さく録音した方が少なく数える（讃美歌で -10 dB ごとに約1割減った）。
+// 値は GuitarSet 360 曲で 0.1・0.05・0.03 を比べ、順位相関の最も高い 0.03 にした（0.701・0.715・0.729。そろえない時は 0.718）。
+const ONSET_REFERENCE_RMS = 0.03;
 // ebur128 の結果は ffmpeg の標準エラーの最後に出る。その前に入力のタグ（長い歌詞など）も出るため、execFile の既定（1 MiB）より大きく受け取る。
 const MAX_LOG_BYTES = 8 * 1024 * 1024;
 
@@ -38,13 +42,13 @@ const BANDS_PER_OCTAVE = 12;
 const ONSET_LAG_FRAMES = 2;
 // 打撃音として数える山は、前後 PEAK_RADIUS_FRAMES（約 58 ミリ秒）の中で最も強く、前後 AVERAGE_RADIUS_FRAMES（約 105 ミリ秒）の平均より、
 // 曲全体の増え方の上位 5% の値の THRESHOLD_RATIO 倍（MIN_THRESHOLD 以上）強い瞬間。山と山の間は PEAK_RADIUS_FRAMES より空く。
-// 値は、音の鳴り始めの時刻の注釈がある GuitarSet 360 曲で、注釈の数との順位相関が最も高くなる組み合わせを選んだ（順位相関 0.72）。
+// 値は、音の鳴り始めの時刻の注釈がある GuitarSet 360 曲で、注釈の数との順位相関が最も高くなる組み合わせを選んだ（音の大きさをそろえた後で 0.73）。
 const PEAK_RADIUS_FRAMES = 5;
 const AVERAGE_RADIUS_FRAMES = 9;
 const THRESHOLD_PERCENTILE = 0.95;
 const THRESHOLD_RATIO = 0.3;
-// 上の差の最小。ずっと同じ音が鳴るだけの曲では増え方の上位 5% も小さく（合成の正弦波で 0.5 ほど）、わずかな揺れを打撃音と数えてしまうため。
-// 評価に使った録音（GuitarSet・カンドンベ・讃美歌）では上位 5% の値の 0.3 倍が 3.4 以上あり、この最小は効かない。
+// 上の差の最小。ずっと同じ音が鳴るだけの曲では増え方の上位 5% も小さく（合成の正弦波で 0.1 ほど）、わずかな揺れを打撃音と数えてしまうため。
+// 評価に使った録音（GuitarSet・カンドンベ・讃美歌）では上位 5% の値の 0.3 倍が 3.0 以上あり、この最小は効かない。
 const MIN_THRESHOLD = 2;
 // 明るさの境目。振幅（周波数成分の大きさ）のうち、これより高い周波数の割合を明るさとする（MIRtoolbox の brightness と同じ 1500 Hz）。
 // 振幅の2乗（エネルギー）で割合を取ると、低音のエネルギーが大き過ぎて多くの曲が 0.01〜0.1 に固まるため、振幅で取る。
@@ -138,10 +142,12 @@ function analyzeLoudnessRange(filePath, { execFileImpl = execFile } = {}) {
  * 短すぎる・無音の音源はどちらも null。
  */
 async function estimateOnsetRateAndBrightness(samples, sampleRate) {
-  if (samples.length < sampleRate * MIN_ANALYSIS_SECONDS || rootMeanSquare(samples) < MIN_RMS) {
+  const rms = samples.length < sampleRate * MIN_ANALYSIS_SECONDS ? 0 : rootMeanSquare(samples);
+  if (rms < MIN_RMS) {
     return { onsetRate: null, brightness: null };
   }
-  const { flux, highMagnitude, audibleMagnitude } = await spectralFluxAndMagnitude(samples, sampleRate);
+  // 明るさは割合なので、音の大きさをそろえても変わらない。
+  const { flux, highMagnitude, audibleMagnitude } = await spectralFluxAndMagnitude(samples, sampleRate, ONSET_REFERENCE_RMS / rms);
   const onsets = countOnsets(flux);
   return {
     onsetRate: Math.round((onsets / (samples.length / sampleRate)) * 100) / 100,
@@ -154,9 +160,10 @@ async function estimateOnsetRateAndBrightness(samples, sampleRate) {
  * 曲全体の高い音（1500 Hz 以上）と聞こえる音（20 Hz 以上）の振幅の合計を返します。
  * @param {Float32Array} samples サンプル列（FRAME_SIZE 以上）。
  * @param {number} sampleRate サンプリング周波数。
+ * @param {number} gain サンプルに掛ける倍率（曲の RMS を ONSET_REFERENCE_RMS にそろえる）。
  * @returns {Promise<{flux:Float64Array,highMagnitude:number,audibleMagnitude:number}>} フレームごとの打撃音の強さと、振幅の合計。
  */
-async function spectralFluxAndMagnitude(samples, sampleRate) {
+async function spectralFluxAndMagnitude(samples, sampleRate, gain) {
   const frameCount = Math.floor((samples.length - FRAME_SIZE) / HOP_SIZE) + 1;
   const window = hannWindow(FRAME_SIZE);
   const fft = new FFT(FRAME_SIZE);
@@ -174,7 +181,7 @@ async function spectralFluxAndMagnitude(samples, sampleRate) {
     await yieldEverySlice(frameIndex);
     const offset = frameIndex * HOP_SIZE;
     for (let position = 0; position < FRAME_SIZE; position++) {
-      frame[position] = samples[offset + position] * window[position];
+      frame[position] = samples[offset + position] * gain * window[position];
     }
     fft.realTransform(spectrum, frame);
     const levels = recentLevels[frameIndex % recentLevels.length];

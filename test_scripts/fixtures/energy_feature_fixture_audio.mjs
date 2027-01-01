@@ -43,6 +43,30 @@ function clickTrack({ seconds, sampleRate, perSecond, subdivisions = 1 }) {
   return samples;
 }
 
+// 弾いてすぐ消える音（ギターやピアノに近い音）。0.15 秒で小さくなる正弦波を、4度ずつ高さを変えて鳴らす。
+const PLUCK_DECAY_SECONDS = 0.15;
+const PLUCK_LENGTH_SECONDS = 0.6;
+const PLUCK_BASE_HZ = 220;
+
+/**
+ * 1秒に perSecond 回、弾いてすぐ消える音を、振幅 amplitude で鳴らします。
+ * @param {{seconds:number,sampleRate:number,perSecond:number,amplitude:number}} options
+ * @returns {Float32Array} モノラルのサンプル列。
+ */
+function pluckedNotes({ seconds, sampleRate, perSecond, amplitude }) {
+  const samples = new Float32Array(Math.round(seconds * sampleRate));
+  for (let index = 0; index * (1 / perSecond) < seconds; index++) {
+    const hz = PLUCK_BASE_HZ * 2 ** (((index * 5) % 12) / 12);
+    const first = Math.round((index / perSecond) * sampleRate);
+    const end = Math.min(samples.length, first + Math.round(PLUCK_LENGTH_SECONDS * sampleRate));
+    for (let position = first; position < end; position++) {
+      const time = (position - first) / sampleRate;
+      samples[position] += amplitude * Math.sin(2 * Math.PI * hz * time) * Math.exp(-time / PLUCK_DECAY_SECONDS);
+    }
+  }
+  return samples;
+}
+
 /**
  * 1つの低い音（正弦波）を鳴らし続けます。
  * @param {{seconds:number,sampleRate:number,hz:number}} options
@@ -147,4 +171,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
 }
 
-export { ENERGY_FEATURE_FIXTURE_SONGS, clickTrack, energyFeatureFixtureFile, lowTone, quietThenLoud, whiteNoise };
+export { ENERGY_FEATURE_FIXTURE_SONGS, clickTrack, energyFeatureFixtureFile, lowTone, pluckedNotes, quietThenLoud, whiteNoise };

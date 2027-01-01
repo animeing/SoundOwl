@@ -6,7 +6,7 @@ import {
   countOnsets,
   estimateOnsetRateAndBrightness,
 } from '../src/audio/energyFeatures.js';
-import { clickTrack, lowTone, whiteNoise } from '../../test_scripts/fixtures/energy_feature_fixture_audio.mjs';
+import { clickTrack, lowTone, pluckedNotes, whiteNoise } from '../../test_scripts/fixtures/energy_feature_fixture_audio.mjs';
 
 const RATE = ANALYSIS_SAMPLE_RATE;
 // 合成曲の推定は網羅計測中に遅くなるため、既定の5秒より長く待つ。
@@ -39,6 +39,15 @@ test('estimateOnsetRateAndBrightness: 同じテンポ（1秒に2拍）で、拍�
   const plainRate = (await estimateOnsetRateAndBrightness(plain, RATE)).onsetRate;
   const busyRate = (await estimateOnsetRateAndBrightness(busy, RATE)).onsetRate;
   assert.ok(busyRate > plainRate * 3, `plain ${plainRate}, busy ${busyRate}`);
+});
+
+test('estimateOnsetRateAndBrightness: 1秒に4回弾いてすぐ消える音を、大きく（振幅 0.3）・小さく（その 1/50）録音 → どちらも 4 の ±10% で同じ値', SLOW, async () => {
+  // 曲の音の大きさをそろえてから数えるので、録音の大きさで打撃音の数が変わらない（そろえないと大きい方が 4.75）。
+  const loud = await estimateOnsetRateAndBrightness(pluckedNotes({ seconds: 12, sampleRate: RATE, perSecond: 4, amplitude: 0.3 }), RATE);
+  const quiet = await estimateOnsetRateAndBrightness(pluckedNotes({ seconds: 12, sampleRate: RATE, perSecond: 4, amplitude: 0.006 }), RATE);
+  assert.ok(Math.abs(loud.onsetRate - 4) <= 0.4, `loud ${loud.onsetRate}`);
+  assert.equal(quiet.onsetRate, loud.onsetRate);
+  assert.equal(quiet.brightness, loud.brightness);
 });
 
 test('estimateOnsetRateAndBrightness: 低い音だけの曲は暗く、雑音（すべての高さが同じ強さ）は明るい', SLOW, async () => {
